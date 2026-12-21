@@ -1,0 +1,342 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+
+// Build with -ManagedOnly -TestMain StorageChecks -TestSources tests/StorageChecks.cs.
+// Run with --store-root <existing scratch directory>. No desktop session is required.
+static class StorageChecks
+{
+    const string ModelKey = "fixture-key-for-storage-checks";
+    const string EnvironmentKey = "fixture-key-from-process";
+    const int WorkerConflict = 17, DeadlineMs = 10000;
+
+    public static int Main(string[] args)
+    {
+        try
+        {
+            if (args.Length == 3 && args[0] == "--writer")
+                return Writer(args[1], args[2]);
+            if (args.Length != 2 || args[0] != "--store-root" || !Directory.Exists(args[1]))
+            {
+                Console.Error.WriteLine("Usage: StorageChecks.exe --store-root <existing scratch directory>");
+                return 2;
+            }
+            Environment.SetEnvironmentVariable("RCEASYCONTROL_KEY", EnvironmentKey);
+            Environment.SetEnvironmentVariable("RCEASYCONTROL_URL", "https://fixture.example.invalid");
+            Environment.SetEnvironmentVariable("RCEASYCONTROL_MODEL", "fixture-model");
+            Environment.SetEnvironmentVariable("RCEASYCONTROL_RESPONSES", "true");
+
+            string scratch = Path.GetFullPath(args[1]);
+            Action<string>[] checks = { FirstUse, Recovery, Retention, Validation, Legacy, ReplaceFailure, ConcurrentSaves };
+            foreach (var check in checks)
+            {
+                string root = Path.Combine(scratch, "storage-checks-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(root);
+                var timer = Stopwatch.StartNew();
+                try
+                {
+                    check(root);
+                    Console.WriteLine("PASS {0} ({1} ms)", check.Method.Name, timer.ElapsedMilliseconds);
+                }
+                finally { Directory.Delete(root, true); }
+            }
+            return 0;
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(error);
+            return 1;
+        }
+    }
+
+    static string Primary(string root) => Path.Combine(root, "preferences.bin");
+    static string Newest(string root) => Primary(root) + ".bak";
+    static string Older(string root) => Newest(root) + ".1";
+    static Recipe RecipeNamed(string name) => new Recipe { Name = name, Script = "pause 1" };
+
+    static void Require(bool ok, string message)
+    {
+        if (!ok)
+            throw new InvalidOperationException(message);
+    }
+
+    static void Reject<T>(Action action) where T : Exception
+    {
+        try
+        {
+            action();
+        }
+        catch (T) { return; }
+        throw new InvalidOperationException("Expected " + typeof(T).Name + ".");
+    }
+
+    static void SaveTask(LocalStore store, Preferences prefs, string name)
+    {
+        prefs.Recipes.Add(RecipeNamed(name));
+        store.Save(prefs);
+    }
+
+    static Preferences Read(LocalStore store, params string[] tasks)
+    {
+        var p = store.Load(out bool failed);
+        Require(!failed && p.Recipes.Select(r => r.Name).SequenceEqual(tasks), "Unexpected task library.");
+        return p;
+    }
+
+    static void FirstUse(string root)
+    {
+        var fresh = Path.Combine(root, "portable");
+        var store = new LocalStore(fresh);
+        var loaded = Read(store);
+        var concurrent = Read(store);
+        Require(!Directory.Exists(fresh) && loaded.Key == EnvironmentKey && loaded.Responses, "First read wrote to disk or lost environment defaults");
+        SaveTask(store, loaded, "one");
+        Reject<InvalidOperationException>(() => SaveTask(store, concurrent, "stale"));
+        Read(new LocalStore(fresh), "one");
+        var conflict = Path.Combine(root, "busy-file");
+        File.WriteAllText(conflict, "fixture");
+        var def = new LocalStore(conflict).Load(out bool failed);
+        Require(failed && def.Recipes.Count == 0 && File.ReadAllText(conflict) == "fixture", "Invalid directory was not reported");
+    }
+
+    static void Recovery(string root)
+    {
+        var store = new LocalStore(root);
+        var prefs = Read(store);
+        SaveTask(store, prefs, "first");
+        SaveTask(store, prefs, "second");
+        SaveTask(store, prefs, "third");
+
+        using (File.Open(Primary(root), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var backup = Read(new LocalStore(root), "first", "second");
+            Reject<IOException>(() => store.Save(backup));
+        }
+        File.WriteAllBytes(Primary(root), new byte[] { 1, 2, 3 });
+        Read(new LocalStore(root), "first", "second");
+        File.Delete(Primary(root));
+        Read(new LocalStore(root), "first", "second");
+
+        // A decryptable backup with an invalid task structure must be skipped.
+        File.WriteAllBytes(Newest(root), Protect("{\"Recipes\":null}"));
+        using (var stream = File.Create(Primary(root)))
+            stream.SetLength(1024L * 1024 + 1);
+        var recovered = Read(store, "first");
+        SaveTask(store, recovered, "rebuilt");
+        Read(new LocalStore(root), "first", "rebuilt");
+        File.WriteAllBytes(Primary(root), new byte[] { 1 });
+        Read(new LocalStore(root), "first");
+
+        File.Delete(Older(root));
+        Require(store.Load(out bool failed).Recipes.Count == 0 && failed, "Unrecoverable store did not signal fallback.");
+        SaveTask(store, new Preferences(), "reset");
+        Read(new LocalStore(root), "reset");
+    }
+
+    static void Retention(string root)
+    {
+        var store = new LocalStore(root);
+        var p = new Preferences
+        {
+            SaveModel = true,
+            Remember = true,
+            Key = ModelKey,
+            Model = "saved-model",
+            Url = "https://stored.example.invalid",
+            Responses = true,
+            Voice = "en-US"
+        };
+        SaveTask(store, p, "first");
+        SaveTask(store, p, "second");
+        SaveTask(store, p, "third");
+        Require(Read(store, "first", "second", "third").Key == ModelKey, "Opt-in key did not round-trip.");
+        Require(!File.ReadAllBytes(Primary(root)).ContainsSequence(Encoding.UTF8.GetBytes(ModelKey)),
+            "The primary contains a plaintext key.");
+        CheckBackup(Newest(root), 2);
+        CheckBackup(Older(root), 1);
+
+        // Include existing backups with retention enabled to exercise both cleanup paths.
+        File.WriteAllBytes(Older(root), Protect(Json.Dump(p)));
+        File.WriteAllBytes(Newest(root), new byte[] { 1 });
+        p.Remember = false;
+        store.Save(p);
+        var main = Decode(Primary(root));
+        Require(main.Key == "" && main.SaveModel && main.Model == p.Model, "Disabling key retention changed retained endpoint settings.");
+        CheckBackup(Newest(root), 3);
+        CheckBackup(Older(root), 3);
+        Require(!File.Exists(Primary(root) + ".tmp"), "Saving left a staging file behind.");
+
+        File.Delete(Primary(root));
+        var restored = Read(store, "first", "second", "third");
+        Require(!restored.Remember && !restored.SaveModel && restored.Key == EnvironmentKey && restored.Voice == "en-US",
+            "Recovery revived retained model configuration or lost a local preference.");
+    }
+
+    static bool ContainsSequence(this byte[] blob, byte[] text)
+    {
+        for (int i = 0; i <= blob.Length - text.Length; i++)
+        {
+            int j = 0;
+            while (j < text.Length && blob[i + j] == text[j])
+                j++;
+            if (j == text.Length)
+                return true;
+        }
+        return false;
+    }
+
+    static void CheckBackup(string path, int count)
+    {
+        var found = Decode(path);
+        Require(found.Recipes.Count == count && !found.SaveModel && !found.Remember && !found.Responses &&
+            found.Model == "" && found.Url == "" && found.Key == "", "Backup retained model settings or lost tasks.");
+    }
+
+    static void Validation(string root)
+    {
+        var store = new LocalStore(root);
+        var prefs = Read(store);
+        string maxScript = new string('a', 8000);
+        for (int i = 0; i < 40; i++)
+            prefs.Recipes.Add(new Recipe { Name = i.ToString(), Script = maxScript });
+        store.Save(prefs);
+        var loaded = Read(store, prefs.Recipes.Select(r => r.Name).ToArray());
+        Require(loaded.Recipes.All(r => r.Script == maxScript), "Recipe length boundary did not round-trip.");
+        var original = File.ReadAllBytes(Primary(root));
+
+        var many = prefs.Copy();
+        many.Recipes.Add(RecipeNamed("one too many"));
+        Reject<InvalidDataException>(() => store.Save(many));
+        Reject<InvalidDataException>(() => store.Save(new Preferences { Recipes = null }));
+        foreach (var invalid in new[]{null,new Recipe{Name=" ",Script=""},new Recipe{Name="null script"},
+            new Recipe{Name="too long",Script=maxScript+"a"}})
+        {
+            var next = prefs.Copy();
+            next.Recipes[0] = invalid;
+            Reject<InvalidDataException>(() => store.Save(next));
+        }
+        // JSON escaping can exceed the file budget even when each script meets its character limit.
+        var tooLarge = prefs.Copy();
+        string escaped = new string('\u0001', 8000);
+        tooLarge.Recipes = prefs.Recipes.Select(r => new Recipe { Name = r.Name, Script = escaped }).ToList();
+        Reject<InvalidDataException>(() => store.Save(tooLarge));
+        Require(File.ReadAllBytes(Primary(root)).SequenceEqual(original) && !File.Exists(Newest(root)),
+            "Invalid save changed the persisted library.");
+    }
+
+    static byte[] Protect(string json) => ProtectedData.Protect(Encoding.UTF8.GetBytes(json), null, DataProtectionScope.CurrentUser);
+
+    static Preferences Decode(string path)
+    {
+        byte[] plain = ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
+        try
+        {
+            string json = Encoding.UTF8.GetString(plain);
+            Require(!json.Contains("StoreRevision"), "The revision leaked into the persisted schema.");
+            return Json.Codec().Deserialize<Preferences>(json);
+        }
+        finally { Array.Clear(plain, 0, plain.Length); }
+    }
+
+    static void Legacy(string root)
+    {
+        File.WriteAllBytes(Primary(root), Protect("{\"Recipes\":[{\"Name\":\"legacy\",\"Script\":\"pause 1\"}]}"));
+        var store = new LocalStore(root);
+        var loaded = Read(store, "legacy");
+        Require(loaded.Key == EnvironmentKey && loaded.OneReview && loaded.Rounds == 12, "Legacy defaults changed.");
+        SaveTask(store, loaded, "updated");
+        Require(Decode(Primary(root)).Recipes.Count == 2, "Updated primary is incompatible with the original schema.");
+        CheckBackup(Newest(root), 1);
+    }
+
+    static void ReplaceFailure(string root)
+    {
+        var store = new LocalStore(root);
+        var old = new Preferences();
+        SaveTask(store, old, "committed");
+        var update = old.Copy();
+        update.Recipes.Add(RecipeNamed("pending"));
+        using (File.Open(Primary(root), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Reject<IOException>(() => store.Save(update));
+            Read(store, "committed");
+        }
+        Require(!File.Exists(Primary(root) + ".tmp"), "Failed replacement left a staging file behind.");
+        store.Save(update);
+        Read(store, "committed", "pending");
+    }
+
+    static void ConcurrentSaves(string root)
+    {
+        var store = new LocalStore(root);
+        SaveTask(store, new Preferences(), "existing");
+        var stale = Read(store, "existing");
+        using (var first = StartWriter(root, "writer-a"))
+        using (var second = StartWriter(root, "writer-b"))
+        {
+            try
+            {
+                WaitUntil(() => File.Exists(Path.Combine(root, "writer-a.ready")) && File.Exists(Path.Combine(root, "writer-b.ready")));
+                File.WriteAllText(Path.Combine(root, "go"), "");
+                Require(first.WaitForExit(DeadlineMs) && second.WaitForExit(DeadlineMs), "A writer did not exit.");
+                Require(new[] { first.ExitCode, second.ExitCode }.OrderBy(code => code).SequenceEqual(new[] { 0, WorkerConflict }),
+                    "Concurrent writers did not produce one success and one conflict.");
+                string winner = first.ExitCode == 0 ? "writer-a" : "writer-b";
+                var latest = Read(store, "existing", winner);
+                Reject<InvalidOperationException>(() => SaveTask(store, stale, "stale"));
+                Reject<InvalidOperationException>(() => SaveTask(new LocalStore(root), new Preferences(), "unloaded"));
+                SaveTask(store, latest.Copy(), "retry");
+                Read(new LocalStore(root), "existing", winner, "retry");
+            }
+            finally
+            {
+                StopWriter(first);
+                StopWriter(second);
+            }
+        }
+    }
+
+    static Process StartWriter(string root, string label) => Process.Start(new ProcessStartInfo(
+        Assembly.GetExecutingAssembly().Location, "--writer \"" + root + "\" " + label)
+    {
+        UseShellExecute = false,
+        CreateNoWindow = true
+    });
+
+    static void StopWriter(Process child)
+    {
+        if (child.HasExited)
+            return;
+        child.Kill();
+        child.WaitForExit(DeadlineMs);
+    }
+
+    static void WaitUntil(Func<bool> condition)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!condition())
+        {
+            Require(clock.ElapsedMilliseconds < DeadlineMs, "Timed out waiting for the storage check.");
+            Thread.Sleep(10);
+        }
+    }
+
+    static int Writer(string root, string label)
+    {
+        var store = new LocalStore(root);
+        var loaded = Read(store, "existing");
+        File.WriteAllText(Path.Combine(root, label + ".ready"), "");
+        WaitUntil(() => File.Exists(Path.Combine(root, "go")));
+        try
+        {
+            SaveTask(store, loaded, label);
+            return 0;
+        }
+        catch (InvalidOperationException) { return WorkerConflict; }
+    }
+}

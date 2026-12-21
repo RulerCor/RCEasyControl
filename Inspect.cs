@@ -1,0 +1,283 @@
+using System;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Controls;
+using System.Windows.Shapes;
+using System.Windows.Input;
+using System.Linq;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+
+sealed partial class PanelUI
+{
+    sealed class Row
+    {
+        public Item Control;
+        public OcrLine Line;
+        public string Label;
+        public Visibility Meta => Control == null ? Visibility.Collapsed : Visibility.Visible;
+        public Visibility Actionable => string.IsNullOrEmpty(Control?.op) ? Visibility.Collapsed : Visibility.Visible;
+        public string Caption => Control == null ? Label : string.IsNullOrEmpty(Control.name) ? "未命名控件" : Control.name + Control.ValueLabel;
+        public string Number => Control == null ? "" : "#" + Control.id;
+        public string Verb => Control?.op == "set" ? "填写" : Control?.op == "select" ? "选择" : Control?.op == "toggle" ? "切换" : Control?.op == "press" ? "点击" : Control?.op == "range" ? "调节" : Control?.op == "scroll" ? "滚动" : "文本";
+        public string Route => Control?.direct == true ? "后台" : "辅助功能";
+        public Brush Indicator => Control?.direct == true ? Brushes.SeaGreen : Brushes.DarkOrange;
+        public string Details => Label;
+        public override string ToString() => Label;
+    }
+    Item marker;
+    PointAction point;
+    OcrLine word;
+    bool itemsMode => R("ItemsTab").IsChecked == true;
+    bool ocrMode => R("OcrTab").IsChecked == true;
+    bool motion => SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast && !prefs.ReduceMotion;
+    void ResetSurface()
+    {
+        displayed = null;
+        preview.Source = null;
+        overlay.Children.Clear();
+        marker = null;
+        point = null;
+        word = null;
+        Visible("Stage", true);
+        Visible("Display", false);
+        Visible("Empty", true);
+        Visible("Details", false);
+        Get<Grid>("Inspector").RowDefinitions[0].Height = new GridLength(1, GridUnitType.Star);
+        Get<RowDefinition>("LowerRow").Height = new GridLength(0);
+        list.ItemsSource = null;
+        filter.Clear();
+        log.Clear();
+        R("ItemsTab").IsChecked = true;
+        if (mcp)
+        {
+            T("EmptyTitle").Text = "只共享你选中的窗口";
+            T("EmptyBody").Text = "客户端请求访问。授权前不会采集画面或读取目标控件。";
+        }
+        T("Detail").Text = "双击 Esc 停止";
+    }
+    void ShowDetails(bool image)
+    {
+        Visible("Empty", false);
+        Visible("Display", image);
+        Visible("Stage", image);
+        Visible("Details", true);
+        var grid = Get<Grid>("Inspector");
+        grid.RowDefinitions[0].Height = image ? new GridLength(1.24, GridUnitType.Star) : new GridLength(0);
+        grid.RowDefinitions[1].Height = new GridLength(1, GridUnitType.Star);
+    }
+    void Present(Frame f)
+    {
+        if (displayed == f)
+            return;
+        bool first = displayed == null;
+        displayed = f;
+        preview.Source = f.View.image;
+        marker = null;
+        point = null;
+        word = null;
+        ShowDetails(f.View.image != null);
+        T("Detail").Text = compact ? "双击 Esc 停止" : f.View.items.Count(i => i.direct) + " 项可后台操作   ·   " + f.Elapsed + " ms     双击 Esc 停止";
+        R("ItemsTab").Content = "控件  " + f.View.items.Count;
+        R("OcrTab").Content = f.Text.Length > 0 ? "识别文字  " + f.Text.Length : "识别文字";
+        R("OcrTab").IsEnabled = f.Text.Length > 0;
+        if (ocrMode && f.Text.Length == 0)
+            R("ItemsTab").IsChecked = true;
+        if (f.View.truncated)
+            Note("窗口列表过长，只显示部分控件。");
+        if (first && f.View.items.Count == 0 && f.Text.Length == 0)
+        {
+            Note("未找到标准控件。可以打开画面和文字识别再试。");
+            R("LogTab").IsChecked = true;
+        }
+        if (first && f.View.items.Count == 0 && f.Text.Length > 0)
+            R("OcrTab").IsChecked = true;
+        Browse();
+        DrawMarker();
+        if (first && motion)
+            Get<DockPanel>("Details").BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.45, 1, TimeSpan.FromMilliseconds(150)));
+        if (f.Changed.Length > 0)
+            Note("界面变化   " + string.Join("    ", f.Changed.Take(3)));
+        if (f.FocusChanged)
+            Status("目标应用已切到前台。", true);
+    }
+    void Browse()
+    {
+        var trace = R("LogTab").IsChecked == true;
+        Visible("Log", trace);
+        Visible("Browse", !trace);
+        Visible("AddAction", !trace && !mcp);
+        Visible("CopyText", !itemsMode);
+        if (!trace)
+            Populate();
+        if (trace)
+            log.ScrollToEnd();
+    }
+    void Populate()
+    {
+        if (displayed == null)
+        {
+            list.ItemsSource = null;
+            return;
+        }
+        string search = filter.Text.Trim();
+        var rows = ocrMode
+            ? displayed.Text.Select(x => new Row { Line = x, Label = x.text })
+            : displayed.View.items.Select(x => new Row { Control = x, Label = x.ToString() + (x.op == "" ? "" : x.direct ? "    ·  后台" : "    ·  辅助功能") });
+        list.ItemsSource = rows.Where(x => search.Length == 0 || x.Label.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
+        B("AddAction").IsEnabled = false;
+        if (search.Length == 0)
+            filter.ToolTip = "按名称或 #编号筛选";
+    }
+    void SelectRow()
+    {
+        var row = list.SelectedItem as Row;
+        B("AddAction").IsEnabled = !working && voiceCancel == null && row != null;
+        if (row == null)
+            return;
+        marker = row.Control;
+        word = row.Line;
+        point = null;
+        DrawMarker();
+        if (row.Control != null && row.Control.op != "" && !row.Control.direct && Is("Strict"))
+            Status("当前控件需要辅助功能，后台模式将暂停。");
+    }
+    void Insert()
+    {
+        if (working || mcp || voiceCancel != null || InSheet || displayed == null)
+            return;
+        var row = list.SelectedItem as Row;
+        if (row == null)
+            return;
+        if (row.Line != null)
+        {
+            Append("核对 " + row.Line.text);
+            return;
+        }
+        Item item = row.Control;
+        if (item == null)
+            return;
+        string key = "#" + item.id;
+        if (!string.IsNullOrWhiteSpace(item.name) && item.name.IndexOfAny(new[] { '「', '」', '\n', '\r' }) < 0 && !item.name.StartsWith("#") && !item.name.StartsWith("@"))
+        {
+            var label = item.name.Split(new[] { " [" }, StringSplitOptions.None)[0];
+            if (label.Trim().Length > 0 && displayed.View.items.Count(x => x.op == item.op && x.name.Split(new[] { " [" }, StringSplitOptions.None)[0].Equals(label, StringComparison.OrdinalIgnoreCase)) == 1)
+                key = "「" + label + "」";
+        }
+        if (item.Numeric)
+        {
+            Append((item.op == "range" ? "调节 " : "滚动到 ") + key + " ");
+            Status("请填入目标数值，允许范围 " + item.minimum + " 至 " + item.maximum + "。");
+            return;
+        }
+        Append(item.op == "set" ? "在 " + key + " 输入 " : item.op == "" ? "核对 " + item.name :
+            (item.op == "toggle" ? "切换 " : item.op == "select" ? "选择 " : "按下 ") + key);
+    }
+    void Append(string line)
+    {
+        if (voiceCancel != null || input.IsReadOnly)
+            return;
+        R("Local").IsChecked = true;
+        if (input.Text.Length > 0 && !input.Text.EndsWith("\n"))
+            input.AppendText(Environment.NewLine);
+        input.AppendText(line.Replace('\r', ' ').Replace('\n', ' '));
+        input.CaretIndex = input.Text.Length;
+        input.ScrollToEnd();
+        input.Focus();
+        Status("已加入任务，尚未执行。");
+    }
+    void CopyResult()
+    {
+        if (displayed == null && log.Text.Length == 0)
+            return;
+        try
+        {
+            string text = ocrMode && displayed != null ? string.Join(Environment.NewLine, list.Items.Cast<Row>().Select(x => x.Label)) : log.Text;
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                Clipboard.SetText(text);
+                Status("已复制到剪贴板。");
+            }
+        }
+        catch { Status("剪贴板忙，请重试。", true); }
+    }
+    void PickPoint(object sender, MouseButtonEventArgs e)
+    {
+        if (working || mcp || voiceCancel != null || InSheet || !Is("Points") || displayed?.View.image == null)
+            return;
+        if (!displayed.PointGrant)
+        {
+            Status("此画面尚未通过坐标校验。请启用画面操作并重新读取。", true);
+            return;
+        }
+        var p = e.GetPosition(overlay);
+        var r = Fit(overlay, displayed.View.image);
+        if (r.IsEmpty || !r.Contains(p) || p.X >= r.Right || p.Y >= r.Bottom)
+            return;
+        point = new PointAction { op = "click", x = (int)((p.X - r.X) / r.Width * displayed.View.image.PixelWidth), y = (int)((p.Y - r.Y) / r.Height * displayed.View.image.PixelHeight) };
+        marker = null;
+        word = null;
+        DrawMarker();
+        Append("点击 @" + point.x + "," + point.y);
+    }
+    void Mark(Frame f, Item item, PointAction action)
+    {
+        if (displayed != f)
+            Present(f);
+        marker = item;
+        point = action;
+        word = null;
+        DrawMarker();
+    }
+    static Rect Fit(Canvas canvas, BitmapSource img)
+    {
+        if (canvas.ActualWidth < 1 || canvas.ActualHeight < 1)
+            return Rect.Empty;
+        double scale = Math.Min(canvas.ActualWidth / img.PixelWidth, canvas.ActualHeight / img.PixelHeight);
+        double w = img.PixelWidth * scale, h = img.PixelHeight * scale;
+        return new Rect((canvas.ActualWidth - w) / 2, (canvas.ActualHeight - h) / 2, w, h);
+    }
+    void DrawMarker() => DrawOn(overlay, displayed, marker, point, word);
+    void DrawOn(Canvas canvas, Frame f, Item item, PointAction action, OcrLine ocr)
+    {
+        canvas.Children.Clear();
+        if (f?.View.image == null)
+            return;
+        var img = f.View.image;
+        var rect = Fit(canvas, img);
+        if (rect.IsEmpty)
+            return;
+        double scale = rect.Width / img.PixelWidth;
+        if (action != null)
+        {
+            double x = rect.X + action.x * scale, y = rect.Y + action.y * scale;
+            if (action.op == "drag")
+            {
+                var line = new Line { X1 = x, Y1 = y, X2 = rect.X + action.endX * scale, Y2 = rect.Y + action.endY * scale, Stroke = ColorOf("Signal"), StrokeThickness = 3 };
+                canvas.Children.Add(line);
+                var end = new Ellipse { Width = 16, Height = 16, Stroke = ColorOf("Ink"), StrokeThickness = 2, Fill = ColorOf("Signal") };
+                Canvas.SetLeft(end, line.X2 - 8);
+                Canvas.SetTop(end, line.Y2 - 8);
+                canvas.Children.Add(end);
+            }
+            var ring = new Ellipse { Width = 26, Height = 26, Stroke = ColorOf("Signal"), StrokeThickness = 3, Fill = new SolidColorBrush(Color.FromArgb(50, 255, 94, 30)) };
+            Canvas.SetLeft(ring, x - 13);
+            Canvas.SetTop(ring, y - 13);
+            canvas.Children.Add(ring);
+            var centre = new Ellipse { Width = 7, Height = 7, Fill = ColorOf("Ink"), Stroke = Brushes.White };
+            Canvas.SetLeft(centre, x - 3.5);
+            Canvas.SetTop(centre, y - 3.5);
+            canvas.Children.Add(centre);
+            return;
+        }
+        var b = ocr == null ? f.PixelRect(item) : new Rect(ocr.x, ocr.y, ocr.width, ocr.height);
+        if (b.IsEmpty)
+            return;
+        var outline = new Rectangle { Width = Math.Max(10, b.Width * scale + 6), Height = Math.Max(10, b.Height * scale + 6), Stroke = ColorOf("Signal"), StrokeThickness = 2.5, Fill = new SolidColorBrush(Color.FromArgb(38, 255, 100, 50)) };
+        Canvas.SetLeft(outline, rect.X + b.Left * scale - 3);
+        Canvas.SetTop(outline, rect.Y + b.Top * scale - 3);
+        canvas.Children.Add(outline);
+        if (motion)
+            outline.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.45, 1, TimeSpan.FromMilliseconds(100)));
+    }
+}

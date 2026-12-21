@@ -1,0 +1,306 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Collections.Generic;
+using System.Threading;
+
+sealed class Recipe
+{
+    public string Name, Script;
+    public bool Model;
+    public override string ToString() => Name;
+}
+
+sealed class Preferences
+{
+    public string Url = "", Model = "", Key = "", Language = "", Voice = "";
+    public bool Responses, Remember, ReduceMotion, SaveModel, OneReview = true;
+    public int Rounds = 12;
+    public List<Recipe> Recipes = new List<Recipe>();
+    // The revision travels with the edited snapshot and is outside the persisted schema.
+    internal string StoreRevision;
+    public ModelOptions Options() => new ModelOptions { Url = Url, Model = Model, Key = Key, Responses = Responses };
+    public Preferences Copy() => new Preferences
+    {
+        Url = Url,
+        Model = Model,
+        Key = Key,
+        Responses = Responses,
+        Remember = Remember,
+        SaveModel = SaveModel,
+        ReduceMotion = ReduceMotion,
+        Language = Language,
+        Voice = Voice,
+        OneReview = OneReview,
+        Rounds = Rounds,
+        Recipes = Recipes?.ToList(),
+        StoreRevision = StoreRevision
+    };
+}
+
+sealed class LocalStore
+{
+    const int MaxBytes = 1024 * 1024, MaxRecipes = 40, MaxScriptLength = 8000;
+    static readonly Encoding Utf8 = new UTF8Encoding(false, true);
+    readonly string root;
+    string FileName => Path.Combine(root, "preferences.bin");
+    string BackupFile => FileName + ".bak";
+    string OlderBackupFile => BackupFile + ".1";
+
+    sealed class Snapshot
+    {
+        public readonly Preferences Value;
+        public readonly byte[] Blob;
+        public Snapshot(Preferences value, byte[] blob)
+        {
+            Value = value;
+            Blob = blob;
+        }
+    }
+
+    internal LocalStore(string directory = null)
+    {
+        root = Path.GetFullPath(directory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RCEasyControl"));
+    }
+
+    // Merely trying the portable app should not create a preferences folder or lock file.
+    // Save re-reads the revision while holding the lock, including after an empty first read.
+    bool StoreExists()
+    {
+        try
+        {
+            if ((File.GetAttributes(root) & FileAttributes.Directory) == 0)
+                throw new IOException("设置目录与已有文件冲突。");
+            return true;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
+    public Preferences Load(out bool failed)
+    {
+        failed = false;
+        var p = new Preferences();
+        try
+        {
+            if (StoreExists())
+                using (AcquireLock())
+                {
+                    var main = Read(FileName, out bool mainExists, allowUnavailable: true);
+                    var selected = main;
+                    if (selected == null)
+                    {
+                        bool olderExists = false;
+                        selected = Read(BackupFile, out bool newestExists, allowUnavailable: true)
+                            ?? Read(OlderBackupFile, out olderExists, allowUnavailable: true);
+                        failed = selected == null && (mainExists || newestExists || olderExists);
+                    }
+                    if (selected != null)
+                    {
+                        p = selected.Value;
+                        p.StoreRevision = Revision(selected.Blob);
+                        if (main == null)
+                            p.SaveModel = false;
+                        ApplyRetention(p);
+                    }
+                }
+        }
+        catch (IOException) { failed = true; }
+        catch (UnauthorizedAccessException) { failed = true; }
+
+        if (!p.SaveModel)
+        {
+            p.Url = Env("URL");
+            p.Model = Env("MODEL");
+            p.Key = Env("KEY");
+            p.Responses = Env("RESPONSES") == "1" || string.Equals(Env("RESPONSES"), "true", StringComparison.OrdinalIgnoreCase);
+        }
+        return p;
+    }
+
+    public void Save(Preferences p)
+    {
+        if (p == null)
+            throw new ArgumentNullException(nameof(p));
+        var copy = p.Copy();
+        ApplyRetention(copy);
+        byte[] blob = Encode(copy);
+        string revision = Revision(blob);
+
+        using (AcquireLock())
+        {
+            var main = Read(FileName, out _);
+            var newest = Read(BackupFile, out _);
+            var older = main != null && newest != null ? null : Read(OlderBackupFile, out _);
+            var current = main ?? newest ?? older;
+            if (copy.StoreRevision != (current == null ? null : Revision(current.Blob)))
+                throw new InvalidOperationException("本地设置或任务库已被其他实例更新。请重新打开应用后再保存。");
+
+            // Keep the last two readable generations. A corrupt primary never becomes a backup.
+            if (main != null && newest != null)
+                UpdateBackup(OlderBackupFile, newest, true);
+            else
+                UpdateBackup(OlderBackupFile, older, false);
+            UpdateBackup(BackupFile, main ?? newest, main != null);
+            WriteAtomically(FileName, blob);
+            p.StoreRevision = revision;
+        }
+    }
+
+    static string Env(string name) => Environment.GetEnvironmentVariable("RCEASYCONTROL_" + name) ?? "";
+
+    static void ApplyRetention(Preferences p)
+    {
+        if (!p.SaveModel)
+        {
+            p.Url = p.Model = "";
+            p.Responses = p.Remember = false;
+        }
+        if (!p.Remember)
+            p.Key = "";
+    }
+
+    static void Validate(Preferences p)
+    {
+        if (p?.Recipes == null)
+            throw new InvalidDataException("任务库格式无效。");
+        if (p.Recipes.Count > MaxRecipes)
+            throw new InvalidDataException("最多保存 40 项任务。");
+        foreach (var recipe in p.Recipes)
+        {
+            if (recipe == null || string.IsNullOrWhiteSpace(recipe.Name) || recipe.Script == null)
+                throw new InvalidDataException("任务名称或内容无效。");
+            if (recipe.Script.Length > MaxScriptLength)
+                throw new InvalidDataException("每项任务最多 8000 字符。");
+        }
+    }
+
+    static void ValidateSize(long size)
+    {
+        if (size <= 0 || size > MaxBytes)
+            throw new InvalidDataException("设置文件大小超出范围。任务库最多占用 1 MiB。");
+    }
+
+    static byte[] Encode(Preferences p)
+    {
+        Validate(p);
+        byte[] plain = Utf8.GetBytes(Json.Dump(p));
+        try
+        {
+            ValidateSize(plain.Length);
+            byte[] blob = ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser);
+            ValidateSize(blob.Length);
+            return blob;
+        }
+        finally { Array.Clear(plain, 0, plain.Length); }
+    }
+
+    static Snapshot Read(string path, out bool exists, bool allowUnavailable = false)
+    {
+        exists = true;
+        try
+        {
+            byte[] blob;
+            using (var reader = new BinaryReader(File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read)))
+            {
+                long length = reader.BaseStream.Length;
+                ValidateSize(length);
+                blob = reader.ReadBytes((int)length);
+                if (blob.Length != length)
+                    throw new EndOfStreamException();
+            }
+            byte[] plain = ProtectedData.Unprotect(blob, null, DataProtectionScope.CurrentUser);
+            try
+            {
+                ValidateSize(plain.Length);
+                var p = Json.Codec().Deserialize<Preferences>(Utf8.GetString(plain));
+                Validate(p);
+                return new Snapshot(p, blob);
+            }
+            finally { Array.Clear(plain, 0, plain.Length); }
+        }
+        catch (FileNotFoundException) { exists = false; }
+        catch (InvalidDataException) { }
+        catch (EndOfStreamException) { }
+        catch (IOException) when (allowUnavailable) { }
+        catch (UnauthorizedAccessException) when (allowUnavailable) { }
+        catch (CryptographicException) { }
+        catch (ArgumentException) { }
+        catch (InvalidOperationException) { }
+        catch (FormatException) { }
+        catch (OverflowException) { }
+        return null;
+    }
+
+    static string Revision(byte[] blob)
+    {
+        using (var hash = SHA256.Create())
+            return Convert.ToBase64String(hash.ComputeHash(blob));
+    }
+
+    void UpdateBackup(string path, Snapshot snapshot, bool replace)
+    {
+        if (snapshot == null)
+        {
+            File.Delete(path);
+            return;
+        }
+        var p = snapshot.Value;
+        if (!replace && !p.SaveModel && !p.Remember && !p.Responses &&
+            string.IsNullOrEmpty(p.Url) && string.IsNullOrEmpty(p.Model) && string.IsNullOrEmpty(p.Key))
+            return;
+        // Backups preserve tasks and local preferences without retaining model credentials.
+        p.SaveModel = false;
+        ApplyRetention(p);
+        WriteAtomically(path, Encode(p));
+    }
+
+    FileStream AcquireLock()
+    {
+        Directory.CreateDirectory(root);
+        string path = Path.Combine(root, "preferences.lock");
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return File.Open(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException error) when ((error.HResult & 0xffff) == 32 || (error.HResult & 0xffff) == 33)
+            {
+                if (attempt == 10)
+                    throw new IOException("另一个实例正在保存本地设置。请稍后重试。", error);
+                Thread.Sleep(25);
+            }
+        }
+    }
+
+    void WriteAtomically(string path, byte[] blob)
+    {
+        // All writers share this staging slot under the exclusive lock.
+        string staging = FileName + ".tmp";
+        try
+        {
+            using (var file = File.Open(staging, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                file.Write(blob, 0, blob.Length);
+                file.Flush(true);
+            }
+            if (File.Exists(path))
+                File.Replace(staging, path, null);
+            else
+                File.Move(staging, path);
+        }
+        catch
+        {
+            try
+            {
+                File.Delete(staging);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            throw;
+        }
+    }
+}

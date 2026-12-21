@@ -1,0 +1,40 @@
+# RCEasyControl 1.0.0 · Windows x64
+
+让选中的窗口在后台工作。按住说话，松开检查，再允许填写或点击。
+
+## 快速上手
+
+1. 使用 Windows 10 2004 或更新版本、Windows 11 的 x64 电脑，需要 .NET Framework 4.8。便携版请先完整解压到本机目录，双击 `RCEasyControl.exe`。安装版可从开始菜单打开。
+2. 点 **试跑离线示例**。它会打开练习窗口，填写「上海」，点击「查询」，核对结果。无需网络、模型或麦克风。
+3. 保持窗口打开且未最小化。选中草稿全文，按住 **F8** 说「把目的地填成杭州，点一下查询，等到出现已查询杭州」。松开后核对文字。也可以直接用下面三行替换草稿。
+4. 勾选 **仅演练**，按 **Ctrl + Enter** 预览。取消勾选，再按一次，核对目标和步骤后允许实际操作。在运行中按两次 **Esc** 可停止后续步骤。已经发出的动作可能仍会完成。
+
+```text
+在「目的地」输入 杭州
+点击 查询
+等待出现 已查询 杭州
+```
+
+**常用操作**　Ctrl + K 查找，Ctrl + R 读窗，Ctrl + J 整理口语，Ctrl + S 保存任务，Ctrl + N 新建任务。最多六个任务窗。默认仅后台操作，兼容性取决于应用。填写会替换原有内容。先用测试数据演练。
+
+**语音**　默认使用 Windows 桌面语音识别器。增强中英听写可从「设置」在线安装，或选择两个上游原包离线导入。长句请用 F8 按住说完，特别留意否定、数字和同音词。语音识别在本机运行。
+
+**Codex**　点「接入 Codex → 检查接入状态」，核对路径，再点「连接此副本」。也可运行同目录的 `Connect-Codex.cmd`。更改后重启 Codex 或新建 CLI 会话。卸载或移动程序前先移除连接。使用 MCP 或模型功能时请检查接收方及授权内容。不要共享敏感窗口。
+
+**文件**　保留标准采集 DLL 与主程序。在启动终端设置 `$env:RCEASYCONTROL_CAPTURE = 'standard'` 可停用可选的闭源图形加速模块。设置和任务保存在 `%LOCALAPPDATA%\RCEasyControl`，便携版也使用此目录。卸载保留用户数据。
+
+## Quick start
+
+Use x64 Windows 10 version 2004 or later, or Windows 11, with .NET Framework 4.8. Extract the entire portable ZIP before starting `RCEasyControl.exe`, or launch the installed app from the Start menu. The interface is in Simplified Chinese.
+
+1. Select **试跑离线示例** for an offline fill, click and result check. The practice window uses fictional data.
+2. Keep the target restored. Replace the draft with the three lines above, or hold **F8** to dictate. Review the text, particularly names and negation. Optional bilingual voice is available in **设置**. Recognition runs locally.
+3. Rehearse with **仅演练** checked and **Ctrl + Enter**. Uncheck it and run again to review and approve. Press **Esc** twice during execution to stop future steps. A delivered action may still complete.
+4. **Ctrl + K** searches, **Ctrl + R** reads, **Ctrl + J** converts speech to steps, **Ctrl + S** saves and **Ctrl + N** opens another task. Up to six tasks can work on different windows. Support varies by app. Text entry replaces the field.
+5. Open **接入 Codex → 检查接入状态**, review both paths and select **连接此副本**, or use `Connect-Codex.cmd`. Restart Codex or open a fresh CLI session. Remove the registration before moving or uninstalling. Review what MCP clients and external models may receive.
+
+Keep the standard capture DLL next to the EXE. Launch with `RCEASYCONTROL_CAPTURE=standard` to disable the optional closed-source graphics module. Both builds keep settings and tasks in `%LOCALAPPDATA%\RCEasyControl`. Uninstall retains these data.
+
+[使用指南 / Guide](https://github.com/RulerCor/RCEasyControl/blob/v1.0.0/docs/guide.md) · [MCP](https://github.com/RulerCor/RCEasyControl/blob/v1.0.0/docs/mcp.md) · [下载与校验 / Release and checksums](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.0.0)
+
+© RulerCor

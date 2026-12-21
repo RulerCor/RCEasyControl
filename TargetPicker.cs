@@ -1,0 +1,60 @@
+using System;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Windows.Input;
+
+// Drag from the selector. Normal WPF mouse capture ends on release, Esc or capture loss.
+sealed partial class PanelUI
+{
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(System.Drawing.Point point);
+    bool selecting;
+    void InstallTargetPicker()
+    {
+        var button = B("TargetDrag");
+        button.PreviewMouseLeftButtonDown += (s, e) =>
+        {
+            if (working || InSheet || selecting)
+                return;
+            e.Handled = true;
+            if (!button.CaptureMouse())
+                return;
+            selecting = true;
+            Status("拖到目标窗口后松开。按 Esc 取消。");
+        };
+        button.PreviewMouseLeftButtonUp += async (s, e) =>
+        {
+            if (!selecting)
+                return;
+            e.Handled = true;
+            var hasPoint = Native.GetCursorPos(out var location);
+            var h = hasPoint ? Native.GetAncestor(WindowFromPoint(location), 2) : IntPtr.Zero;
+            selecting = false;
+            button.ReleaseMouseCapture();
+            if (working || InSheet || h == IntPtr.Zero)
+            {
+                Status("没有选择窗口。");
+                return;
+            }
+            var local = revision;
+            await Refresh();
+            if (working || InSheet || local != revision)
+                return;
+            var matched = picker.Items.OfType<Target>().FirstOrDefault(t => t.H == h);
+            if (matched == null)
+            {
+                Status("请选择其他应用的普通窗口。", true);
+                return;
+            }
+            picker.SelectedItem = matched;
+            Status("已选中  " + matched.Exe + "，尚未读取。");
+        };
+        button.LostMouseCapture += (s, e) => { if (selecting) CancelTargetPicker(); };
+        button.Click += (s, e) => { if (!selecting && !working && !InSheet) { picker.Focus(); picker.IsDropDownOpen = true; } };
+    }
+    void CancelTargetPicker()
+    {
+        selecting = false;
+        B("TargetDrag").ReleaseMouseCapture();
+        Status("已取消选择。");
+    }
+}

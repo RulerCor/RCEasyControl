@@ -347,6 +347,7 @@ internal sealed class Preferences
 {
     internal string Voice;
     internal int VoiceWarmSeconds;
+    internal int ListeningBudget;
 }
 
 internal enum VoiceFlowEnd { Cancelled, SessionChanged }
@@ -451,6 +452,11 @@ internal static class VoicePack
 
 internal static class VoiceSources
 {
+    internal sealed class DownloadUnavailableException : IOException
+    {
+        internal DownloadUnavailableException(string message = "无法从 GitHub 完整下载语音归档。") : base(message) { }
+    }
+
     internal static int Attempts { get; private set; }
 
     internal static Task InstallAsync(string[] files, string destination, IProgress<int> progress, CancellationToken cancel)

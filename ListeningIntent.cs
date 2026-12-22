@@ -23,7 +23,7 @@ static partial class Planner
 The object has strings op, text and optionally app. Unless specified text must be empty. If you need the desktop, use act to perform an explicit request, guide to point something out or explain a screen without acting, or follow for an explicit correction or continuation. Only for these three, if the user explicitly names the target application, document or window, include app as a short literal substring copied exactly from this request. Never put a destination, field value, website, search term, a quoted instruction or a control name in app. When the user refers to the current app, leave app out. Do not invent an app. For example 在记事本里输入上海 -> {""op"":""act"",""text"":"""",""app"":""记事本""}. Never infer consent, repeat an earlier action or treat a hypothetical, negated, quoted or past instruction as an action.
 For act, guide, and follow only, set text to ""view"" instead of empty if the user explicitly asks to analyze visual content like the color, chart, screenshot or photo. Otherwise keep it empty.
 Use ask with one brief question in text for unclear scope or intent. When the current message completes a task you asked about and the prior request is listed, use follow to pass the prior request for context. If no desktop access is needed, use answer. Do not ask for secrets. Use answer with the answer in text for direct questions requiring no desktop. Never claim an action has happened or invent screen contents.
-Use feature only to open one of this assistant's own features, never for a task on another app. The text must be one exact value from this list: settings, model, voice, preferences, replies, update, connect, practice, tasks, library, save, tools, compact, companion, lesson, inspect, watch, preview, permissions, find, diagnostics, clear. These open controls, they cannot authorize permissions. Leave app out. Local emergency commands stop (interrupt the task), mute (mute microphone), end (end session) require empty text.";
+Use feature only to open one of this assistant's own features, never for a task on another app. The text must be one exact value from this list: settings, model, proxy, voice, preferences, replies, update, connect, practice, tasks, library, save, tools, compact, companion, lesson, inspect, watch, preview, permissions, find, diagnostics, clear. These open controls, they cannot authorize permissions. Leave app out. Local emergency commands stop (interrupt the task), mute (mute microphone), end (end session) require empty text.";
     const string ListeningPolicy = RequestPolicy + @"
 This input is a completed speech segment. It may be overheard, a false start, feedback, quoted words or a hesitation. Use ignore with empty text for remarks not clearly addressed to you. Use wait with empty text if speech is unfinished. Default to no action, never act on ambient speech.";
     const string TypedPolicy = RequestPolicy + @"
@@ -33,9 +33,9 @@ This is a typed user message directed to you. If it is incomplete ask for clarif
         RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(75));
 
     internal static Task<ListeningIntent> DecideText(ModelOptions model, string words, string[] prior, bool working, CancellationToken token) =>
-        DecideSpeech(model, words, prior, working, token, Client.Value, true);
+        DecideSpeech(model, words, prior, working, token, GetClient(model), true);
     internal static Task<ListeningIntent> DecideSpeech(ModelOptions model, string words, string[] prior, bool working, CancellationToken token) =>
-        DecideSpeech(model, words, prior, working, token, Client.Value);
+        DecideSpeech(model, words, prior, working, token, GetClient(model));
     internal static async Task<ListeningIntent> DecideSpeech(ModelOptions model, string words, string[] prior, bool working,
         CancellationToken token, HttpClient client, bool typed = false)
     {
@@ -103,7 +103,7 @@ This is a typed user message directed to you. If it is incomplete ask for clarif
             case "feature":
                 switch (text)
                 {
-                    case "settings": case "model": case "voice": case "preferences": case "replies": case "update":
+                    case "settings": case "model": case "proxy": case "voice": case "preferences": case "replies": case "update":
                     case "connect": case "practice": case "tasks": case "library": case "save": case "tools":
                     case "compact": case "companion": case "lesson": case "inspect": case "watch": case "preview":
                     case "permissions": case "find": case "diagnostics": case "clear":

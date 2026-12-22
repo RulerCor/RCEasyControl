@@ -32,7 +32,8 @@ try {
     $env:TEMP = $build.FullName
     $env:TMP = $build.FullName
     & $compiler /nologo /noconfig /deterministic+ /platform:x64 /langversion:latest `
-        /optimize+ /codepage:65001 /target:exe "/out:$executable" $source.FullName `
+        /optimize+ /codepage:65001 /r:System.dll /target:exe "/out:$executable" $source.FullName `
+        (Join-Path $source.DirectoryName 'GraphicsBridge.cs') (Join-Path $source.DirectoryName 'CaptureLifetime.cs') `
         (Join-Path $root 'DirectViewTestDoubles.cs') (Join-Path $root 'DirectViewLateCancelTests.cs')
     if ($LASTEXITCODE -ne 0) { throw "DirectView test compilation failed (exit $LASTEXITCODE)." }
 

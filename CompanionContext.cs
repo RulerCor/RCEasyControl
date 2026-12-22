@@ -60,7 +60,7 @@ sealed class CompanionContext
         model != null && options != null && target == selected && selected.H == handle && selected.Pid == process &&
         selected.Start == start && allowed == permissions && (expires == 0 || now < expires) &&
         model.Url?.Trim() == options.Url?.Trim() && model.Model?.Trim() == options.Model?.Trim() &&
-        model.Mode == options.Mode && model.Responses == options.Responses && model.Key == options.Key && model.Directions == options.Directions;
+        model.UseSystemProxy == options.UseSystemProxy && model.Mode == options.Mode && model.Responses == options.Responses && model.Key == options.Key && model.Directions == options.Directions;
 
     public void Toggle()
     {

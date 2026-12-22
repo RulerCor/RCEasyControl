@@ -121,7 +121,6 @@ sealed partial class PanelUI
             ForgetTarget();
             if (ConsumerMode)
             {
-                ForgetRunGrant();
                 ClearFollowup();
                 HideResult();
                 UpdateModelFace();
@@ -362,7 +361,7 @@ sealed partial class PanelUI
         if (initializing)
             return;
         var picture = Is("Picture");
-        if (ConsumerMode) CheckGrantScope();
+        if (ConsumerMode) CheckConversationScope();
         C("Ocr").IsEnabled = C("Points").IsEnabled = picture;
         if (!picture)
         {
@@ -503,7 +502,6 @@ sealed partial class PanelUI
         {
             EndReplySession();
             ForgetQuestion();
-            ForgetRunGrant();
             ClearFollowup();
         }
         ClearCompanionContext();
@@ -731,7 +729,6 @@ sealed partial class PanelUI
             HideResult();
             runningModel = !read && !demo;
             inspectRequested = read;
-            if (demo || read || guidance || previewOnly == true) ForgetRunGrant();
             if (demo || read) ClearFollowup();
         }
         var total = Stopwatch.StartNew();
@@ -773,6 +770,27 @@ sealed partial class PanelUI
             if (guidance)
                 guideTask = scope;
             Announce(NarrationStage.Running);
+            // Only a local submission creates this binding. Sharing clients, live
+            // sessions and the script editor use their own review paths.
+            var chosen = dialog?.Model ?? (!demo && !read && (ConsumerMode || R("Model").IsChecked == true) ? prefs.Options() : null);
+            int submittedRoute = TurnRoute;
+            Task<bool> BoundRequest(Review action) => W.Dispatcher.InvokeAsync(() =>
+            {
+                if (!Allowed() || !ConsumerMode || mcp || closingPanel || !working || InSheet ||
+                    id != revision || current != cancel || task != scope || picker.SelectedItem != target ||
+                    submittedRoute != TurnRoute || !scope.Active || scope.Target != target ||
+                    (owner != null && (!handsFreeTurn || !RoomMatches(owner) || owner.Target != target)))
+                    return false;
+                var now = prefs.Options();
+                if (chosen == null || chosen.Model != now.Model || chosen.Key != now.Key ||
+                    chosen.Url != now.Url || chosen.Responses != now.Responses || chosen.UseSystemProxy != now.UseSystemProxy ||
+                    chosen.Mode != now.Mode || chosen.Directions != now.Directions) return false;
+                if (action != null && (!scope.IsActingOn(action.Snapshot) ||
+                    action.Snapshot.View.target != target || (action.Control == null) == (action.Pointer == null)))
+                    return false;
+                if (action == null && !fromRoom) OpenTaskBar(scope);
+                return Allowed() && scope.Active;
+            }).Task;
             var job = new Runbook
             {
                 Scope = scope,
@@ -791,22 +809,15 @@ sealed partial class PanelUI
                         W.Dispatcher.InvokeAsync(() => ShowGuide(id, f, i, p, caption, token)).Task.Unwrap()) : null,
                 StillAllowed = ConsumerMode ? new Func<bool>(Allowed) : null,
                 Demo = demo,
-                Model = dialog?.Model ?? (!demo && !read && (ConsumerMode || R("Model").IsChecked == true) ? prefs.Options() : null),
+                Model = chosen,
+                CheckSubmission = ConsumerMode && chosen != null ? new Func<Review, Task<bool>>(BoundRequest) : null,
                 ModelTextReview = dialog?.ReviewText ?? (ConsumerMode ? "\n\n" + text +
                     (context == null ? "" : "\n\n" + string.Join("\n",context)) : null),
                 PriorUserRequests = dialog?.Prior ?? context,
                 ModelLimit = prefs.Rounds,
                 ReserveRequest = owner == null ? null : new Action(owner.ReserveRequest),
                 CanBatch = prefs.OneReview,
-                Ask = r => W.Dispatcher.InvokeAsync(async () =>
-                {
-                    if (stopwatch.ElapsedMilliseconds >= Interlocked.Read(ref until)) return false;
-                    bool allowed = await Confirm(scope, r, ct, draftReview);
-                    if (allowed && r.ModelAccess && !fromRoom && Allowed()) OpenTaskBar(scope);
-                    if (allowed && r.ModelAccess && r.Reusable && grant != null && Fits(grant))
-                        Interlocked.Exchange(ref until, Math.Min(Interlocked.Read(ref until),grant.Until));
-                    return allowed && stopwatch.ElapsedMilliseconds < Interlocked.Read(ref until);
-                }).Task.Unwrap(),
+                Ask = r => W.Dispatcher.InvokeAsync(() => Confirm(scope, r, ct, draftReview)).Task.Unwrap(),
                 Show = f => Post(id, () =>
                 {
                     Present(f);
@@ -848,7 +859,6 @@ sealed partial class PanelUI
                 {
                     EndReplySession();
                     ClearFollowup();
-                    ForgetRunGrant();
                     if (receipt != null) Answer("操作尚未核实", receipt, false, true, true);
                 }
                 Status(receipt ?? "任务已取消。", receipt != null);
@@ -863,7 +873,6 @@ sealed partial class PanelUI
                 Announce(NarrationStage.Failed);
                 if (ConsumerMode)
                 {
-                    ForgetRunGrant();
                     ClearFollowup();
                     Answer("任务已停止", e.Message, false, true, true);
                 }

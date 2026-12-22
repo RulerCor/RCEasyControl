@@ -20,6 +20,10 @@ sealed partial class PanelUI
     bool RealtimeWindowVisible(Target target, Window window) => picker.SelectedItem == target && companion == window &&
         window.IsVisible && W.IsVisible && W.WindowState != WindowState.Minimized;
 
+    // wss://host/deployment/v1/realtime and https://host/deployment/v1/responses
+    // share a provider. Another port or deployment at that host remains independent.
+    bool UseRealtimeSystemProxy(Uri endpoint) => prefs.UsesRealtimeSystemProxy(endpoint);
+
     Action WatchRealtimeWindow(Target target, Window window, Action revoke)
     {
         void Validate()
@@ -52,6 +56,7 @@ sealed partial class PanelUI
         var window = companion;
         if (!CanvasReady || window?.IsVisible != true || picker.SelectedItem is not Target target)
             return;
+        RefreshPreferences();
         var id = revision;
         bool guided = Guided;
         bool authorizing = liveAuthorizing = true;
@@ -86,6 +91,7 @@ sealed partial class PanelUI
                 };
                 var uri = RealtimeLink.ResolveEndpoint(options.Endpoint, options.Model, options.BearerKey);
                 Desktop.Require(uri.IsLoopback || options.BearerKey.Length > 0, "请填写此服务的专用密钥。");
+                options.UseSystemProxy = UseRealtimeSystemProxy(uri);
                 target.Check();
                 liveEndpoint = options.Endpoint;
                 liveModel = options.Model;

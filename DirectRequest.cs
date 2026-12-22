@@ -10,7 +10,7 @@ using System.Windows.Controls;
 sealed partial class PanelUI
 {
     // A model may name a literal in the request. Window titles and process lists
-    // stay local until the user authorizes the one resulting target.
+    // stay local. Only the bound target is read when starting a task.
     // One unanswered question survives the user's next message in this panel only.
     string clarifying;
     long clarifyUntil;
@@ -25,7 +25,7 @@ sealed partial class PanelUI
     {
         var m = clarifyService;
         if (m != null && stopwatch.ElapsedMilliseconds < clarifyUntil && p.Url == m.Url && p.Key == m.Key &&
-            p.Model == m.Model && p.Responses == m.Responses && p.Mode == m.Mode && p.Directions == m.Directions)
+            p.UseSystemProxy == m.UseSystemProxy && p.Model == m.Model && p.Responses == m.Responses && p.Mode == m.Mode && p.Directions == m.Directions)
             return clarifying;
         ForgetQuestion();
         return null;
@@ -119,15 +119,13 @@ sealed partial class PanelUI
         }
         ++listVersion;
         ClearFollowup();
-        ForgetRunGrant();
         automaticTarget = target;
         picker.ItemsSource = new[] { target };
         picker.SelectedItem = target;
         Visible("Prompt", false);
     }
     Func<string, bool> chooseByName;
-    // Only identify a local candidate. A name or ordinal can never confirm
-    // model access or an individual action.
+    // A clarification narrows the original request to one matching local window.
     static int ChoiceIndex(Target[] choices, string raw)
     {
         string name = (raw ?? "").Trim().TrimEnd('。','！','!','.','，',',').Trim();
@@ -324,6 +322,7 @@ sealed partial class PanelUI
         {
             case "settings": OpenOptions(); break;
             case "model": OpenModelSetup(); break;
+            case "proxy": OpenProxyChoices(); break;
             case "voice": OpenVoiceChoices(); break;
             case "preferences": OpenControlChoices(); break;
             case "replies": OpenOutputChoices(); break;

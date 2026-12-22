@@ -161,7 +161,8 @@ sealed class Review
     public PointAction Pointer;
     internal IReadOnlyList<LocalReviewRow> LocalRows;
     internal bool PriorActions;
-    internal bool ModelAccess, CanOfferRoutine, AllowRoutine, Reusable;
+    internal bool ModelAccess, CanOfferRoutine, Reusable;
+    internal bool AllowRoutine { get; set; }
 }
 
 internal sealed class LocalReviewRow
@@ -196,6 +197,9 @@ sealed class Runbook
     public bool Demo, ReadOnly, Dry;
     public ModelOptions Model;
     internal bool Consumer;
+    // Present only for a local text/voice submission. Bound to one target and
+    // model. Called at queue handoff and again with the actual dispatch frame.
+    internal Func<Review, Task<bool>> CheckSubmission;
     internal bool StartVisual;
     internal string OriginalRequest;
     internal Func<bool> StillAllowed;
@@ -205,6 +209,33 @@ sealed class Runbook
         ct.ThrowIfCancellationRequested();
         if (StillAllowed != null && !StillAllowed())
             throw new OperationCanceledException("当前授权已结束。");
+    }
+    // A page label or a model response alone is not a user request to carry
+    // out an external effect. Never convert those into a click-through dialog.
+    static readonly string[] Consequences = {
+        @"删除|移除|清空|销毁|格式化|\b(delete|remove|erase|wipe|format)\b",
+        @"转账|付款|支付|汇款|下单|购买|充值|订阅|\b(pay|buy|checkout|purchase|subscribe|transfer)\b",
+        @"发送|发给|提交|发表|投递|发布|上传|共享|分享|\b(send|submit|publish|post|upload|share)\b",
+        @"卸载|安装|\b(install|uninstall)\b"
+    };
+    static void RequireRequestedEffect(string request, Item item, Step step)
+    {
+        // An explicit "only read" or "do not change" applies to every mutation,
+        // including a pointer gesture with no control label.
+        string words = (request ?? "").Normalize(System.Text.NormalizationForm.FormKC);
+        const RegexOptions options = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
+        if (Regex.IsMatch(words, @"(?:只|仅)(?:需要?|用|要|允许|帮我|给我)?(?:查看|看一?下|看|读取|读出?|告诉我|说明|解释|分析|描述|回答|总结|核对)|(?:不(?:要|用|可|必|许)|禁止|别|勿)(?:做任何|做|进行)?(?:修改|改动|更改|变更|写入|输入|覆盖|操作|点击)|\b(?:read[- ]only|(?:only|just) (?:read|tell|describe|explain|inspect|summarize)|(?:do not|don't|never) (?:modify|change|edit|click|write|type))\b",
+            options, TimeSpan.FromMilliseconds(80)))
+            throw new InvalidOperationException("这一步超出了你说的范围，已停止。");
+        if (item == null || step == null || (step.op != "press" && step.op != "toggle")) return;
+        var label = ((item.nativeName ?? "") + " " + item.name).Normalize(System.Text.NormalizationForm.FormKC);
+        foreach (var pattern in Consequences)
+        {
+            if (!Regex.IsMatch(label, pattern, options)) continue;
+            if (!Regex.IsMatch(words, pattern, options) ||
+                Regex.IsMatch(words, @"(?:不(?:要|用|可|能|许|必)?|别|禁止|勿|never\b|do not\b|don't\b)\s*(?:" + pattern + ")", options))
+                throw new InvalidOperationException("这一步超出了你说的范围，已停止。");
+        }
     }
     internal static Instruction[] ExplicitSteps(string raw)
     {
@@ -346,12 +377,20 @@ sealed class Runbook
         bool adaptive = ai && Consumer && !Demo && Scope.Picture && Scope.Ocr && Scope.Points;
         bool visual = Scope.Picture && (!adaptive || StartVisual);
         var script = ai ? null : Instruction.Compile(TaskText);
-        var explicitSteps = ai && Consumer && !Dry && (PriorUserRequests == null || PriorUserRequests.Count == 0)
+        bool submitted = ai && Consumer && CheckSubmission != null;
+        var explicitSteps = !submitted && ai && Consumer && !Dry && (PriorUserRequests == null || PriorUserRequests.Count == 0)
             ? ExplicitSteps(OriginalRequest) : null;
         bool runRoutine = false;
         bool usedRoutine = false;
         var automaticTargets = new HashSet<string>(StringComparer.Ordinal);
-        if (ai)
+        if (submitted)
+        {
+            Planner.Endpoint(Model);
+            Desktop.Require(!string.IsNullOrWhiteSpace(Model.Model), "请先选择模型。");
+            if (!await CheckSubmission(null).ConfigureAwait(false)) throw new OperationCanceledException();
+            CheckDeadline(ct);
+        }
+        else if (ai)
         {
             var host = Planner.Endpoint(Model).GetLeftPart(UriPartial.Authority);
             Desktop.Require(!string.IsNullOrWhiteSpace(Model.Model), "请在设置中填写模型名称。");
@@ -497,6 +536,7 @@ sealed class Runbook
                 var planner = new ModelOptions
                 {
                     Url = Model.Url,
+                    UseSystemProxy = Model.UseSystemProxy,
                     Model = Model.Model,
                     Responses = Model.Responses,
                     Mode = Model.Mode,
@@ -612,7 +652,12 @@ sealed class Runbook
             Highlight(frame, item, point);
             Phase("等待操作  " + (index + 1) + " / " + count);
             bool full = !Demo && (ai ? visual : Scope.Picture && (Scope.Ocr || index == count - 1 || script[index + 1].NeedsImage));
-            var ask = skip ? null : Ask;
+            var ask = skip ? null : submitted ? CheckSubmission : Ask;
+            if (submitted)
+            {
+                RequireRequestedEffect(OriginalRequest, item, step);
+                Phase("正在操作  " + summary);
+            }
             if (ask != null && ai && !constrained && runRoutine && index < 6 && point == null &&
                 RoutineCandidate(item, step, OriginalRequest) && SameAsRequested(frame.View, explicitSteps, index, item, step) &&
                 automaticTargets.Add(item.rid) &&
@@ -642,7 +687,7 @@ sealed class Runbook
                 frame = await Scope.Act(frame, step, null, full, review =>
                 {
                     review.Message += "\n\n刚才指示的控件  " + referenced.name;
-                    return Ask(review);
+                    return ask(review);
                 }, ct, verifyObservation: view => Referent.RevalidateForDispatch(view, DateTime.UtcNow), checkAfter: desired);
             }
             else frame = await Scope.Act(frame, step, point, full, ask, ct);

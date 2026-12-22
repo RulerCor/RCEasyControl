@@ -69,22 +69,23 @@ internal static class ListeningChecks
         {
             var checks = new (string Name, Func<Rig, Task> Run)[]
             {
-                ("授权、拒绝、浮窗及主窗最小化", ConsentAndWindow),
+                ("点击说话直接进入、浮窗及主窗最小化", OpenAndMinimize),
                 ("收音不可用时就地恢复或继续打字", NoMicrophone),
                 ("被拒草稿保留、长文字完整提交", ResidentDraft),
                 ("连续听写、合句、忽略、澄清与回复", SpeechTurns),
                 ("待判断语句被新片段取代", SupersededJudgement),
                 ("静音、恢复与两种迟到回调", MuteAndLateCallbacks),
                 ("快速重新开启时等待旧识别器释放", RestartWaitsForRelease),
-                ("解绑、目标最小化、权限变化与关窗释放", ScopeAndClose),
-                ("自动定位、首次授权、同窗续说、找不到目标、静音打字和跨应用隔离", AutomaticRoom),
-                ("真实回环判断、后台执行及结果回读", LoopbackRoutine),
+                ("解绑、目标最小化、模型切换与关窗释放", ScopeAndClose),
+                ("自动定位、同窗续说、找不到目标、静音打字和跨应用隔离", AutomaticRoom),
+                ("多个匹配窗口先澄清，再只读取选中的窗口", AmbiguousWindow),
+                ("真实回环判断、明确覆盖写、任务隔离与结果回读", LoopbackActions),
                 ("改口判断中暂缓旧动作，忽略旁白后继续", PendingInterruption),
                 ("模型指引后用文字点它，位置只能沿用一次", GuideThenClick),
                 ("持续对话请求计数、上限与释放", SessionBudget),
-                ("动作审批必须在界面确认", ApprovalNeedsUi),
+                ("语音收回、迟到动作作废、重新请求只投递一次", WithdrawThenRetry),
                 ("文字改口和语音接续取消上一轮", Revisions),
-                ("浮窗停止判断与审批而不退出，迟到回复失效", StopKeepsRoom),
+                ("浮窗停止判断与在途任务而不退出，迟到动作失效", StopKeepsRoom),
                 ("本地停止词优先于挂起的判断和任务", EmergencyFirst)
             };
             int passed = 0;
@@ -116,33 +117,17 @@ internal static class ListeningChecks
         return app.Run();
     }
 
-    static async Task ConsentAndWindow(Rig rig)
+    static async Task OpenAndMinimize(Rig rig)
     {
         Must(rig.Panel.ConsumerMode, "必须使用 ConsumerMode");
         rig.Picker.SelectedItem = null;
-        Click(rig.Get<Button>("HandsFree"));
-        Must(rig.InSheet && !rig.Picker.IsDropDownOpen && rig.OpenCount == 0 && rig.Server.Count == 0,
-            "无需预选窗口就能申请开始对话，授权前不得收音或联网");
-        Click(rig.Get<Button>("Decline"));
-        rig.Select(rig.Target);
-
-        rig.Offer();
-        var disclosure = rig.Get<StackPanel>("SheetBody").Children.OfType<TextBlock>()
-            .Select(text => text.Text).ToArray();
-        Must(disclosure.Any(text => text.Contains("原始录音不上传") && text.Contains("旁人")) &&
-            disclosure.Any(text => text.Contains(rig.Server.Url.GetLeftPart(UriPartial.Authority)) && text.Contains(Model)),
-            "授权页没有写清转写内容及目的地");
-        await Drain();
-        Must(rig.OpenCount == 0 && rig.Bar == null && rig.Server.Count == 0, "确认前出现浮窗、收音或请求");
-        Click(rig.Get<Button>("Decline"));
-        await Drain();
-        Must(!rig.InSheet && rig.OpenCount == 0 && rig.Bar == null && rig.Server.Count == 0, "拒绝仍打开了收音或请求");
-
         var input = await rig.Start();
+        Must(rig.Picker.SelectedItem == null && !rig.Picker.IsDropDownOpen &&
+            rig.Reviews == 0 && rig.OpenCount == 1 && rig.Panel.TestRoomBudget == 0 && rig.Server.Count == 0,
+            "点击说话应直接开始不限次数的对话；没有语音时不选择窗口、不弹页、不发请求");
         var bar = rig.Bar;
         Must(bar != null && bar.IsVisible && bar.Topmost && !bar.ShowActivated && !bar.ShowInTaskbar,
             "浮窗应常驻置顶且不抢激活或出现在任务栏");
-        Must(MatchText(rig.Get<Button>("HandsFree"), "结束对话") && !rig.Picker.IsEnabled, "会话未锁定目标或缺少退出入口");
         foreach (string id in new[] { "ResidentStatus", "ResidentMute", "ResidentEnd" })
             Must(Find<FrameworkElement>(bar, id).IsVisible, "浮窗缺少可见入口 " + id);
 
@@ -163,10 +148,12 @@ internal static class ListeningChecks
         Must(rig.Server.Count == 0, "浮窗生命周期触发了模型请求");
 
         rig.Panel.W.WindowState = WindowState.Normal;
+        rig.Select(rig.Target);
         input = await rig.Start();
-        Click(rig.Get<Button>("HandsFree"));
+        input.Emit("结束对话。");
         await rig.Ended(input);
-        Must(rig.OpenCount == 2 && MatchText(rig.Get<Button>("HandsFree"), "持续对话"), "重复点击开始没有结束现有会话");
+        Must(rig.OpenCount == 2 && rig.Get<Button>("HandsFree").IsEnabled && rig.Server.Count == 0,
+            "语音结束后没有恢复说话入口，或把本地结束词发给模型");
     }
 
     static async Task SpeechTurns(Rig rig)
@@ -284,14 +271,14 @@ internal static class ListeningChecks
         {
             Click(Find<Button>(rig.Bar, "ResidentEnd"));
             await Until(() => input.Stops == 1 && rig.Bar == null, "首个会话正在释放");
-            rig.AcceptOffer();
+            rig.ClickTalk();
             await Task.Delay(250);
             duplicated = rig.Overlap || rig.OpenCount != 1;
         }
         finally { input.Release(); }
 
         if (!rig.Panel.TestRoomOpen)
-            rig.AcceptOffer();
+            rig.ClickTalk();
         await rig.WaitForInput(2);
         Must(input.Disposals == 1 && !duplicated && !rig.Overlap,
             "停止后立即重开，新识别器在旧识别器完成停止和释放之前就打开了");
@@ -299,10 +286,20 @@ internal static class ListeningChecks
 
     static async Task ScopeAndClose(Rig rig)
     {
+        await rig.SelectPractice();
+        const string query = "点击 查询";
+        rig.Panel.ListenDecision = (_, __, ___, ____, _____) => Task.FromResult(new ListeningIntent("act"));
         var input = await rig.Start();
+        input.Emit(query);
+        var pending = await rig.Server.Next();
+        pending.CheckWindow(query, 0, "等待查询");
+        var original = rig.Panel.TestRoomTask;
         rig.Picker.SelectedItem = null;
         await rig.Ended(input);
-        Must(rig.MainState.Contains("目标或权限"), "解绑后缺少停止原因");
+        Must(rig.MainState.Contains("应用") && rig.MainState.Contains("变更"), "解绑后缺少对话停止原因");
+        await pending.LateStep("press", "查询");
+        Must(!original.Active && !rig.Working && rig.Server.Count == 1, "解绑后仍保留旧任务或继续规划");
+        MustNotDispatched(original, "解绑后在途动作仍投递到了旧窗口");
         rig.Select(rig.Target);
 
         input = await rig.Start();
@@ -320,13 +317,13 @@ internal static class ListeningChecks
             return late.Task;
         };
         input = await rig.Start();
-        input.Emit("权限变化前的判断");
-        await Until(() => old.CanBeCanceled, "权限变化前开始判断");
-        rig.Get<CheckBox>("Strict").IsChecked = false;
+        input.Emit("模型变化前的判断");
+        await Until(() => old.CanBeCanceled, "模型变化前开始判断");
+        rig.Panel.TestChangeModel("另一个合成模型");
         await rig.Ended(input);
-        Must(old.IsCancellationRequested && rig.MainState.Contains("目标或权限"), "撤销后台权限没有结束会话并取消在途判断");
+        Must(old.IsCancellationRequested && rig.MainState.Contains("模型"), "切换模型后没有取消旧判断或提示原因");
         late.SetResult(new ListeningIntent("act"));
-        rig.Get<CheckBox>("Strict").IsChecked = true;
+        rig.Panel.TestChangeModel(Model);
 
         input = await rig.Start();
         var window = rig.Bar;
@@ -335,15 +332,14 @@ internal static class ListeningChecks
         Click(rig.Get<Button>("CloseButton"));
         await rig.Ended(input);
         Must(closed == 1 && !window.IsVisible && rig.Panel.TestRoomResourcesReleased &&
-            !rig.Working && rig.Server.Count == 0, "关闭主面板后还有未释放的资源或发出了迟到请求");
+            !rig.Working && rig.Server.Count == 1, "关闭主面板后还有未释放的资源或发出了迟到请求");
     }
 
     static async Task NoMicrophone(Rig rig)
     {
         rig.Picker.SelectedItem = null;
         rig.Panel.OpenRoomInput = _ => throw new InvalidOperationException("模拟无可用识别器");
-        rig.Offer();
-        Click(rig.Get<Button>("Accept"));
+        rig.ClickTalk();
         await Until(() => rig.InSheet && rig.Get<TextBlock>("SheetTitle").Text == "暂时无法收音", "缺少输入设备的就地恢复");
         Must(rig.Server.Count == 0 && rig.Panel.TestRoomOpen && !rig.Panel.TestRoomListening, "麦克风启动失败应静音且不提交数据");
         Must(Find<Button>(rig.Get<StackPanel>("SheetBody"), "RepairInput").IsVisible, "没有检查语音入口");
@@ -358,9 +354,7 @@ internal static class ListeningChecks
     static async Task ResidentDraft(Rig rig)
     {
         rig.Picker.SelectedItem = null;
-        rig.Offer();
-        Click(rig.Get<Button>("Accept"));
-        var input = await rig.WaitForInput(1);
+        var input = await rig.Start();
         var toggle = Find<Button>(rig.Bar, "ResidentInput");
         if (!MatchText(toggle, "主面板"))
         {
@@ -388,11 +382,10 @@ internal static class ListeningChecks
         var sample = (Target)rig.Picker.SelectedItem;
         rig.Candidates.Add(new Target { H=sample.H, Pid=sample.Pid, Start=sample.Start, Exe="行程查询", Title="行程查询" });
         rig.Candidates.Add(new Target { H=rig.Target.H, Pid=rig.Target.Pid, Start=rig.Target.Start, Exe="练习助手", Title="练习助手" });
+        rig.Candidates.Add(new Target { H=sample.H, Pid=sample.Pid, Start=sample.Start + 1, Exe="失效练习窗", Title="失效练习窗" });
         rig.Picker.SelectedItem = null;
         rig.Panel.ListenDecision = Planner.DecideSpeech;
-        rig.Offer();
-        Click(rig.Get<Button>("Accept"));
-        var input = await rig.WaitForInput(1);
+        var input = await rig.Start();
         Must(rig.Picker.SelectedItem == null && !rig.Picker.IsDropDownOpen && !rig.InSheet && rig.Server.Count == 0,
             "自动对话必须允许不指定窗口开始");
         const string words = "在行程查询里查看目的地";
@@ -401,12 +394,9 @@ internal static class ListeningChecks
         Must(Equals(speech.Data["speech"], words) && !speech.Data.ContainsKey("window") &&
             !Json.Dump(speech.Data).Contains("练习助手"), "判断意图前不应泄露窗口");
         speech.Intent("act", "行程查询");
-        await Until(() => rig.InSheet && rig.Working, "目标明确时只确认一次范围");
-        Must(rig.Server.Count == 1 && rig.Reviews == 2 && rig.Picker.SelectedItem == rig.Candidates[0] &&
-             !rig.Picker.IsDropDownOpen, "授权前不应读取控件或要求手选");
-        Click(rig.Get<Button>("Accept"));
         var request = await rig.Server.Next();
         request.CheckWindow(words, 0, "等待查询");
+        await rig.CheckTarget(sample, request);
         request.Step("done",text:"这里还没有查询。");
         await Until(() => !rig.Working && rig.Answer == "这里还没有查询。", "首次自动定位后回复");
         const string again = "再看看行程查询的状态";
@@ -414,38 +404,73 @@ internal static class ListeningChecks
         (await rig.Server.Next()).Intent("act","行程查询");
         request = await rig.Server.Next();
         request.CheckWindow(again, 0, "等待查询");
+        await rig.CheckTarget(sample, request);
         request.Step("done",text:"还是等待查询。");
         await Until(() => !rig.Working && rig.Answer == "还是等待查询。", "同范围续说");
-        Must(rig.Reviews == 2 && rig.OpenCount == 1 && rig.Server.Count == 4, "同应用续说重复授权或重开麦克风");
-        input.Emit("请看一下不存在的应用");
-        (await rig.Server.Next()).Intent("act","不存在的应用");
-        await Until(() => rig.RoomState == "需要确认应用", "指定应用缺失反馈");
-        Must(!rig.Working && !rig.InSheet && rig.Server.Count == 5 && rig.Panel.TestRoomListening,
-            "找不到点名应用时不得改为操作原窗口");
+        Must(rig.Reviews == 0 && rig.OpenCount == 1 && rig.Server.Count == 4, "明确目标的对话弹页、重复请求或重开收音");
+        foreach (string unavailable in new[] { "不存在的应用", "失效练习窗" })
+        {
+            int expectedRequests = rig.Server.Count + 1;
+            input.Emit("请看一下" + unavailable);
+            (await rig.Server.Next()).Intent("act", unavailable);
+            await Until(() => rig.RoomState == "需要确认应用" && rig.Panel.TestRoomDetail.Contains(unavailable),
+                "点名的窗口不存在或身份已失效时应提示对应的名称");
+            Must(!rig.Working && !rig.InSheet && rig.Server.Count == expectedRequests && rig.Panel.TestRoomListening,
+                "不存在或身份失效的窗口触发了读取或回退到原窗口");
+        }
         Click(Find<Button>(rig.Bar, "ResidentMute"));
         await Until(() => input.Disposals == 1, "静音后释放");
         const string typed = "帮我看看练习助手";
         rig.SubmitResidentText(typed);
         var text = await rig.Server.Next();
-        Must(Equals(text.Data["request"],typed) && !text.Data.ContainsKey("window"),"静音后文字也要先判断意图");
+        Must(Equals(text.Data["request"],typed) && !text.Data.ContainsKey("window") &&
+            !Json.Dump(text.Data).Contains("等待查询"), "静音打字判断意图时泄露了旧窗口快照");
         text.Intent("act","练习助手");
-        await Until(() => rig.InSheet && rig.Working, "切换到另一应用时缺少授权");
-        Must(rig.Server.Count == 6 && rig.Picker.SelectedItem == rig.Candidates[1] && rig.OpenCount == 1,
-            "新应用沿用了旧授权或打字时重启收音");
-        Click(rig.Get<Button>("Decline"));
-        await Until(() => !rig.InSheet && !rig.Working, "拒绝新应用");
-        Must(rig.Server.Count == 6 && rig.Panel.TestRoomOpen && !rig.Panel.TestRoomListening,
-            "拒绝后开始操作或改变静音状态");
+        request = await rig.Server.Next();
+        request.CheckWindow(typed, 0, "本地练习窗口");
+        Must(!Json.Dump(request.Data).Contains("等待查询"), "新窗口请求夹带旧窗口快照");
+        await rig.CheckTarget(rig.Target, request);
+        request.Step("done", text: "已读取练习助手。");
+        await Until(() => !rig.Working && rig.Answer == "已读取练习助手。", "静音时直接切换到点名的窗口");
+        Must(rig.Reviews == 0 && rig.Server.Count == 8 && rig.OpenCount == 1 &&
+            rig.Panel.TestRoomOpen && !rig.Panel.TestRoomListening, "切换窗口弹页、重复请求或重启收音");
         Click(Find<Button>(rig.Bar,"ResidentEnd"));
         await rig.Ended(input);
     }
 
-    static async Task LoopbackRoutine(Rig rig)
+    static async Task AmbiguousWindow(Rig rig)
+    {
+        var first = await rig.SpawnPractice();
+        var second = await rig.SpawnPractice();
+        const string app = "路线练习";
+        rig.Candidates.Add(rig.Target);
+        foreach (var candidate in new[] { first, second })
+            rig.Candidates.Add(new Target { H = candidate.H, Pid = candidate.Pid, Start = candidate.Start,
+                Exe = app, Title = app });
+        rig.Picker.SelectedItem = null;
+        rig.Panel.ListenDecision = Planner.DecideSpeech;
+        var input = await rig.Start();
+        const string words = "查看路线练习里的查询状态";
+        input.Emit(words);
+        (await rig.Server.Next()).Intent("act", app);
+        await Until(() => rig.InSheet, "两个候选窗口需要澄清");
+        Must(rig.RoomState == "需要确认应用" && rig.Picker.SelectedItem == null &&
+            rig.Panel.TestRoomFrame == null && rig.Server.Count == 1, "澄清前已猜测、读取或提交窗口");
+        input.Emit("第二个");
+        var request = await rig.Server.Next();
+        request.CheckWindow(words, 0, "等待查询");
+        await rig.CheckTarget(second, request);
+        request.Step("done", text: "第二个窗口等待查询。");
+        await Until(() => !rig.Working && rig.Answer == "第二个窗口等待查询。", "读取澄清选中的窗口");
+        Must(!rig.InSheet && rig.Reviews == 1 && rig.Server.Count == 2 && rig.Panel.TestRoomListening,
+            "澄清后再次弹页、重复提交或停止收音");
+    }
+
+    static async Task LoopbackActions(Rig rig)
     {
         await rig.SelectPractice();
         rig.Panel.ListenDecision = Planner.DecideSpeech;
         const string words = "在「目的地」输入 上海，点击 查询";
-        Must(Runbook.ExplicitSteps(words)?.Length == 2, "测试任务必须由原生常规操作规则识别");
         var input = await rig.Start();
         input.Emit(words);
 
@@ -467,13 +492,13 @@ internal static class ListeningChecks
         complete.Step("done", text: "练习已查询上海。");
 
         await Until(() => !rig.Working && rig.Answer == "练习已查询上海。", "真实任务回复");
-        Must(rig.Reviews == 1 && rig.OpenCount == 1 && rig.Panel.TestRoomListening &&
-            rig.Server.Count == 4, "常规授权后出现逐次审批、重复执行或任务完成后停听");
+        Must(rig.Reviews == 0 && rig.OpenCount == 1 && rig.Panel.TestRoomListening &&
+            rig.Server.Count == 4, "明确操作弹页、重复执行或任务完成后停止收音");
         var frame = rig.Panel.TestRoomFrame;
         Must(frame != null && frame.View.image == null && frame.View.frameRoute == NoFrames &&
             frame.View.items.Any(item => item.name == "已查询 上海"), "界面没有发布无画面的真实回读结果");
 
-        const string overwrite = "在「目的地」输入 杭州";
+        const string overwrite = "把目的地改为北京，再点击查询";
         input.Emit(overwrite);
         var nextSpeech = await rig.Server.Next();
         Must(Equals(nextSpeech.Data["speech"], overwrite) &&
@@ -482,25 +507,40 @@ internal static class ListeningChecks
         nextSpeech.Intent("act");
         var nextTask = await rig.Server.Next();
         nextTask.CheckWindow(overwrite, 0, "已查询 上海");
-        nextTask.Step("set", "目的地", "杭州");
-        await Until(() => rig.InSheet && rig.Working, "常规授权不能自动覆盖已有目的地");
-        Click(rig.Get<Button>("Decline"));
-        await Until(() => !rig.InSheet && !rig.Working, "拒绝覆盖已有目的地");
-        Must(rig.Reviews == 2 && rig.Server.Count == 6 && rig.Panel.TestRoomListening,
-            "已填字段的改写缺少审批，或拒绝后退出持续对话");
+        nextTask.Step("set", "目的地", "北京");
+        var query = await rig.Server.Next();
+        query.CheckWindow(overwrite, 1, "已查询 上海");
+        query.Step("press", "查询");
+        var overwritten = await rig.Server.Next();
+        overwritten.CheckWindow(overwrite, 2, "已查询 北京");
+        overwritten.Step("done", text: "已改为北京并核对查询结果。");
+        await Until(() => !rig.Working && rig.Answer == "已改为北京并核对查询结果。", "明确覆盖写直接执行并回读");
+
+        const string readOnly = "只查看目的地，不要修改";
+        input.Emit(readOnly);
+        (await rig.Server.Next()).Intent("act");
+        var outOfScope = await rig.Server.Next();
+        outOfScope.CheckWindow(readOnly, 0, "已查询 北京");
+        var readScope = rig.Panel.TestRoomTask;
+        outOfScope.Step("set", "目的地", "杭州");
+        await Until(() => !rig.Working || rig.InSheet || rig.Server.Count > 10, "等待处理只读任务中的越权覆盖写");
+        MustNotDispatched(readScope, "当前只读请求投递了模型提出的覆盖写");
+        Must(!readScope.Active && rig.Reviews == 0 &&
+            !rig.InSheet && rig.Server.Count == 10 && rig.Panel.TestRoomListening,
+            "只读任务沿用了上一任务的写入范围、弹页或继续规划");
     }
 
     static async Task StopKeepsRoom(Rig rig)
     {
         await rig.SelectPractice();
         CancellationToken original = default;
-        var late = new TaskCompletionSource<ListeningIntent>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var late = Signal<ListeningIntent>();
         rig.Panel.ListenDecision = (_, __, ___, ____, token) =>
         {
             original = token;
             return late.Task;
         };
-        var input = await rig.Start(routine: false);
+        var input = await rig.Start();
         input.Emit("点击 查询");
         await Until(() => original.CanBeCanceled, "等待模型判断");
         var stop = Find<Button>(rig.Bar, "ResidentStop");
@@ -515,18 +555,20 @@ internal static class ListeningChecks
         input.Emit("点击 查询");
         var next = await rig.Server.Next();
         next.CheckWindow("点击 查询", 0, "等待查询");
-        next.Step("press", "查询");
-        await Until(() => rig.InSheet && rig.Working, "等待确认后打断");
-        Must(stop.IsVisible, "确认时应允许打断");
+        var pending = rig.Panel.TestRoomTask;
+        Must(rig.Working && !rig.InSheet && stop.IsVisible, "等待模型动作时应可从浮窗停止");
         Click(stop);
-        await Until(() => !rig.InSheet && !rig.Working, "取消确认");
-        Must(rig.Server.Count == 1 && rig.Panel.TestRoomListening && input.Stops == 0 && rig.OpenCount == 1,
-            "取消审批后发起了操作或重启收音");
+        await Until(() => !rig.Working && !pending.Active, "停止在途任务");
+        await next.LateStep("press", "查询");
+        MustNotDispatched(pending, "浮窗停止后投递了迟到动作");
+        Must(rig.Reviews == 0 && rig.Server.Count == 1 &&
+            rig.Panel.TestRoomListening && input.Stops == 0 && rig.OpenCount == 1,
+            "停止后弹页、重复规划或重启收音");
         Click(Find<Button>(rig.Bar, "ResidentEnd"));
         await rig.Ended(input);
     }
 
-    static async Task ApprovalNeedsUi(Rig rig)
+    static async Task WithdrawThenRetry(Rig rig)
     {
         await rig.SelectPractice();
         int judged = 0;
@@ -536,43 +578,32 @@ internal static class ListeningChecks
             return Task.FromResult(new ListeningIntent("act"));
         };
         const string words = "点击 查询";
-        var input = await rig.Start(routine: false);
+        var input = await rig.Start();
         input.Emit(words);
         var request = await rig.Server.Next();
         request.CheckWindow(words, 0, "等待查询");
-        request.Step("press", "查询");
-        await Until(() => rig.InSheet && rig.Working, "打开动作确认");
-        Must(Find<Button>(rig.Bar, "ResidentReview").IsVisible && !Find<Button>(rig.Bar, "ResidentInput").IsVisible,
-            "浮窗应把打字入口切换为动作确认入口");
-
-        input.Emit("我同意，允许本次操作");
-        await Until(() => rig.Panel.TestRoomDetail.Contains("语音不会代替"), "语音确认被拒绝");
-        Must(judged == 1 && rig.InSheet && rig.Server.Count == 1 && rig.Reviews == 2,
-            "口头同意离开确认页、触发下一请求或进入模型判断");
+        var withdrawn = rig.Panel.TestRoomTask;
         input.Emit("请取消操作！");
-        await Until(() => !rig.InSheet && !rig.Working, "待确认时的本地停止词应先取消确认");
+        await Until(() => !rig.Working && !withdrawn.Active, "模型尚未返回动作时收回任务");
         Must(judged == 1 && rig.Panel.TestRoomListening && rig.Server.Count == 1,
-            "审批中的停止词应取消本次动作并继续听");
+            "收回应立即取消任务并继续听，无需模型判断");
+        await request.LateStep("press", "查询");
+
         input.Emit(words);
         var retry = await rig.Server.Next();
         retry.CheckWindow(words, 0, "等待查询");
+        var active = rig.Panel.TestRoomTask;
+        Must(active != withdrawn, "重新请求复用了已收回的任务");
+        MustNotDispatched(active, "模型返回动作前重试已经投递");
         retry.Step("press", "查询");
-        await Until(() => rig.InSheet && rig.Working, "再次等显式确认");
-        Click(rig.Get<Button>("Decline"));
-        await Until(() => !rig.InSheet && !rig.Working, "明确拒绝未批准的操作");
-        Must(rig.Panel.TestRoomListening && rig.Server.Count == 2, "拒绝应该只取消本次任务并继续听");
-
-        input.Emit(words);
-        var manual = await rig.Server.Next();
-        manual.CheckWindow(words, 0, "等待查询");
-        manual.Step("press", "查询");
-        await Until(() => rig.InSheet && rig.Working, "仍需手动确认");
-        Click(rig.Get<Button>("Accept"));
         var done = await rig.Server.Next();
         done.CheckWindow(words, 1, "请填写目的地");
-        done.Step("done", text: "手动确认的操作收到回执。");
-        await Until(() => !rig.Working && rig.Answer == "手动确认的操作收到回执。", "手动确认并回读结果");
-        Must(rig.Reviews == 4 && judged == 3 && rig.Panel.TestRoomListening, "审批计数或收音生命周期不匹配");
+        done.Step("done", text: "查询已送达，请填写目的地。");
+        await Until(() => !rig.Working && rig.Answer == "查询已送达，请填写目的地。", "重新请求并回读真实结果");
+        MustNotDispatched(withdrawn, "被收回的点击重新投递");
+        Must(active.CompletedActions == 1 && active.StopWarning == null && rig.Reviews == 0 &&
+            judged == 2 && rig.Server.Count == 3 && rig.Panel.TestRoomListening && rig.OpenCount == 1,
+            "重试应只投递一次，收回的动作不应恢复");
     }
 
     static async Task Revisions(Rig rig)
@@ -590,10 +621,12 @@ internal static class ListeningChecks
         input.Emit(first);
         var pending = await rig.Server.Next();
         pending.CheckWindow(first, 0, "等待查询");
+        var retired = rig.Panel.TestRoomTask;
 
         rig.SubmitResidentText(typed);
         var changed = await rig.Server.Next();
         changed.CheckWindow(typed, 0, "等待查询");
+        Must(!retired.Active && retired.CompletedActions == 0, "文字改口未取消前一个在途任务");
         changed.Step("done", text: "采用文字里的新任务。");
         await Until(() => !rig.Working && rig.Answer == "采用文字里的新任务。", "文字改口的终端回复");
         await pending.LateDone("上一条已取消的回复。");
@@ -602,16 +635,18 @@ internal static class ListeningChecks
         input.Emit(later);
         pending = await rig.Server.Next();
         pending.CheckWindow(later, 0, "等待查询");
+        retired = rig.Panel.TestRoomTask;
 
         input.Emit(follow);
         changed = await rig.Server.Next();
         changed.CheckWindow(follow, 1, "等待查询", allowContext: true);
+        Must(!retired.Active && retired.CompletedActions == 0, "语音改口未取消前一个在途任务");
         Must(((IList)changed.Data["history"]).Cast<string>().Single().Contains(later), "语音改口没有附带上一条要求");
         changed.Step("done", text: "采用语音里的新任务。");
         await Until(() => !rig.Working && rig.Answer == "采用语音里的新任务。", "语音改口的终端回复");
         await pending.LateDone("已经过期的语音回复。");
         Must(rig.Answer == "采用语音里的新任务。" && rig.Panel.TestRoomListening &&
-            rig.Server.Count == 4 && rig.Reviews == 1, "改口后出现额外请求、审批或回写了旧回复");
+            rig.Server.Count == 4 && rig.Reviews == 0, "改口后出现额外请求、弹页或回写了旧回复");
     }
 
     static async Task GuideThenClick(Rig rig)
@@ -628,37 +663,55 @@ internal static class ListeningChecks
         rig.SubmitResidentText("点它");
         var click = await rig.Server.Next();
         click.CheckWindow("点它",0,"等待查询");
+        var task = rig.Panel.TestRoomTask;
         click.Step("press","查询");
-        await Until(() => rig.InSheet && rig.Working, "点击指示控件必须核对");
-        Must(rig.Get<StackPanel>("SheetBody").Children.OfType<TextBlock>().Any(t => t.Text.Contains("刚才指示") &&
-            t.Text.Contains("查询")), "审批缺少指示控件名称");
-        Click(rig.Get<Button>("Accept"));
         await Until(() => !rig.Working && rig.Answer.Contains("发出点击"), "点击未回读");
-        Must(rig.Panel.TestRoomFrame.View.items.Any(t => t.name == "请填写目的地") && rig.Server.Count == 2 &&
-            rig.Reviews == 2, "指示后点击没有真实送达");
+        Must(rig.Panel.TestRoomFrame.View.items.Any(t => t.name == "请填写目的地") && task.CompletedActions == 1 &&
+            rig.Server.Count == 2 && rig.Reviews == 0, "对已指明控件的点击弹页、重复投递或缺少真实回读");
         input.Emit("点它");
         await Until(() => !rig.Working && rig.Answer.Contains("先让我指出"), "已消费的位置不可复用");
-        Must(rig.Server.Count == 2 && rig.Reviews == 2, "重复指代导致额外执行");
+        Must(rig.Server.Count == 2 && rig.Reviews == 0 && task.CompletedActions == 1, "重复指代导致额外执行");
     }
 
     static async Task SessionBudget(Rig rig)
     {
-        await rig.SelectPractice();
-        rig.Offer();
-        var budget = Find<ComboBox>(rig.Get<StackPanel>("SheetBody"),"ListeningBudget");
-        Must(budget.SelectedIndex == 0 && budget.Items.Count >= 3,"默认持续模式不应限制轮数");
+        Click(rig.Get<Button>("Settings"));
+        await Drain();
+        Click(Find<Button>(rig.Get<StackPanel>("SheetBody"), "VoiceOptions"));
+        var advanced = Find<Expander>(rig.Get<StackPanel>("SheetBody"), "PreferenceVoiceDetails");
+        var budget = Find<ComboBox>(advanced, "ListeningBudget");
+        Must(!advanced.IsExpanded && budget.SelectedIndex == 0 && budget.Items.Cast<string>().SequenceEqual(
+            new[] { "不限次数", "20 次", "50 次", "100 次", "200 次" }),
+            "语音高级设置应提供默认不限及 20/50/100/200 次的模型请求上限");
+        advanced.IsExpanded = true;
         budget.SelectedIndex = 1;
         Click(rig.Get<Button>("Accept"));
-        var input = await rig.WaitForInput(1);
+        var saved = rig.Store.Load(out bool failed);
+        Must(!failed && saved.ListeningBudget == 20 && !rig.InSheet, "请求上限未保存在当前语音设置中");
+        int settingsSheets = rig.Reviews;
+
+        await rig.SelectPractice();
+        rig.Panel.ListenDecision = Planner.DecideSpeech;
+        var input = await rig.Start();
+        Must(rig.Panel.TestRoomBudget == 20, "新对话没有采用已保存的请求上限");
         rig.Panel.TestCountBeforeLimit(2);
-        rig.Panel.ListenDecision = (model, text, before, working, token) =>
-            Task.FromResult(new ListeningIntent("act"));
         input.Emit("看看这个窗口");
+        var speech = await rig.Server.Next();
+        Must(Equals(speech.Data["speech"], "看看这个窗口") && rig.Panel.TestRoomRequests == 19,
+            "语音判断应计为第 19 次模型请求");
+        speech.Intent("act");
         var next = await rig.Server.Next();
         next.CheckWindow("看看这个窗口",0,"等待查询");
+        Must(rig.Panel.TestRoomRequests == 20 && rig.Panel.TestRoomListening && rig.Working,
+            "第 20 次模型请求应计入规划且允许完成");
+        input.Emit("再看一眼");
+        await Until(() => rig.RoomState == "已到请求上限", "已有第 20 次请求在途时拦截下一句");
+        Must(rig.Server.Count == 2 && rig.Working && rig.Panel.TestRoomRequests == 20,
+            "达到上限后发出了额外请求或取消了最后一轮");
         next.Step("done", text: "现在处于等待查询状态。");
         await rig.Ended(input);
-        Must(rig.MainState.Contains("请求上限") && rig.Answer.Contains("等待查询") && rig.Server.Count == 1,
+        Must(rig.MainState.Contains("请求上限") && rig.Answer == "现在处于等待查询状态。" &&
+            rig.Server.Count == 2 && rig.Reviews == settingsSheets,
             "达到模型请求上限后应保留最后回答并结束收音");
     }
 
@@ -681,16 +734,20 @@ internal static class ListeningChecks
             input.Emit(words);
             var first = await rig.Server.Next();
             first.CheckWindow(words, 0, "等待查询");
+            var task = rig.Panel.TestRoomTask;
             input.Emit(attempt == 0 ? "这一句先别执行" : "窗外有人说话");
             await Until(() => judging, "改口进入判断");
             first.Step("press", "查询");
+            await Until(() => first.Finished.Task.IsCompleted, "等旧动作的 HTTP 响应发出");
             await Task.Delay(320);
+            MustNotDispatched(task, "改口判断尚未结束就投递了旧动作");
             Must(rig.Working && !rig.InSheet && rig.Server.Count == attempt + 1 &&
                 rig.Panel.TestRoomFrame.View.items.Any(x => x.name == "等待查询"), "改口判断尚未结束就执行了旧动作");
             if (attempt == 0)
             {
                 answer.SetResult(new ListeningIntent("stop"));
-                await Until(() => !rig.Working, "旧操作应停止");
+                await Until(() => !rig.Working && !task.Active, "旧操作应停止");
+                MustNotDispatched(task, "用户改口取消后仍投递了旧动作");
                 answer = Signal<ListeningIntent>();
                 judging = false;
             }
@@ -701,9 +758,10 @@ internal static class ListeningChecks
                 follow.CheckWindow(words, 1, "请填写目的地");
                 follow.Step("done", text: "查询已送达。");
                 await Until(() => !rig.Working && rig.Answer == "查询已送达。", "忽略旁白后继续");
+                Must(task.CompletedActions == 1, "忽略旁白后旧任务应只投递一次");
             }
         }
-        Must(rig.Reviews == 1 && rig.Panel.TestRoomListening && rig.Server.Count == 3, "改口后多了一次操作或授权");
+        Must(rig.Reviews == 0 && rig.Panel.TestRoomListening && rig.Server.Count == 3, "改口后多了一次请求或弹页");
     }
 
     static async Task EmergencyFirst(Rig rig)
@@ -776,6 +834,9 @@ internal static class ListeningChecks
             throw new InvalidOperationException(reason);
     }
 
+    static void MustNotDispatched(Session task, string reason) =>
+        Must(task.CompletedActions == 0 && task.StopWarning == null, reason);
+
     static T Find<T>(DependencyObject root, string id) where T : FrameworkElement
     {
         Must(root != null, "缺少包含控件的窗口 " + id);
@@ -804,13 +865,14 @@ internal static class ListeningChecks
         readonly List<Recognition> inputs = new List<Recognition>();
         bool overlap;
         bool panelClosed;
-        Process practice;
+        readonly List<Process> practices = new List<Process>();
 
         internal readonly List<Target> Candidates = new List<Target>();
         internal readonly PanelUI Panel;
         internal readonly Window TargetWindow;
         internal readonly Target Target;
         internal readonly Loopback Server;
+        internal readonly LocalStore Store;
         internal int Reviews { get; private set; }
         internal bool Overlap { get { lock (inputGate) return overlap; } }
         internal int OpenCount { get { lock (inputGate) return inputs.Count; } }
@@ -828,8 +890,8 @@ internal static class ListeningChecks
             Server = new Loopback();
             try
             {
-                var store = new LocalStore(root);
-                store.Save(new Preferences
+                Store = new LocalStore(root);
+                Store.Save(new Preferences
                 {
                     Url = Server.Url.AbsoluteUri,
                     Model = Model,
@@ -838,7 +900,8 @@ internal static class ListeningChecks
                     HideBubbles = true,
                     Rounds = 5
                 });
-                Panel = new PanelUI(false, store, true, () => Candidates.ToList(), true);
+                Panel = new PanelUI(false, Store, true, () => Candidates.ToList(), true);
+                Panel.VoiceFactory = () => throw new InvalidOperationException("说话按钮走了单句听写入口；本测试禁用真实听写。");
                 Panel.OpenRoomInput = _ =>
                 {
                     lock (inputGate)
@@ -892,42 +955,47 @@ internal static class ListeningChecks
         internal void Select(Target target)
         {
             target.Check();
-            Must(target == Target || practice != null && target.Pid == practice.Id &&
-                target.Start == practice.StartTime.ToUniversalTime().Ticks, "拒绝选择不属于本测试的窗口");
+            Must(target == Target || practices.Any(practice => target.Pid == practice.Id &&
+                target.Start == practice.StartTime.ToUniversalTime().Ticks), "拒绝选择不属于本测试的窗口");
             Picker.ItemsSource = new[] { target };
             Picker.SelectedItem = target;
         }
 
-        internal async Task SelectPractice()
+        internal async Task SelectPractice() => Select(await SpawnPractice());
+
+        internal async Task<Target> SpawnPractice()
         {
-            practice = Demo.Spawn();
+            var practice = Demo.Spawn();
+            practices.Add(practice);
             using var until = new CancellationTokenSource(WaitMs);
-            var target = await Task.Run(() => Demo.Wait(practice, until.Token), until.Token);
-            Select(target);
+            return await Task.Run(() => Demo.Wait(practice, until.Token), until.Token);
         }
 
-        internal void Offer()
+        internal async Task CheckTarget(Target expected, Exchange request)
+        {
+            await Until(() => Panel.TestRoomFrame?.View.token == request.WindowToken, "回环快照未显示在界面");
+            var observed = Panel.TestRoomFrame.View.target;
+            Must(observed != null && observed.H == expected.H && observed.Pid == expected.Pid && observed.Start == expected.Start,
+                "模型请求的快照来自另一窗口或窗口身份已变化");
+            observed.Check();
+        }
+
+        internal void ClickTalk()
         {
             Must(Get<CheckBox>("Strict").IsChecked == true && Get<CheckBox>("Picture").IsChecked == false &&
                 Get<CheckBox>("Ocr").IsChecked == false && Get<CheckBox>("Points").IsChecked == false,
                 "本套检查只允许后台控件路线，不采集帧");
             Click(Get<Button>("HandsFree"));
-            Must(InSheet && Get<TextBlock>("SheetTitle").Text == "开始持续对话？", "未打开持续对话隐私授权");
         }
 
-        internal void AcceptOffer(bool routine = true)
-        {
-            Offer();
-            Must(!Elements(Get<StackPanel>("SheetBody")).OfType<CheckBox>().Any(), "开始对话不应要求选择技术权限");
-            Click(Get<Button>("Accept"));
-            if (!routine) Panel.TestRequireManualAction();
-        }
-
-        internal async Task<Recognition> Start(bool routine = true)
+        internal async Task<Recognition> Start()
         {
             int next = OpenCount + 1;
-            AcceptOffer(routine);
-            return await WaitForInput(next);
+            int sheets = Reviews;
+            ClickTalk();
+            var input = await WaitForInput(next);
+            Must(!InSheet && Reviews == sheets, "点击说话时出现了额外确认页");
+            return input;
         }
 
         internal async Task<Recognition> WaitForInput(int count)
@@ -986,7 +1054,7 @@ internal static class ListeningChecks
                 if (Panel != null && !panelClosed)
                     Panel.W.Close();
                 TargetWindow?.Close();
-                if (practice != null)
+                foreach (var practice in practices)
                 {
                     if (!practice.HasExited) practice.Kill();
                     practice.WaitForExit(1200);
@@ -1222,6 +1290,7 @@ internal static class ListeningChecks
 
         Map Window => (Map)Data["window"];
         IEnumerable<Map> Rows => ((IList)Window["items"]).Cast<Map>();
+        internal string WindowToken => (string)Window["token"];
 
         internal void CheckWindow(string task, int history, string visibleResult, bool allowContext = false)
         {
@@ -1250,10 +1319,12 @@ internal static class ListeningChecks
             SetReply(new { op, id, text, token = (string)Window["token"] });
         }
 
-        internal async Task LateDone(string text)
+        internal Task LateDone(string text) => LateStep("done", text: text);
+
+        internal async Task LateStep(string op, string name = null, string text = "")
         {
             Late = true;
-            Step("done", text: text);
+            Step(op, name, text);
             await Until(() => Finished.Task.IsCompleted, "迟到 HTTP 响应未回送");
             await Task.Delay(80);
         }
@@ -1271,12 +1342,15 @@ sealed partial class PanelUI
         if (room == null || room.Limit != 20 || room.RequestsStarted != 0) throw new InvalidOperationException();
         room.RequestsStarted = room.Limit - left;
     }
-    internal void TestRequireManualAction() => room.Routine = false;
+    internal void TestChangeModel(string model) => prefs.Model = model;
     internal bool TestRoomOpen => room != null;
     internal bool TestRoomListening => room?.Listening == true;
     internal bool TestRoomWorking => working;
     internal string TestRoomState => room?.State ?? "";
     internal string TestRoomDetail => room?.Detail ?? "";
+    internal int TestRoomBudget => room?.Limit ?? -1;
+    internal int TestRoomRequests => room == null ? -1 : Volatile.Read(ref room.RequestsStarted);
+    internal Session TestRoomTask => task ?? throw new InvalidOperationException("模型请求缺少对应的在途窗口任务。");
     internal Frame TestRoomFrame => displayed;
     internal bool TestRoomResourcesReleased => room == null && recording != this && !poll.IsEnabled;
     internal void TestDispatchRoomText(string text) => HandleRoomPhrase(room, text, typed: true);

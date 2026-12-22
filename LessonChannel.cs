@@ -136,6 +136,8 @@ sealed class LessonChannel : IDisposable
             ConnectTimeout = options.ConnectTimeout,
             TurnTimeout = options.TurnTimeout,
             SessionTokenBudget = options.SessionTokenBudget,
+            UseSystemProxy = options.UseSystemProxy,
+            SystemProxyProvider = options.SystemProxyProvider,
             ExplanationOnly = true
         };
         var uri = RealtimeLink.ResolveEndpoint(next.Endpoint, next.Model, next.BearerKey);

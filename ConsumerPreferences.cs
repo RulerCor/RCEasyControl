@@ -16,12 +16,13 @@ sealed partial class PanelUI
 
     void OpenVoiceChoices()
     {
-        ComboBox speech = null;
+        ComboBox speech = null, budget = null;
         CheckBox global = null;
         Action<Preferences> applyVoice = null;
         if (!BeginPreferenceChoices("听写与语音", updated =>
         {
             updated.Voice = SelectedPreferenceLanguage(speech);
+            updated.ListeningBudget = Preferences.ListeningBudgets[Math.Max(0, budget.SelectedIndex)];
             applyVoice(updated);
         }, updated =>
         {
@@ -56,6 +57,10 @@ sealed partial class PanelUI
         speech = ConsumerLanguage(details, "本机听写语言", "PreferenceVoiceLanguage", prefs.Voice, languages,
             AutomaticVoiceLabel);
         applyVoice = VoiceOptions(speech, installed, advanced);
+        budget = ConsumerCombo(details, "每次持续对话的模型请求", "ListeningBudget",
+            Preferences.ListeningBudgets.Select(n => n == 0 ? "不限次数" : n + " 次").ToArray(),
+            Math.Max(0, Array.IndexOf(Preferences.ListeningBudgets, prefs.ListeningBudget)));
+        budget.ToolTip = "按语句判断和任务规划累计，达到上限后自动结束本次对话。";
 
         global = ConsumerCheck(details, "在其他应用中按住 Ctrl + Alt + 空格说话", "PreferenceGlobalVoice", globalVoice);
         details.Children.Add(ConsumerText("关闭当前任务窗口时，快捷键失效。听写只生成草稿。"));
@@ -122,11 +127,11 @@ sealed partial class PanelUI
         bubbles = ConsumerCombo(Body, "回复弹窗", "PreferenceBubbleMode",
             new[] { "显示回复内容", "仅显示任务状态", "关闭" }, prefs.HideBubbles ? 2 : prefs.PrivateBubbles ? 1 : 0,
             inlineLabel: true);
-        bubbles.ToolTip = "任务授权仍需在应用中确认。";
+        bubbles.ToolTip = "持续对话仍会显示麦克风状态和停止按钮。";
         AutomationProperties.SetHelpText(bubbles, (string)bubbles.ToolTip);
         reduce = ConsumerCheck(Body, "减少动态效果", "PreferenceReduceMotion", prefs.ReduceMotion);
 
-        read = ConsumerCheck(Body, "朗读任务阶段和确认提醒", "PreferenceReadStages", prefs.ReadStages);
+        read = ConsumerCheck(Body, "朗读任务进度和提示", "PreferenceReadStages", prefs.ReadStages);
         var advanced = ConsumerDetails(Body, "更多显示与朗读设置", "PreferenceOutputDetails", out var more);
         tones = ConsumerCombo(more, "桌面标注配色", "PreferenceCaptionTone", Tones, prefs.CaptionTone);
         var narration = ConsumerDetails(null, "朗读声音与音量", "PreferenceNarrationDetails", out var details);

@@ -26,7 +26,11 @@ internal static class DirectRequestChecks
     const string ReadCurrent = "请读出当前应用的校验文字。";
     const string UnknownApp = "未打开的星图工具";
     const string UnknownRequest = "请在「" + UnknownApp + "」里读出校验文字。";
-    const string AccessTitle = "允许查看窗口并开始任务？";
+    const string Destination = "目的地";
+    const string SetBeijing = "把目的地改为北京。";
+    const string DestinationReceipt = "练习目的地为 ";
+    const string SubmitLabel = "提交练习记录";
+    const string SubmitReceipt = "练习提交次数 ";
     const string EditorApp = "DirectFixtureEditor";
     const string ReaderApp = "DirectFixtureReader";
     const int WaitMs = 4500;
@@ -50,12 +54,20 @@ internal static class DirectRequestChecks
         {
             using var form = new FixtureForm
             {
-                Text = Titles[index], Width = 350, Height = 150, ShowInTaskbar = false
+                Text = Titles[index], Width = 350, Height = 250, ShowInTaskbar = false
             };
             form.Controls.Add(new Forms.Label
             {
                 Text = Marks[index], AccessibleName = Marks[index], AutoSize = true, Left = 15, Top = 18
             });
+            var field = new Forms.TextBox { AccessibleName = Destination, Text = "上海", Left = 15, Top = 50, Width = 180 };
+            var destination = new Forms.Label { Text = DestinationReceipt + field.Text, AutoSize = true, Left = 15, Top = 78 };
+            field.TextChanged += (_, __) => destination.Text = DestinationReceipt + field.Text;
+            var submit = new Forms.Button { Text = SubmitLabel, AutoSize = true, Left = 15, Top = 108 };
+            var submitted = new Forms.Label { Text = SubmitReceipt + "0", AutoSize = true, Left = 15, Top = 142 };
+            int submissions = 0;
+            submit.Click += (_, __) => submitted.Text = SubmitReceipt + (++submissions).ToString(CultureInfo.InvariantCulture);
+            form.Controls.AddRange(new Forms.Control[] { field, destination, submit, submitted });
             form.Shown += (_, __) => Console.WriteLine(form.Handle.ToInt64().ToString(CultureInfo.InvariantCulture));
             Forms.Application.Run(form);
             return 0;
@@ -94,17 +106,20 @@ internal static class DirectRequestChecks
             using var c = await Fixture.Open(reader, 2);
             var checks = new (string Name, Func<Rig, Task> Run)[]
             {
-                ("未选窗时使用提交瞬间的当前应用，确认前只发送文字", ActiveAtSubmit),
-                ("拒绝首个应用授权后没有新增模型请求", DenyFirstAccess),
-                ("指定应用优先，切换应用需要重新授权", SwitchApp),
+                ("文字路由后直接读取提交瞬间的当前应用", ActiveAtSubmit),
+                ("停止任务后迟到的规划不能写入窗口或继续投递", StopPendingAction),
+                ("模型变更后旧任务不能写入窗口", ChangedModelStopsDispatch),
+                ("明确覆盖写直接执行并回读，未请求的提交被拦截", ExplicitOverwrite),
+                ("只读要求拦截模型提出的覆盖写", ReadOnlyRejectsWrite),
+                ("明确指名优先，切窗与同窗新任务保持独立", SwitchApp),
                 ("找不到模型提取的应用名时拒绝回退", UnknownModelName),
                 ("未提取的显式未知应用名仍须拒绝回退", UnknownWithoutHint),
-                ("没有目标时可打字问答并打开任务库", AnswerAndFeature),
-                ("保留澄清前的要求，完成后不再发送", Clarification),
+                ("纯问答不读窗，无目标也能打开任务库", AnswerAndFeature),
+                ("澄清时保留原话，完成后清除澄清上下文", Clarification),
                 ("停止或修改草稿后丢弃迟到的判断", CancelAndEdit),
-                ("自动绑定后开启持续对话时重新取得窗口授权", EnterAutomaticRoom),
-                ("同名应用先选择具体窗口，再确认访问", AmbiguousApps),
-                ("同名应用可用文字澄清，选择本身不等于确认", TypedChoice),
+                ("点击说话直接进入持续对话，每轮重新定位目标", EnterAutomaticRoom),
+                ("同名应用点选具体窗口后直接执行", AmbiguousApps),
+                ("同名应用用文字澄清后直接执行", TypedChoice),
                 ("选择已关闭的候选不会开始任务", StaleChoice)
             };
             int passed = 0;
@@ -142,42 +157,117 @@ internal static class DirectRequestChecks
         // 注入枚举的第一项模拟活动窗口。模型等待期间切换活动窗口。
         rig.Candidates(rig.B, rig.A);
         route.Reply(new { op = "act", text = "" });
-        await rig.Access(rig.A, 1);
-        await rig.AllowAndRead(rig.A, ReadCurrent);
+        await rig.Read(rig.A, ReadCurrent);
+        await rig.Quiet(2);
     }
 
-    static async Task DenyFirstAccess(Rig rig)
+    static Task StopPendingAction(Rig rig) => RejectPendingWrite(rig, () => rig.Click("Stop"), stopped: true);
+
+    static Task ChangedModelStopsDispatch(Rig rig) =>
+        RejectPendingWrite(rig, () => rig.Panel.DirectCheckModel(Model + "-changed"), stopped: false);
+
+    static async Task RejectPendingWrite(Rig rig, Action invalidate, bool stopped)
     {
+        rig.Editor.Text = SetBeijing;
+        var pending = rig.Panel.Local(false, false);
+        var route = await rig.ModelServer.Next();
+        route.CheckRoute(SetBeijing);
+        route.Reply(new { op = "act", text = "" });
+        var write = await rig.Plan(rig.A, SetBeijing);
+        write.CheckLabel(DestinationReceipt + "上海");
+        var session = rig.Panel.DirectCheckTask;
+        Must(session != null && session.Active && session.CompletedActions == 0, "还没有拿到有效的待执行任务");
+
+        invalidate();
+        if (stopped) Must(!session.Active, "停止没有结束当前窗口任务");
+        write.Step("set", Destination, "北京", allowDisconnect: stopped);
+        await Until(() => pending.IsCompleted, "失效任务未退出");
+        await pending;
+        await Until(() => write.Served.IsCompleted, "迟到的回环响应未处理");
+        Must(!rig.Working && !rig.InSheet && rig.SheetOpenings == 0 && !session.Active &&
+            session.CompletedActions == 0 && rig.Panel.DirectCheckTask == null, "失效任务继续执行、弹页或保留了任务范围");
+        await rig.Quiet(2);
+
+        rig.Panel.DirectCheckModel(Model);
         await rig.Route(ReadCurrent, "act");
-        await rig.Access(rig.A, 1);
-        rig.Click("Decline");
-        await Until(() => !rig.Working && !rig.InSheet, "拒绝后仍在等待任务结束");
-        await rig.Quiet(1);
-        Must(rig.Panel.DirectCheckFrame == null && !rig.Panel.DirectCheckGrant,
-            "拒绝后仍读取了目标窗口或保留授权");
+        var readback = await rig.Plan(rig.A, ReadCurrent);
+        readback.CheckLabel(DestinationReceipt + "上海");
+        Must(readback.WindowToken != write.WindowToken, "重新提交使用了失效任务的快照");
+        await rig.FinishRead(readback, rig.A);
+        await rig.Quiet(4);
+    }
+
+    static async Task ExplicitOverwrite(Rig rig)
+    {
+        await rig.Route(SetBeijing, "act");
+        var write = await rig.Plan(rig.A, SetBeijing);
+        write.CheckLabel(DestinationReceipt + "上海");
+        var session = rig.Panel.DirectCheckTask;
+        write.Step("set", Destination, "北京");
+        var verified = await rig.Plan(rig.A, SetBeijing, history: Destination);
+        verified.CheckLabel(DestinationReceipt + "北京");
+        Must(verified.WindowToken != write.WindowToken, "写入后没有重新读取窗口");
+        await rig.FinishRead(verified, rig.A, "已把目的地改为北京。");
+        Must(!session.Active && session.CompletedActions == 1, "覆盖写未实际送达一次，或完成后仍保留任务范围");
+
+        await rig.Route(ReadCurrent, "act");
+        var outOfScope = await rig.Plan(rig.A, ReadCurrent);
+        outOfScope.CheckLabel(SubmitReceipt + "0");
+        var readSession = rig.Panel.DirectCheckTask;
+        outOfScope.Step("press", SubmitLabel);
+        await Until(() => !rig.Working, "超出要求的提交未停止");
+        Must(rig.Answer.Contains("超出了你说的范围") && readSession.CompletedActions == 0 &&
+            !readSession.Active && rig.SheetOpenings == 0, "超出要求的提交没有明确停止，或仍可继续执行");
+        await rig.Quiet(5);
+
+        await rig.Route(ReadCurrent, "act");
+        var readback = await rig.Plan(rig.A, ReadCurrent);
+        readback.CheckLabel(SubmitReceipt + "0");
+        readback.CheckLabel(DestinationReceipt + "北京");
+        await rig.FinishRead(readback, rig.A);
+        await rig.Quiet(7);
     }
 
     static async Task SwitchApp(Rig rig)
     {
         await rig.Route(ReadCurrent, "act");
-        await rig.Access(rig.A, 1);
-        Must(rig.SheetText.Contains("3 分钟"),"未说明同一应用的持续授权范围");
-        await rig.AllowAndRead(rig.A, ReadCurrent);
-        Must(rig.Panel.DirectCheckGrant, "第一应用的连续授权未生效");
+        await rig.Read(rig.A, ReadCurrent);
 
         string name = rig.B.Target.Exe;
         string words = "请在「" + name + "」里读出校验文字。";
         await rig.Route(words, "act", app: name);
-        await rig.Access(rig.B, 3);
-        Must(!rig.Panel.DirectCheckGrant, "切换后仍持有上一应用的连续授权");
-        await rig.AllowAndRead(rig.B, words);
+        await rig.Read(rig.B, words);
 
-        string localHint = "请在「" + rig.B.Target.Exe + "」里读出校验文字。";
-        await rig.Route(localHint, "act");
-        var next = await rig.ModelServer.Next();
-        Must(!rig.InSheet && PanelUI.SameAppWindow(rig.Target,rig.B.Target), "同窗续问不应要求重新选择或申请授权");
-        next.CompletePlan(localHint,rig.B.Mark);
-        await Until(() => !rig.Working && rig.Answer == rig.B.Mark, "自动匹配续问没有完成");
+        await rig.Route(words, "act");
+        await rig.Read(rig.B, words);
+
+        rig.Candidates(rig.A, rig.B, rig.C);
+        string document = "请在「" + rig.C.Target.Title + "」里读出校验文字。";
+        await rig.Route(document, "act");
+        await rig.Read(rig.C, document);
+        await rig.Quiet(8);
+    }
+
+    static async Task ReadOnlyRejectsWrite(Rig rig)
+    {
+        string app = rig.B.Target.Exe;
+        string words = "请在「" + app + "」里只查看目的地，不要修改。";
+        await rig.Route(words, "act", app: app);
+        var plan = await rig.Plan(rig.B, words);
+        plan.CheckLabel(DestinationReceipt + "上海");
+        var session = rig.Panel.DirectCheckTask;
+        plan.Step("set", Destination, "杭州");
+        await Until(() => !rig.Working || rig.ModelServer.Count > 2, "只读任务没有在覆盖写请求后停止");
+        Must(!rig.Working && session.CompletedActions == 0 && !session.Active && rig.SheetOpenings == 0 &&
+            rig.Answer.Length > 0, "只读任务没有拦截覆盖写，已送达 " + session.CompletedActions + " 步");
+        await rig.Quiet(2);
+
+        string readback = "请在「" + app + "」里读出校验文字。";
+        await rig.Route(readback, "act", app: app);
+        var observed = await rig.Plan(rig.B, readback);
+        observed.CheckLabel(DestinationReceipt + "上海");
+        await rig.FinishRead(observed, rig.B);
+        await rig.Quiet(4);
     }
 
     static Task UnknownModelName(Rig rig) => RefuseUnknown(rig, UnknownApp);
@@ -198,28 +288,33 @@ internal static class DirectRequestChecks
     static async Task Clarification(Rig rig)
     {
         const string start = "我想看一下那个", detail = "是当前应用的提示";
-        await rig.Route(start,"ask","想看什么？");
-        await Until(() => !rig.Working && rig.Answer == "想看什么？","澄清问题");
+        await rig.Route(start, "ask", "想看什么？");
+        await Until(() => !rig.Working && rig.Answer == "想看什么？", "未显示澄清问题");
+        Must(!rig.InSheet && rig.SheetOpenings == 0 && rig.Target == null && rig.Panel.DirectCheckFrame == null,
+            "澄清前已经绑定或读取窗口");
         rig.Submit(detail);
         var reply = await rig.ModelServer.Next();
-        reply.CheckRoute(detail,start);
+        reply.CheckRoute(detail, start);
         reply.Reply(new { op = "follow", text = "" });
-        await rig.Access(rig.A,2);
-        Must(rig.SheetText.Contains(start) && rig.SheetText.Contains(detail), "澄清未提交原问题供核对");
-        rig.Click("Decline");
-        await Until(() => !rig.InSheet && !rig.Working,"取消后续");
-        await rig.Route("两加三是多少？","answer","五");
-        await Until(() => rig.Answer == "五","取消后新答复");
-        await rig.Quiet(3);
+        var plan = await rig.Plan(rig.A, detail, contextual: true, history: start);
+        await rig.FinishRead(plan, rig.A);
+        await rig.Route("两加三是多少？", "answer", "五");
+        await Until(() => !rig.Working && rig.Answer == "五", "澄清完成后的新答复未显示");
+        Must(rig.SheetOpenings == 0, "澄清回复开启了额外页面");
+        await rig.Quiet(4);
     }
 
     static async Task AnswerAndFeature(Rig rig)
     {
-        rig.Candidates();
         const string answer = "春分过后白昼还会变长。";
-        await rig.Route("春分过后，白昼还会变长吗？", "answer", answer);
-        await Until(() => !rig.Working && rig.Answer == answer, "未显示无窗口问答");
-        Must(rig.Editor.Text.Length == 0 && !rig.InSheet, "直接回复后草稿未清空或出现了授权页");
+        const string question = "春分过后，白昼还会变长吗？";
+        // 即使有可用窗口，纯问答也只发送文字。
+        await rig.Route(question, "answer", answer);
+        await Until(() => !rig.Working && rig.Answer == answer, "未显示纯文字问答");
+        Must(rig.Editor.Text.Length == 0 && rig.SheetOpenings == 0 && rig.Target == null &&
+            rig.Panel.DirectCheckFrame == null && rig.Panel.DirectCheckTask == null, "直接回复绑定或读取了窗口、弹页或保留草稿");
+        await rig.Quiet(1);
+        rig.Candidates();
         await rig.Route("打开任务库。", "feature", "library");
         await Until(() => rig.InSheet && rig.SheetTitle == "任务库", "未打开助手的任务库");
         Must(rig.Editor.Text.Length == 0 && rig.Target == null && rig.Panel.DirectCheckFrame == null,
@@ -247,8 +342,8 @@ internal static class DirectRequestChecks
             decision.SetResult(new ListeningIntent("act"));
             await Until(() => pending.IsCompleted, "迟到的模型判断未退出");
             await pending;
-            Must(!rig.Working && !rig.InSheet && rig.Target == null && rig.Panel.DirectCheckFrame == null,
-                "迟到判断绑定了目标、显示了授权或读取了窗口");
+            Must(!rig.Working && rig.SheetOpenings == 0 && rig.Target == null && rig.Panel.DirectCheckFrame == null &&
+                rig.Panel.DirectCheckTask == null, "迟到判断绑定了目标、弹页或读取了窗口");
             await rig.Quiet(0);
         }
 
@@ -261,35 +356,42 @@ internal static class DirectRequestChecks
     static async Task EnterAutomaticRoom(Rig rig)
     {
         await rig.Route(ReadCurrent, "act");
-        await rig.Access(rig.A, 1);
-        Must(rig.SheetText.Contains("3 分钟"),"未说明同一应用的持续授权范围");
-        await rig.AllowAndRead(rig.A, ReadCurrent);
+        await rig.Read(rig.A, ReadCurrent);
 
         var input = new FakeInput();
         rig.Panel.OpenRoomInput = _ => input;
+        rig.Panel.DirectCheckBudget(20);
         rig.Click("HandsFree");
-        Must(rig.InSheet && rig.SheetTitle == "开始持续对话？" &&
-            !rig.SheetText.Contains(rig.A.Target.Title), "自动绑定的窗口被当成手动选择写入收音授权");
-        await rig.Quiet(2);
-        rig.Click("Accept");
-        await Until(() => rig.Panel.DirectCheckRoomListening, "模拟收音未进入持续对话");
-        Must(rig.Target == null && !rig.Panel.DirectCheckGrant, "持续对话继承了自动绑定窗口的授权");
+        await Until(() => rig.Panel.DirectCheckRoomListening, "点击说话未直接启动模拟收音，当前状态为 " + rig.State);
+        Must(rig.SheetOpenings == 0 && rig.Target == null && rig.Panel.DirectCheckTask == null &&
+            rig.Panel.DirectCheckRoomLimit == 20, "持续对话弹页、继承了上轮目标或忽略本次预算");
 
-        await rig.Route(ReadCurrent, "act");
-        await rig.Access(rig.A, 3);
-        rig.Click("Decline");
-        await Until(() => !rig.Working && !rig.InSheet, "持续对话拒绝授权后没有返回");
-        await rig.Quiet(3);
-        rig.Click("HandsFree");
-        await Until(() => input.Disposed, "模拟收音未释放");
+        rig.Candidates(rig.B, rig.A);
+        input.Emit(ReadCurrent);
+        var first = await rig.ModelServer.Next();
+        first.CheckRoute(ReadCurrent, speech: true);
+        first.Reply(new { op = "act", text = "" });
+        await rig.Read(rig.B, ReadCurrent);
+
+        string named = "请在「" + rig.A.Target.Exe + "」里读出校验文字。";
+        input.Emit(named);
+        var second = await rig.ModelServer.Next();
+        second.CheckRoute(named, ReadCurrent, speech: true);
+        second.Reply(new { op = "act", text = "", app = rig.A.Target.Exe });
+        await rig.Read(rig.A, named);
+        Must(rig.Panel.DirectCheckRoomListening && !input.Disposed, "单轮任务完成后持续对话提前退出");
+
+        input.Emit("结束对话");
+        await Until(() => input.Disposed && !rig.Panel.DirectCheckRoomOpen, "结束持续对话后模拟收音未释放");
+        await rig.Quiet(6);
     }
 
     static async Task AmbiguousApps(Rig rig)
     {
         string words = await ShowChoices(rig);
         Click(rig.SheetItem<Button>("UseApp2"));
-        await rig.Access(rig.C, 1);
-        await rig.AllowAndRead(rig.C, words);
+        await rig.Read(rig.C, words, sheets: 1);
+        await rig.Quiet(2);
     }
 
     static async Task TypedChoice(Rig rig)
@@ -298,11 +400,12 @@ internal static class DirectRequestChecks
         var edit = rig.SheetItem<TextBox>("ChooseByName");
         edit.Text = "第八个";
         rig.Click("Accept");
-        Must(rig.InSheet && rig.Target == null,"无效序号不得绑定应用");
+        Must(rig.InSheet && rig.Target == null && rig.Panel.DirectCheckFrame == null, "无效序号不得绑定或读取应用");
+        await rig.Quiet(1);
         edit.Text = "第二个";
         rig.Click("Accept");
-        await rig.Access(rig.C, 1);
-        await rig.AllowAndRead(rig.C, words);
+        await rig.Read(rig.C, words, sheets: 1);
+        await rig.Quiet(2);
     }
 
     static async Task StaleChoice(Rig rig)
@@ -311,13 +414,13 @@ internal static class DirectRequestChecks
         var stale = rig.SheetItem<Button>("UseApp2");
         rig.C.Dispose();
         Click(stale);
-        Must(rig.Target == null && !rig.InSheet && rig.State.Contains("已关闭"),
+        Must(rig.Target == null && !rig.InSheet && rig.Panel.DirectCheckFrame == null && rig.State.Contains("已关闭"),
             "选择已关闭的候选仍启动了窗口任务");
         await rig.Quiet(1);
 
         await rig.Route(words, "act", app: rig.B.Target.Exe);
-        await rig.Access(rig.B, 2);
-        await rig.AllowAndRead(rig.B, words);
+        await rig.Read(rig.B, words, sheets: 1);
+        await rig.Quiet(3);
     }
 
     static async Task<string> ShowChoices(Rig rig)
@@ -329,7 +432,8 @@ internal static class DirectRequestChecks
         await Until(() => rig.InSheet && rig.SheetTitle == "在哪个应用里做？", "同名应用未提示选择");
         var first = rig.SheetItem<Button>("UseApp1");
         var second = rig.SheetItem<Button>("UseApp2");
-        Must(rig.Target == null && Equals(first.ToolTip, rig.B.Target.ToString()) &&
+        Must(rig.SheetOpenings == 1 && rig.Target == null && rig.Panel.DirectCheckFrame == null &&
+            Equals(first.ToolTip, rig.B.Target.ToString()) &&
             Equals(second.ToolTip, rig.C.Target.ToString()), "同名选择项不正确或选择前已绑定窗口");
         await rig.Quiet(1);
         return words;
@@ -417,9 +521,20 @@ internal static class DirectRequestChecks
 
     sealed class FakeInput : PilotVoice.IContinuousRecognitionSession
     {
+        Action<string> onSegment;
         internal volatile bool Disposed;
         public PilotVoice.InputMeter Meter { private get; set; }
-        public bool StartContinuous(Action<string> segment, Func<bool> canStart, Action<Exception> completed) => canStart();
+        public bool StartContinuous(Action<string> segment, Func<bool> canStart, Action<Exception> completed)
+        {
+            if (!canStart()) return false;
+            onSegment = segment;
+            return true;
+        }
+        internal void Emit(string words)
+        {
+            Must(onSegment != null && !Disposed, "模拟收音未启动或已释放");
+            onSegment(words);
+        }
         public void Finish() { }
         public Task StopContinuousAsync() => Task.CompletedTask;
         public void Dispose() => Disposed = true;
@@ -432,9 +547,10 @@ internal static class DirectRequestChecks
         internal readonly Fixture A, B, C;
         Target[] windows;
         internal bool Working => Panel.DirectCheckWorking;
-        internal bool InSheet => Panel.Get<Grid>("Shade").Visibility == Visibility.Visible;
+        Grid Shade => Panel.Get<Grid>("Shade");
+        internal bool InSheet => Shade.Visibility == Visibility.Visible;
+        internal int SheetOpenings { get; private set; }
         internal string SheetTitle => Panel.Get<TextBlock>("SheetTitle").Text;
-        internal string SheetText => string.Join("\n", Panel.Get<StackPanel>("SheetBody").Children.OfType<TextBlock>().Select(t => t.Text));
         internal string Answer => Panel.Get<TextBox>("AnswerText").Text;
         internal string State => Panel.Get<TextBlock>("State").Text;
         internal TextBox Editor => Panel.Get<TextBox>("Input");
@@ -467,6 +583,7 @@ internal static class DirectRequestChecks
                 Panel.W.ShowActivated = false;
                 Panel.W.Show();
                 Must(Target == null, "用例必须从没有手选窗口开始");
+                Shade.IsVisibleChanged += (_, e) => { if (Equals(e.NewValue, true)) SheetOpenings++; };
             }
             catch
             {
@@ -497,22 +614,32 @@ internal static class DirectRequestChecks
             exchange.Reply(app.Length == 0 ? (object)new { op = kind, text } : new { op = kind, text, app });
         }
 
-        internal async Task Access(Fixture expected, int calls)
+        internal async Task<Exchange> Plan(Fixture expected, string words, int sheets = 0,
+            bool contextual = false, string history = null)
         {
-            await Until(() => InSheet && SheetTitle == AccessTitle, "未显示应用授权，当前状态为 " + State);
-            Must(PanelUI.SameAppWindow(Target, expected.Target) && SheetText.Contains(expected.Target.Title),
-                "授权的应用与预期不符，应为 " + expected.Target.Title);
-            Must(Panel.DirectCheckFrame == null && !Marks.Any(SheetText.Contains),
-                "同意前已读取窗口内容");
-            await Quiet(calls);
+            var exchange = await ModelServer.Next();
+            exchange.CheckPlan(words, expected.Mark, contextual, history);
+            await Until(() => Panel.DirectCheckFrame?.View.token == exchange.WindowToken, "未显示发送给模型的窗口快照");
+            var observed = Panel.DirectCheckFrame.View.target;
+            Must(!InSheet && SheetOpenings == sheets && PanelUI.SameAppWindow(Target, expected.Target) &&
+                PanelUI.SameAppWindow(observed, expected.Target) && PanelUI.SameAppWindow(Panel.DirectCheckTask?.Target, expected.Target),
+                "窗口路由、快照、任务身份不一致，或出现了额外页面，应为 " + expected.Target.Title);
+            observed.Check();
+            return exchange;
         }
 
-        internal async Task AllowAndRead(Fixture expected, string words)
+        internal async Task Read(Fixture expected, string words, int sheets = 0) =>
+            await FinishRead(await Plan(expected, words, sheets), expected);
+
+        internal async Task FinishRead(Exchange exchange, Fixture expected, string answer = null)
         {
-            Click("Accept");
-            var exchange = await ModelServer.Next();
-            exchange.CompletePlan(words, expected.Mark);
-            await Until(() => !Working && Answer == expected.Mark, "未回显获授权窗口的校验文字，当前状态为 " + State);
+            int sheets = SheetOpenings;
+            var session = Panel.DirectCheckTask;
+            string reply = answer ?? expected.Mark;
+            exchange.Step("done", text: reply);
+            await Until(() => !Working && Answer == reply, "未显示窗口回读结果，当前状态为 " + State);
+            Must(!InSheet && SheetOpenings == sheets && !session.Active && Panel.DirectCheckTask == null,
+                "任务完成后弹页或仍持有窗口任务范围");
         }
 
         internal async Task Quiet(int calls)
@@ -569,6 +696,7 @@ internal static class DirectRequestChecks
 
         async Task Serve(TcpClient client)
         {
+            Exchange exchange = null;
             try
             {
                 using (client)
@@ -576,7 +704,7 @@ internal static class DirectRequestChecks
                     client.ReceiveTimeout = client.SendTimeout = 2000;
                     using var stream = client.GetStream();
                     using var input = new BufferedStream(stream, 4096);
-                    var exchange = new Exchange(ReadRequest(input, stream));
+                    exchange = new Exchange(ReadRequest(input, stream));
                     exchanges.Add(exchange);
                     if (closed) exchange.Response.TrySetCanceled();
                     unread.Enqueue(exchange);
@@ -587,8 +715,9 @@ internal static class DirectRequestChecks
                 }
             }
             catch (OperationCanceledException) when (closed) { }
-            catch (IOException) when (closed) { }
+            catch (IOException) when (closed || exchange?.AllowDisconnect == true) { }
             catch (Exception error) { errors.Enqueue(error); }
+            finally { exchange?.MarkServed(); }
         }
 
         internal async Task<Exchange> Next()
@@ -678,46 +807,69 @@ internal static class DirectRequestChecks
         readonly Map body;
         readonly object content;
         readonly string policy;
+        readonly TaskCompletionSource<bool> served = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Map plan;
+        Map Window => (Map)plan["window"];
+        IEnumerable<Map> Rows => ((IList)Window["items"]).Cast<Map>();
+        internal string WindowToken => (string)Window["token"];
+        internal Task Served => served.Task;
+        internal volatile bool AllowDisconnect;
 
         internal Exchange(string json)
         {
             body = Json.Codec().Deserialize<Map>(json);
             var messages = ((IList)body["messages"]).Cast<Map>().ToArray();
             Must(Equals(body["model"], Model) && Equals(body["stream"], false) && messages.Length == 2 &&
+                messages.All(message => message.Count == 2) &&
                 Equals(messages[0]["role"], "system") && Equals(messages[1]["role"], "user"),
                 "回环模型标识或消息结构不正确");
             policy = (string)messages[0]["content"];
             content = messages[1]["content"];
         }
 
-        internal void CheckRoute(string words, string prior = null)
+        internal void MarkServed() => served.TrySetResult(true);
+
+        internal void CheckRoute(string words, string prior = null, bool speech = false)
         {
             Must(content is string && body.Count == 3, "文字路由提交了额外字段或多媒体");
             var payload = Json.Codec().Deserialize<Map>((string)content);
-            Must(payload.Count == 3 && Equals(payload["request"], words) && Equals(payload["operating"], false) &&
+            Must(payload.Count == 3 && Equals(payload[speech ? "speech" : "request"], words) && Equals(payload["operating"], false) &&
                 ((IList)payload["prior_requests"]).Count == (prior == null ? 0 : 1) &&
                 (prior == null || Equals(((IList)payload["prior_requests"])[0], prior)), "文字路由的原话或历史不匹配");
-            string wire = Json.Dump(body);
-            Must(!Titles.Concat(Marks).Any(wire.Contains) &&
+            // The payload has exactly the user inputs above. Local metadata must also stay out of the system message.
+            Must(!Titles.Concat(Marks).Any(policy.Contains) &&
                 !policy.Contains(EditorApp) && !policy.Contains(ReaderApp),
                 "文字路由泄漏了应用列表、窗口标题或控件文字");
         }
 
-        internal void CompletePlan(string words, string mark)
+        internal void CheckPlan(string words, string mark, bool contextual, string history)
         {
             var part = ((IList)content).Cast<Map>().Single();
             Must(Equals(part["type"], "text"), "控件规划提交了非文本内容");
-            var payload = Json.Codec().Deserialize<Map>((string)part["text"]);
-            var window = (Map)payload["window"];
-            var rows = ((IList)window["items"]).Cast<Map>().ToArray();
-            Must(Equals(payload["task"], words) && ((IList)payload["history"]).Count == 0,
+            plan = Json.Codec().Deserialize<Map>((string)part["text"]);
+            var request = (string)plan["task"];
+            var previous = ((IList)plan["history"]).Cast<string>().ToArray();
+            Must((contextual ? request.EndsWith("\n" + words, StringComparison.Ordinal) : request == words) &&
+                previous.Length == (history == null ? 0 : 1) && (history == null || previous[0].Contains(history)),
                 "窗口任务的原话或历史不正确");
-            Must(window["picture"] == null && Equals(window["ocr"], "") && Equals(window["background_only"], true) &&
-                Guid.TryParseExact((string)window["token"], "N", out _), "没有收到获授权窗口的后台控件快照");
-            Must(rows.Any(row => Equals(row["name"], mark)) &&
-                !Marks.Where(other => other != mark).Any(other => rows.Any(row => Equals(row["name"], other))),
-                "快照未包含预期校验文字，或包含其他窗口的内容。实际 " + string.Join("、", rows.Select(row => row["name"])));
-            Reply(new { op = "done", id = 0, text = mark, token = (string)window["token"] });
+            Must(Window["picture"] == null && Equals(Window["ocr"], "") && Equals(Window["background_only"], true) &&
+                Equals(Window["truncated"], false) && Guid.TryParseExact(WindowToken, "N", out _), "未收到该任务的后台控件快照");
+            CheckLabel(mark);
+            Must(!Rows.Any(row => Marks.Any(other => other != mark && Equals(row["name"], other))), "快照混入其他练习窗口的校验文字");
+        }
+
+        internal void CheckLabel(string name)
+        {
+            Must(Rows.Any(row => Equals(row["name"], name) && Equals(row["op"], "")),
+                "未读到窗口校验文字「" + name + "」。实际 " + string.Join("、", Rows.Select(row => row["name"])));
+        }
+
+        internal void Step(string op, string name = null, string text = "", bool allowDisconnect = false)
+        {
+            int id = name == null ? 0 : (int)Rows.Single(row => Equals(row["name"], name) &&
+                Equals(row["op"], op) && Equals(row["background"], true))["id"];
+            AllowDisconnect = allowDisconnect;
+            Reply(new { op, id, text, token = WindowToken });
         }
 
         internal void Reply(object intent)
@@ -732,8 +884,12 @@ sealed partial class PanelUI
 {
     internal bool DirectCheckWorking => working;
     internal Frame DirectCheckFrame => displayed;
-    internal bool DirectCheckGrant => grant != null;
+    internal Session DirectCheckTask => task;
+    internal bool DirectCheckRoomOpen => room != null;
     internal bool DirectCheckRoomListening => room?.Listening == true;
+    internal int? DirectCheckRoomLimit => room?.Limit;
+    internal void DirectCheckModel(string model) => prefs.Model = model;
+    internal void DirectCheckBudget(int budget) => prefs.ListeningBudget = budget;
     internal void DirectCheckPreferences()
     {
         prefs.HideBubbles = true;

@@ -61,6 +61,7 @@ sealed partial class PanelUI
         Tool("语音与模型设置", "", "中英 听写 安装 麦克风 模型 语音包 下载 settings speech voice", Settings);
         if (ConsumerMode)
         {
+            Tool("系统代理", "按服务商选择", "代理 网络 地址 连接 模型 服务商 proxy Windows", OpenProxyChoices);
             Tool("选择模型与速度", "", "快速 模型 配置 快速档 fast flash", OpenModelSetup);
             Tool("练习一次", "离线", "示例 上手", () => _ = Local(false, true));
             Tool("听写和语音包", "", "语音包 麦克风 中英", OpenVoiceChoices);

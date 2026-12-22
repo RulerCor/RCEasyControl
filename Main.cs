@@ -8,8 +8,8 @@ using System.Runtime.InteropServices;
 [assembly: System.Reflection.AssemblyTitle("RCEasyControl")]
 [assembly: System.Reflection.AssemblyProduct("RCEasyControl")]
 [assembly: System.Reflection.AssemblyCompany("RulerCor")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
 
 static class Entry
 {
@@ -17,6 +17,8 @@ static class Entry
     [STAThread]
     public static int Main(string[] args)
     {
+        AppContext.SetSwitch("Switch.System.Net.DontEnableSchUseStrongCrypto", false);
+        AppContext.SetSwitch("Switch.System.Net.DontEnableSystemDefaultTlsVersions", false);
         AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
         AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
         SetDefaultDllDirectories(0x00000800 | 0x00000200);

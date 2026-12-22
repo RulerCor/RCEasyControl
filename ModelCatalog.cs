@@ -82,6 +82,23 @@ internal static class ModelCatalog
         return QwenEndpoint.Replace(WorkspacePlaceholder, workspace.ToLowerInvariant());
     }
 
+    internal static string CustomEndpoint(string address, bool responses, string key)
+    {
+        string url = (address ?? "").Trim();
+        var uri = Planner.Endpoint(new ModelOptions { Url = url, Key = key });
+        string path = uri.AbsolutePath.TrimEnd('/');
+        if (path.EndsWith(ResponsesPath, StringComparison.Ordinal) || path.EndsWith(ChatPath, StringComparison.Ordinal))
+        {
+            if (responses != path.EndsWith(ResponsesPath, StringComparison.Ordinal))
+                throw new InvalidOperationException("所选协议和地址不匹配，请检查地址结尾。");
+            return url;
+        }
+        // Leave deployment-specific routes alone and expand only an explicit base.
+        if (path.Length == 0 || path.EndsWith("/v1", StringComparison.Ordinal))
+            return url.TrimEnd('/') + (responses ? ResponsesPath : ChatPath);
+        return url;
+    }
+
     internal static Provider Identify(string endpoint) => Identify(endpoint, out _);
 
     static Provider Identify(string endpoint, out bool responseEndpoint)
@@ -129,6 +146,34 @@ internal static class ModelCatalog
              WorkspaceLabel.IsMatch(host.Substring(0, host.Length - BeijingSuffix.Length)))))
             return Qwen;
         return Custom;
+    }
+
+    // One setting for all models on a provider. A custom gateway may host
+    // independent deployments at the same host and port. Never persist its URL
+    // as part of the routing preference, especially for a session-only model.
+    internal static string ProxyKey(string address)
+    {
+        if (string.Equals(address, QwenEndpoint, StringComparison.Ordinal)) return Qwen.Id;
+        try
+        {
+            Uri uri = Planner.Endpoint(new ModelOptions { Url = address });
+            Provider provider = Identify(uri);
+            if (provider != Custom) return provider.Id;
+            string service = ServiceBase(uri);
+            using (var hash = System.Security.Cryptography.SHA256.Create())
+                return "custom/" + Convert.ToBase64String(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(service)));
+        }
+        catch (InvalidOperationException) { return ""; }
+    }
+
+    internal static string ServiceBase(Uri uri)
+    {
+        string path = uri.AbsolutePath.TrimEnd('/');
+        if (path.EndsWith(ChatPath, StringComparison.Ordinal))
+            path = path.Substring(0, path.Length - ChatPath.Length);
+        else if (path.EndsWith(ResponsesPath, StringComparison.Ordinal))
+            path = path.Substring(0, path.Length - ResponsesPath.Length);
+        return uri.GetLeftPart(UriPartial.Authority) + path;
     }
 
     internal static string[] Modes(string endpoint, string model)
@@ -274,7 +319,7 @@ internal static class ModelCatalog
         var listUri = new UriBuilder(endpoint) { Path = listPath }.Uri;
         using (var client = handler == null ? null : new HttpClient(handler, false) { Timeout = Timeout.InfiniteTimeSpan })
         {
-            string json = await Planner.GetJson(listUri, key, client, timeout, ct).ConfigureAwait(false);
+            string json = await Planner.GetJson(listUri, key, client ?? Planner.GetClient(opts), timeout, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             var ids = ReadIds(json, key);
             ct.ThrowIfCancellationRequested();

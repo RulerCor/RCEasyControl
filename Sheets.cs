@@ -122,7 +122,6 @@ sealed partial class PanelUI
         ct.ThrowIfCancellationRequested();
         if ((mcp ? Shared : task) != scope || !scope.Active)
             return false;
-        if (ContinueGranted(scope, review)) return true;
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         long reviewId = 0, endsAt = stopwatch.ElapsedMilliseconds + 45000;
         BeginSheet(review.Title, review.ModelAccess ? "允许并开始" : "允许本次操作", () =>
@@ -159,7 +158,6 @@ sealed partial class PanelUI
             }
         }
         Line(review.Warning);
-        var useOptions = AccessOptions(scope, review);
         if (review.ModelAccess) B("Decline").ToolTip = "45 秒内未确认会自动取消。";
         else Line("45 秒内未确认会自动取消。");
         activity = stopwatch.ElapsedMilliseconds;
@@ -187,7 +185,6 @@ sealed partial class PanelUI
                 if (InSheet)
                     Dismiss();
                 bool accepted = ok && stopwatch.ElapsedMilliseconds < endsAt && scope.Active && !ct.IsCancellationRequested;
-                if (accepted) useOptions?.Invoke();
                 if (ConsumerMode) ProgressIndicator(accepted ? "正在核对" : "已取消", accepted ? "正在核对目标位置。" : "未执行刚才的操作。");
                 if (mcp)
                     Status(accepted ? "正在执行已确认的操作。" : "本次操作已取消，仍在共享选定窗口。");
@@ -207,13 +204,13 @@ sealed partial class PanelUI
         else if (!updated.SaveModel)
             updated.CopyConnection(prefs);
         var changed = prefs.Url != updated.Url || prefs.Responses != updated.Responses ||
+            prefs.UsesSystemProxy(prefs.Url) != updated.UsesSystemProxy(updated.Url) ||
             prefs.Options().Model != updated.Options().Model || prefs.Mode != updated.Mode || prefs.Key != updated.Key;
         ApplyVoicePreferences(updated);
         prefs = updated;
         if (ConsumerMode)
         {
             if (changed) ResetModelContext();
-            else ForgetRunGrant();
             UpdateModelFace();
         }
     }
@@ -312,7 +309,7 @@ sealed partial class PanelUI
         remember = Flag("使用当前 Windows 账户加密保存密钥", prefs.Remember);
         remember.IsEnabled = prefs.SaveModel;
         saveModel.Click += (s, e) => { remember.IsEnabled = saveModel.IsChecked == true; if (!remember.IsEnabled) remember.IsChecked = false; };
-        Line("使用完整的 HTTPS 接口，本机回环地址也可用 HTTP。默认使用 Chat Completions 格式。");
+        Line("可用 HTTP 或 HTTPS，默认使用 Chat Completions 格式。HTTP 会明文传输。");
         rounds = Field("最多规划轮数", prefs.Rounds.ToString(), 2);
         Line("任务与显示", true);
         batch = Flag("可核对的后台指令一次确认", prefs.OneReview);

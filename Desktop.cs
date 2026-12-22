@@ -918,10 +918,11 @@ static class Native
     {
         bool partial = region != Int32Rect.Empty;
         Desktop.Require(maximum >= 128 && maximum <= 1440 && (!exact || maximum == 1440), "预览尺寸无效。");
+        GraphicsBridge.ValidateReadRequest(maximum, region, expectedWidth, expectedHeight);
         cancel.ThrowIfCancellationRequested();
         t.Check();
         RequireVisibleFrame(t.H);
-        bool graphics = GraphicsBridge.Enabled;
+        bool graphics = GraphicsBridge.CanCapture(exact, partial);
         bool waited = false;
         using var capture = graphics ? GraphicsBridge.Lifetime.Enter(t.H, cancel, out waited) : null;
         if (waited)
@@ -933,43 +934,30 @@ static class Native
         try
         {
             int w, h;
-            int hr = 0;
-            GraphicsBridge.Plane pixels;
-            BitmapSource mapped = null;
-            bool accelerated;
-            if (graphics && GraphicsBridge.CanVisit)
-            {
-                mapped = GraphicsBridge.TryVisit(t, exact, view?.classic == true, burst, cancel,
-                    maximum, region, expectedWidth, expectedHeight, out pixels);
-                accelerated = mapped != null;
-            }
-            else
-                accelerated = GraphicsBridge.TryRead(t, exact, view?.classic == true, burst, cancel,
-                    out pixels, maximum, region, expectedWidth, expectedHeight);
+            GraphicsBridge.Plane pixels = default;
+            bool classic = view?.classic == true;
+            var mapped = graphics ? GraphicsBridge.TryVisit(t, exact, classic, burst, cancel,
+                maximum, region, expectedWidth, expectedHeight, out pixels) : null;
+            bool accelerated = mapped != null || graphics && GraphicsBridge.TryRead(t, exact, classic, burst, cancel,
+                out pixels, maximum, region, expectedWidth, expectedHeight);
             if (accelerated)
             {
                 ptr = pixels.pixels;
                 w = mapped?.PixelWidth ?? pixels.width;
                 h = mapped?.PixelHeight ?? pixels.height;
-                if (view != null)
-                {
-                    view.frameRoute = pixels.route;
-                    view.setupUs = pixels.setupUs;
-                    view.frameUs = pixels.frameUs;
-                    view.copyUs = pixels.copyUs;
-                }
             }
             else
             {
                 cancel.ThrowIfCancellationRequested();
                 t.Check();
+                RequireVisibleFrame(t.H);
                 using var native = GraphicsBridge.Lifetime.EnterNative();
-                hr = Take(t.H, out ptr, out w, out h);
-            }
-            if (hr != 0)
-            {
-                string reason = hr == unchecked((int)0x8000000B) ? "窗口没有可用的捕获尺寸" : hr == unchecked((int)0x800705B4) ? "等待画面超时" : "无法取得单窗口画面";
-                throw new CaptureUnavailable(reason + " (0x" + hr.ToString("X8") + ")。可以关闭画面，仅用控件。");
+                int hr = TakeStandard(t.H, out IntPtr standard, out w, out h);
+                if (hr == 0)
+                    ptr = standard;
+                cancel.ThrowIfCancellationRequested();
+                if (hr != 0)
+                    throw StandardCaptureFailure(hr);
             }
             Desktop.Require((mapped != null || ptr != IntPtr.Zero) && w > 0 && h > 0 && (long)w * h <= 32000000, "单窗口画面尺寸无效。");
             int sourceW = accelerated ? pixels.sourceWidth : w, sourceH = accelerated ? pixels.sourceHeight : h;
@@ -978,12 +966,6 @@ static class Native
             Desktop.CheckCapture(t, cancel);
             RequireVisibleFrame(t.H);
             cancel.ThrowIfCancellationRequested();
-            if (view != null)
-            {
-                view.sourceWidth = sourceW;
-                view.sourceHeight = sourceH;
-                view.crop = region;
-            }
             BitmapSource image = mapped ?? BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, ptr, w * h * 4, w * 4);
             if (partial && !accelerated)
             {
@@ -996,12 +978,43 @@ static class Native
                 double scale = (double)maximum / Math.Max(w, h);
                 image = new TransformedBitmap(image, new ScaleTransform(scale, scale));
             }
-            cancel.ThrowIfCancellationRequested();
             image.Freeze();
+            cancel.ThrowIfCancellationRequested();
+            if (view != null)
+            {
+                view.frameRoute = accelerated ? pixels.route : 0;
+                view.setupUs = accelerated ? pixels.setupUs : 0;
+                view.frameUs = accelerated ? pixels.frameUs : 0;
+                view.copyUs = accelerated ? pixels.copyUs : 0;
+                view.sourceWidth = sourceW;
+                view.sourceHeight = sourceH;
+                view.crop = region;
+            }
             return image;
         }
-        catch (DllNotFoundException) { throw new CaptureUnavailable("缺少单窗口画面组件。可以关闭画面，仅用控件。"); }
         finally { if (ptr != IntPtr.Zero) Marshal.FreeCoTaskMem(ptr); }
+    }
+
+    static int TakeStandard(IntPtr window, out IntPtr pixels, out int width, out int height)
+    {
+        try { return Take(window, out pixels, out width, out height); }
+        catch (DllNotFoundException) { throw new CaptureUnavailable("缺少单窗口画面组件。可以关闭画面，仅用控件。"); }
+        catch (EntryPointNotFoundException) { throw new CaptureUnavailable("单窗口画面组件版本不兼容。可以关闭画面，仅用控件。"); }
+        catch (BadImageFormatException) { throw new CaptureUnavailable("单窗口画面组件无法加载。可以关闭画面，仅用控件。"); }
+    }
+
+    static CaptureUnavailable StandardCaptureFailure(int hr)
+    {
+        string reason;
+        switch (hr)
+        {
+            case unchecked((int)0x80070005): reason = "窗口已关闭或不允许采集画面"; break;
+            case unchecked((int)0x8000000B): reason = "窗口没有可用的捕获尺寸"; break;
+            case unchecked((int)0x8000000A):
+            case unchecked((int)0x800705B4): reason = "等待新画面超时"; break;
+            default: reason = "无法取得单窗口画面"; break;
+        }
+        return new CaptureUnavailable(reason + " (0x" + hr.ToString("X8") + ")。可以关闭画面，仅用控件。");
     }
     public static byte[] Encode(BitmapSource img, bool png = false)
     {

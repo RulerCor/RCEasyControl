@@ -1,7 +1,6 @@
 using System;
+using System.Diagnostics;
 using System.IO;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading;
@@ -14,8 +13,14 @@ static partial class GraphicsBridge
     internal static readonly CaptureLifetime Lifetime = new CaptureLifetime(Reset, work => Task.Run(work));
 
     const string FileName = "RCEasyControl.Graphics.dll";
-    const string Expected = "A61E51E663E8EE10D7C04FF02032B4BC6DECEDBF3B247314355BFD11AE25A97A";
+    const string Expected = "60408B2BEBD410DCAE29D59CACB3E49EF6012795158AC718F360A256ABB1365A";
     const uint Exact = 1, Classic = 2, Burst = 4;
+    const uint NativeForms = 4, VisitCapability = 64, PairCapability = 128;
+    const int NotImplemented = unchecked((int)0x80004001);
+    const int NotSupported = unchecked((int)0x80070032);
+    const int DxgiUnsupported = unchecked((int)0x887A0004);
+    const int DeviceRemoved = unchecked((int)0x887A0005);
+    const int DeviceReset = unchecked((int)0x887A0007);
     const int ShutdownWaitMilliseconds = 250;
     [StructLayout(LayoutKind.Sequential)]
     internal struct Request
@@ -108,6 +113,134 @@ static partial class GraphicsBridge
         public WatchFn Watch;
         public BoxWatchFn WatchBox;
         public WatchPlaneFn WatchPlane;
+        public readonly RetryDelay DeviceRetry = new RetryDelay();
+        public readonly RetryDelay ReadRetry = new RetryDelay();
+        public readonly RetryDelay VisitRetry = new RetryDelay();
+        public readonly RetryDelay PairRetry = new RetryDelay();
+        public readonly RetryDelay WatchRetry = new RetryDelay();
+    }
+
+    sealed class RetryDelay
+    {
+        long until;
+        public bool Ready => Stopwatch.GetTimestamp() >= Interlocked.Read(ref until);
+        public void Defer() => Interlocked.Exchange(ref until, Stopwatch.GetTimestamp() + 15 * Stopwatch.Frequency);
+    }
+
+    // Only explicit capability or device failures permit another capture. In
+    // particular E_INVALIDARG can also mean the target closed during a read.
+    internal static bool CanRetryCapture(int hr) => hr == NotImplemented || hr == NotSupported || IsDeviceFailure(hr);
+    static bool IsDeviceFailure(int hr) => hr == DxgiUnsupported || hr == DeviceRemoved || hr == DeviceReset;
+
+    static void DeferRetry(Plugin loaded, RetryDelay entry, int hr) =>
+        (IsDeviceFailure(hr) ? loaded.DeviceRetry : entry).Defer();
+
+    sealed class WatchAttempt
+    {
+        public bool Clean = true;
+        public int Failure;
+
+        public int Observe(IntPtr plane, int hr)
+        {
+            Clean &= plane == IntPtr.Zero && hr == 0;
+            return hr;
+        }
+
+        public int Complete(int hr)
+        {
+            Failure = Clean && CanRetryCapture(hr) ? hr : 0;
+            return hr;
+        }
+    }
+
+    static readonly AsyncLocal<WatchAttempt> panelWatch = new AsyncLocal<WatchAttempt>();
+
+    static WatchFn TrackWatch(WatchFn watch) =>
+        (ref Request request, uint interval, uint duration, PreviewFn callback, IntPtr context) =>
+        {
+            var attempt = panelWatch.Value;
+            if (attempt == null)
+                return watch(ref request, interval, duration, callback, context);
+            return attempt.Complete(watch(ref request, interval, duration,
+                (p, c) => attempt.Observe(p, callback(p, c)), context));
+        };
+
+    static WatchPlaneFn TrackWatchPlane(WatchPlaneFn watch) =>
+        (ref Request request, IntPtr box, uint interval, uint duration, PreviewPlaneFn callback, IntPtr context) =>
+        {
+            var attempt = panelWatch.Value;
+            if (attempt == null || box != IntPtr.Zero)
+                return watch(ref request, box, interval, duration, callback, context);
+            return attempt.Complete(watch(ref request, box, interval, duration,
+                (p, pitch, c) => attempt.Observe(p, callback(p, pitch, c)), context));
+        };
+
+    internal static bool CanStreamWatch => CanWatch && plugin.Value.DeviceRetry.Ready && plugin.Value.WatchRetry.Ready;
+
+    // Record the native startup result, then let Watch finish its cancellation
+    // and callback checks before treating a capability failure as recoverable.
+    internal static async Task<int> TryStreamWatch(Func<Task> stream)
+    {
+        var previous = panelWatch.Value;
+        var attempt = new WatchAttempt();
+        panelWatch.Value = attempt;
+        try
+        {
+            await stream().ConfigureAwait(false);
+            return 0;
+        }
+        catch (CaptureUnavailable) when (attempt.Failure != 0)
+        {
+            return attempt.Failure;
+        }
+        finally { panelWatch.Value = previous; }
+    }
+
+    internal static void DeferStreamWatch(int hr)
+    {
+        var loaded = plugin.Value;
+        DeferRetry(loaded, loaded.WatchRetry, hr);
+    }
+
+    static bool EmptyFailurePlane(Plane plane) => plane.bytes == Marshal.SizeOf<Plane>() && plane.pixels == IntPtr.Zero &&
+        plane.route == 0 && plane.width == 0 && plane.height == 0 && plane.sourceWidth == 0 && plane.sourceHeight == 0 &&
+        plane.setupUs == 0 && plane.frameUs == 0 && plane.copyUs == 0 && plane.reserved == 0;
+
+    static CaptureUnavailable InvalidFrame(string entry, int hr) =>
+        new CaptureUnavailable("RCG " + entry + " 返回的画面数据无效 (0x" + hr.ToString("X8") + ")。");
+
+    static CaptureUnavailable ReadFailure(string entry, int hr, bool crop)
+    {
+        string reason;
+        switch (hr)
+        {
+            case unchecked((int)0x80070005): reason = "窗口已关闭或不允许采集画面"; break;
+            case unchecked((int)0x8000000B):
+                reason = crop ? "窗口尺寸已变化，请重新读取并选择区域" : "窗口没有可用的捕获尺寸";
+                break;
+            case unchecked((int)0x8000000A):
+            case unchecked((int)0x800705B4): reason = "等待新画面超时"; break;
+            case unchecked((int)0x80004004):
+            case unchecked((int)0x800704C7): reason = "窗口采集已中止"; break;
+            default: reason = "无法取得经过验证的单窗口画面"; break;
+        }
+        return new CaptureUnavailable(reason + " (RCG " + entry + " 0x" + hr.ToString("X8") + ")。");
+    }
+
+    static void CheckReadFailure(Plugin loaded, RetryDelay entry, string name, int hr, Plane plane, bool crop,
+        Target target, CancellationToken cancel)
+    {
+        if (!EmptyFailurePlane(plane))
+            throw InvalidFrame(name, hr);
+        if (!CanRetryCapture(hr))
+            throw ReadFailure(name, hr, crop);
+
+        // The previous attempt may have waited or called into a driver. Run
+        // the same authorization and protection checks before switching paths.
+        Desktop.CheckCapture(target, cancel);
+        Native.RequireVisibleFrame(target.H);
+        cancel.ThrowIfCancellationRequested();
+        DeferRetry(loaded, entry, hr);
     }
     static readonly Lazy<Plugin> plugin = new Lazy<Plugin>(Open, true);
     static Plugin Open()
@@ -146,18 +279,21 @@ static partial class GraphicsBridge
                     FreeLibrary(module);
                     return null;
                 }
-                return new Plugin
+                var loaded = new Plugin
                 {
                     Features = features,
                     Visit = visit == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<VisitFn>(visit),
                     Pair = pair == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<VisitFn>(pair),
                     Shutdown = shutdown == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<ShutdownFn>(shutdown),
                     WatchBox = watchBox == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<BoxWatchFn>(watchBox),
-                    WatchPlane = watchPlane == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<WatchPlaneFn>(watchPlane),
-                    Watch = watch == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<WatchFn>(watch),
                     Read = Marshal.GetDelegateForFunctionPointer<ReadFn>(read),
                     Close = Marshal.GetDelegateForFunctionPointer<CloseFn>(close)
                 };
+                if (watch != IntPtr.Zero)
+                    loaded.Watch = TrackWatch(Marshal.GetDelegateForFunctionPointer<WatchFn>(watch));
+                if (watchPlane != IntPtr.Zero)
+                    loaded.WatchPlane = TrackWatchPlane(Marshal.GetDelegateForFunctionPointer<WatchPlaneFn>(watchPlane));
+                return loaded;
             }
         }
         catch (Exception)
@@ -177,7 +313,7 @@ static partial class GraphicsBridge
     internal static bool ValidReadPlane(Plane f, bool exact, bool classic, int maximum,
         System.Windows.Int32Rect region, int expectedWidth, int expectedHeight)
     {
-        if (f.bytes != Marshal.SizeOf<Plane>() || f.pixels == IntPtr.Zero ||
+        if (f.bytes != Marshal.SizeOf<Plane>() || f.pixels == IntPtr.Zero || f.reserved != 0 ||
             f.sourceWidth < 1 || f.sourceHeight < 1 || f.sourceWidth > 16384 || f.sourceHeight > 16384 ||
             (long)f.sourceWidth * f.sourceHeight > 32000000 || maximum < 128 || maximum > 16384)
             return false;
@@ -212,6 +348,20 @@ static partial class GraphicsBridge
     public static bool Enabled => !Lifetime.Stopping &&
         !string.Equals(Environment.GetEnvironmentVariable("RCEASYCONTROL_CAPTURE"), "standard", StringComparison.OrdinalIgnoreCase) && plugin.Value != null;
     internal static Info Capabilities => Enabled ? plugin.Value.Features : default(Info);
+    internal static bool CanCapture(bool exact, bool crop)
+    {
+        if (!Enabled)
+            return false;
+        var loaded = plugin.Value;
+        return loaded.DeviceRetry.Ready && (CanPair(loaded, exact, crop) || CanBorrow(loaded) ||
+            loaded.Read != null && loaded.ReadRetry.Ready);
+    }
+
+    static bool CanPair(Plugin loaded, bool exact, bool crop) => exact && !crop && loaded.PairRetry.Ready &&
+        (loaded.Features.features & PairCapability) != 0 && loaded.Pair != null;
+
+    static bool CanUseClassic(Plugin loaded, bool classic, bool exact, bool crop) =>
+        classic && !exact && !crop && (loaded.Features.features & NativeForms) != 0;
     internal static string Name => Enabled ? "RCG API v" + Capabilities.abi : "Windows 标准采集";
     internal static string Route(uint id)
     {
@@ -247,10 +397,8 @@ static partial class GraphicsBridge
             plugin.Value?.Close(window);
         }
     }
-    internal static bool TryRead(Target target, bool exact, bool classic, bool burst, CancellationToken cancel, out Plane frame,
-        int maximum = 1440, System.Windows.Int32Rect region = default(System.Windows.Int32Rect), int expectedWidth = 0, int expectedHeight = 0)
+    internal static void ValidateReadRequest(int maximum, System.Windows.Int32Rect region, int expectedWidth, int expectedHeight)
     {
-        frame = new Plane { bytes = (uint)Marshal.SizeOf<Plane>() };
         bool crop = region != System.Windows.Int32Rect.Empty;
         if (maximum < 128 || maximum > 16384 || crop && (region.Width <= 0 || region.Height <= 0 ||
             region.X < 0 || region.Y < 0 || expectedWidth < 1 || expectedHeight < 1 ||
@@ -258,8 +406,21 @@ static partial class GraphicsBridge
             region.Width > expectedWidth || region.Height > expectedHeight ||
             region.X > expectedWidth - region.Width || region.Y > expectedHeight - region.Height))
             throw new ArgumentOutOfRangeException("region");
+    }
+
+    internal static bool TryRead(Target target, bool exact, bool classic, bool burst, CancellationToken cancel, out Plane frame,
+        int maximum = 1440, System.Windows.Int32Rect region = default(System.Windows.Int32Rect), int expectedWidth = 0, int expectedHeight = 0)
+    {
+        frame = default;
+        ValidateReadRequest(maximum, region, expectedWidth, expectedHeight);
+        cancel.ThrowIfCancellationRequested();
         if (!Enabled)
             return false;
+        var loaded = plugin.Value;
+        if (loaded.Read == null || !loaded.DeviceRetry.Ready || !loaded.ReadRetry.Ready)
+            return false;
+        bool crop = region != System.Windows.Int32Rect.Empty;
+        classic = CanUseClassic(loaded, classic, exact, crop);
         target.Check();
         cancel.ThrowIfCancellationRequested();
         var req = new Request
@@ -286,18 +447,18 @@ static partial class GraphicsBridge
                 req.cancelled = handle.DangerousGetHandle();
             }
             using var native = Lifetime.EnterNative();
-            var hr = plugin.Value.Read(ref req, ref frame);
+            frame.bytes = (uint)Marshal.SizeOf<Plane>();
+            var hr = loaded.Read(ref req, ref frame);
             owned = hr == 0; // Only S_OK transfers a CoTaskMem allocation.
             cancel.ThrowIfCancellationRequested();
-            if (hr == unchecked((int)0x80070005))
-                throw new CaptureUnavailable("窗口已关闭或不允许采集画面。");
-            if (crop && hr == unchecked((int)0x8000000B))
-                throw new CaptureUnavailable("窗口已改变尺寸，请重新读取并选择区域。");
             if (hr != 0)
+            {
+                CheckReadFailure(loaded, loaded.ReadRetry, "Read", hr, frame, crop, target, cancel);
                 return false;
+            }
             target.Check();
             if (!ValidReadPlane(frame, exact, classic, maximum, region, expectedWidth, expectedHeight))
-                return false;
+                throw InvalidFrame("Read", hr);
             cancel.ThrowIfCancellationRequested();
             accepted = true;
             return true;

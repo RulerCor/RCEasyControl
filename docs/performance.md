@@ -1,12 +1,29 @@
 # 响应速度和资源占用 · Performance
 
-[读懂数据](#读懂数据) · [后台反应](#后台反应) · [图形采集](#图形采集) · [语音](#语音) · [复测](#复测) · [English](#reading-the-results)
+[本版实测](#120-窗口采集实测) · [读懂数据](#读懂数据) · [后台反应](#后台反应) · [图形采集](#图形采集) · [语音](#语音) · [复测](#复测) · [English](#reading-the-results)
+
+## 1.2.0 窗口采集实测
+
+同一台 Ryzen 7 8745HS、Radeon 780M 电脑，Windows 构建号 26300。自建窗口以 788 × 559 和 3840 × 2160 两种尺寸重绘，三条路径交替运行。每个组合预热 4 次，再测 60 次。计时从开始检查和读取窗口，到完成预览图的 JPEG 编码。计时后再检查尺寸、采集路径和本轮图案。720 次有效样本均取到了对应图案。未计入网络、模型推理和用户输入时间。
+
+每格为 **P50 / P95**，单位毫秒，越低越快。P50 表示一半样本在这个时间内完成，P95 表示 95% 的样本在这个时间内完成。
+
+| 场景 | 标准采集 | RCG 1.1.0 | RCG 1.2.0 |
+| --- | ---: | ---: | ---: |
+| 788 × 559 经典表单，预览 | 81.40 / 98.22 | 23.40 / 32.75 | 22.63 / 35.19 |
+| 788 × 559 经典表单，保留原图 | 84.59 / 103.90 | 85.89 / 102.45 | 83.95 / 105.57 |
+| 3840 × 2160，预览 | 123.95 / 142.24 | 89.78 / 111.17 | 94.95 / 111.48 |
+| 3840 × 2160，保留原图和预览 | 120.22 / 171.18 | 100.30 / 135.82 | 96.15 / 125.76 |
+
+小型经典表单可走原生绘制路径。与标准采集相比，1.2.0 在这一预览场景的中位耗时降低约 72%。要求保留原图时，两条路径耗时接近。4K 预览缩至 1440 × 810，1.2.0 较标准采集节省约 29 毫秒，中位耗时比 1.1.0 多约 5 毫秒。该组两版等帧时间中位数分别约 57.5 和 53.9 毫秒。保留 4K 原图和预览时，1.2.0 的 P95 较 1.1.0 降低约 10 毫秒。帧到达时机、设备及窗口类型都会影响结果。
+
+[测试代码](../tests/PhaseBench.cs) · [复测方法](#复测) · [RCG API](rcg-api.md)
 
 ## 读懂数据
 
 先选对要测的事。普通表单可以只读取控件。任务依赖图标或排版时，再附带画面。可以等待选区画面变化，再核对出现的结果文字或目标状态。
 
-各表为当时测试构建在一台 Windows 电脑上的测量结果。系统版本 10.0.26300，AMD Ryzen 7 8745HS，16 个逻辑处理器，Radeon 780M，.NET Framework 4.8.1。测量当天的显示输出为 2560 × 1440、30 Hz，每个刷新间隔约为 33.33 毫秒。4K 表示自建窗口的像素尺寸。本轮没有用高速相机或光电设备测量人手输入到显示器亮起的时间。
+以下各表保留较早构建在这台 Windows 电脑上的测量结果，与上面的 1.2.0 实测分开比较。系统版本 10.0.26300，AMD Ryzen 7 8745HS，16 个逻辑处理器，Radeon 780M，.NET Framework 4.8.1。测量当天的显示输出为 2560 × 1440、30 Hz，每个刷新间隔约为 33.33 毫秒。4K 表示自建窗口的像素尺寸。本轮没有用高速相机或光电设备测量人手输入到显示器亮起的时间。
 
 除特别说明，时间都用毫秒，以预热后的试次为准。从快到慢排序后，取样本数乘百分位向上取整的那一条，最低取第一条。200 次成功测量中，P50 取第 100 条，P95 取第 190 条，P99 取第 198 条。成功率单独计算。高分位容易受少数慢样本影响，只比较起点、终点相同的时间。分阶段中位数不能直接相加。
 
@@ -114,8 +131,8 @@
 
 ## Reading the results
 
-All times are in milliseconds. Sort successful samples by duration and take the nearest rank rounded up. For 200 trials, P50, P95 and P99 are samples 100, 190 and 198. Completion counts are reported separately. The tables describe one Windows machine with a Radeon 780M and a 30 Hz display. The large capture fixtures are synthetic surfaces.
+All times are in milliseconds. Sort successful samples by duration and take the nearest rank rounded up. For 200 trials, P50, P95 and P99 are samples 100, 190 and 198. Completion counts are reported separately. The 1.2.0 table covers window checks, capture and JPEG encoding on a Radeon 780M. All 720 measured images matched their target markers. A 4K preview took 94.95 ms at P50, compared with 123.95 ms for standard capture and 89.78 ms for 1.1.0. The remaining tables are historical measurements on the same machine with a 30 Hz display. The large capture fixtures are synthetic surfaces.
 
-The first table compares an in-app event, a direct write with readback, Windows UI Automation and a checked RCEasyControl task. The second table measures a local four-choice task, first at receipt and then at verified readback. A test callback grants approval. Human input, network requests, external inference and display scanout are outside these measurements.
+The first historical table compares an in-app event, a direct write with readback, Windows UI Automation and a checked RCEasyControl task. The second historical table measures a local four-choice task, first at receipt and then at verified readback. A test callback grants approval. Human input, network requests, external inference and display scanout are outside these measurements.
 
 The graphics table covers a full window read and JPEG encoding. A small traditional form can use a time-limited native drawing path. Larger surfaces can benefit from GPU resizing and cropped readback. Frame delivery can still dominate latency. The voice results use synthetic Mandarin and report the timing of correct scripts. Review names and values before approving. See [build and test](build.md) and [RCG API](rcg-api.md) for reproduction and scope.

@@ -16,7 +16,7 @@ sealed partial class PanelUI
         internal Target Target;
         internal ModelOptions Model;
         internal int Scope;
-        internal bool Routine, Muted, Starting, Listening, Automatic, WindowApproved, Clarifying;
+        internal bool Muted, Starting, Listening, Automatic, Clarifying;
         internal Target RequestedFocus;
         internal volatile bool Locked, Online;
         TaskCompletionSource<bool> direction;
@@ -100,7 +100,7 @@ sealed partial class PanelUI
             return false;
         var p = prefs.Options();
         return p.Url == r.Model.Url && p.Responses == r.Model.Responses && p.Mode == r.Model.Mode &&
-            p.Model == r.Model.Model && p.Key == r.Model.Key && p.Directions == r.Model.Directions;
+            p.UseSystemProxy == r.Model.UseSystemProxy && p.Model == r.Model.Model && p.Key == r.Model.Key && p.Directions == r.Model.Directions;
     }
     void OfferListening()
     {
@@ -118,64 +118,23 @@ sealed partial class PanelUI
         }
         if (target != null && !TargetStillAvailable(target)) { Status("这个应用已关闭或最小化。", true); return; }
         var options = prefs.Options();
-        var destination = Planner.Endpoint(options).GetLeftPart(UriPartial.Authority);
-        bool picture = Is("Picture");
-        int[] limits = { 0, 20, 50, 100, 200 };
-        var budget = new ComboBox
-        {
-            ItemsSource = new[] { "不限次数", "20 次", "50 次", "100 次", "200 次" },
-            SelectedIndex = 0, Height = 39, Width = 145
-        };
-        AutomationProperties.SetAutomationId(budget, "ListeningBudget");
-        AutomationProperties.SetName(budget, "本次对话的模型请求上限");
-        BeginSheet("开始持续对话？", "开启麦克风并开始", () =>
-        {
-            if (selected != picker.SelectedItem || target != null && !TargetStillAvailable(target) || OtherRecording || Muted ||
-                picture != Is("Picture") || liveCancel != null || !ModelReady)
-            {
-                Dismiss();
-                Status("连接或窗口已变化，请重新开始。", true);
-                return;
-            }
-            Dismiss();
-            if (automatic && selected != null) picker.SelectedItem = null;
-            StartRoom(target, options, true, limits[Math.Max(0, budget.SelectedIndex)]);
-        });
-        if (target != null) Line(target.ToString(), true);
-        Line("麦克风会保持开启。说“停止”只取消当前任务，说“结束对话”关闭麦克风。连按两次 Esc 停止全部任务。");
-        Line("本机转写，原始录音不上传。每段文字和最近三条要求会交给模型判断，可能包括旁人的话。");
-        Line(ModelCatalog.ModelName(options.Model) + "  ·  " + destination, true);
-        if (automatic) Line("需要查看应用时，会先问你。模型服务可能收费。");
-        else Line("仅处理这个应用。需要时会把控件名称" + (picture ? "、画面和识别文字" : "") +
-            (string.IsNullOrWhiteSpace(options.Directions) ? "" : "、任务偏好") + "交给模型，可能收费。");
-        var row = new DockPanel { Margin = new Thickness(0, 6, 0, 6) };
-        DockPanel.SetDock(budget, Dock.Right);
-        row.Children.Add(budget);
-        row.Children.Add(new TextBlock { Text = "本次请求上限", VerticalAlignment = VerticalAlignment.Center });
-        var limitButton = new Button { Content = "限制本次用量", Style = (Style)W.FindResource("Ghost"),
-            Foreground = ColorOf("Link"), HorizontalAlignment = HorizontalAlignment.Left,
-            ToolTip = "默认不限次数。语音判断和每轮规划各计一次，达到上限后结束对话。" };
-        AutomationProperties.SetAutomationId(limitButton,"ShowBudget");
-        limitButton.Click += (s,e) => { limitButton.Visibility = Visibility.Collapsed; row.Visibility = Visibility.Visible; budget.Focus(); };
-        row.Visibility = Visibility.Collapsed;
-        Body.Children.Add(limitButton);
-        Body.Children.Add(row);
-        if (!automatic)
-            Line("常规查询可直接完成，只填写空白查询栏。覆盖文字和其他改动仍会询问。");
+        // Pressing the microphone starts one visible conversation. A Windows device
+        // denial is handled by ResumeRoom with text input still available.
+        if (automatic && selected != null) picker.SelectedItem = null;
+        StartRoom(target, options, prefs.ListeningBudget);
     }
-    void StartRoom(Target target, ModelOptions options, bool routine, int requestLimit)
+    void StartRoom(Target target, ModelOptions options, int requestLimit)
     {
         if (room != null || OtherRecording || closingPanel) return;
         if (companion?.IsVisible == true) HideCompanion();
-        ForgetRunGrant();
         ClearFollowup();
         HideResult();
         R("Silent").IsChecked = true;
         Visible("Access", false);
         var r = room = new VoiceRoom
         {
-            Target = target, Automatic = target == null, WindowApproved = target != null,
-            Model = options, Routine = routine, Scope = TurnRoute, Online = true, Releasing = previousRelease,
+            Target = target, Automatic = target == null,
+            Model = options, Scope = TurnRoute, Online = true, Releasing = previousRelease,
             StartedAt = stopwatch.ElapsedMilliseconds, Limit = requestLimit
         };
         releasingRoom = null;
@@ -278,7 +237,6 @@ sealed partial class PanelUI
         if (r.Automatic && r.Target != null && !working && !InSheet && r.Active == null &&
             r.Deciding == null && now - r.LastTargetCheck >= 650 && !TargetStillAvailable(r.Target))
         {
-            r.WindowApproved = false;
             r.Requests.Clear();
             r.Follow = null;
             r.Target = null;
@@ -288,7 +246,7 @@ sealed partial class PanelUI
         }
         if (!RoomMatches(r) || r.Target != null && now - r.LastTargetCheck >= 650 && !TargetStillAvailable(r.Target))
         {
-            Stop("目标或权限已变化，持续对话已结束。");
+            Stop("应用或模型已变更，对话已结束。");
             return;
         }
         if (now - r.LastTargetCheck >= 650) r.LastTargetCheck = now;
@@ -667,7 +625,6 @@ sealed partial class PanelUI
                 if (!SameAppWindow(r.Target, choice.Match))
                 {
                     if (!TargetStillAvailable(choice.Match)) { RoomMessage(r,"应用已关闭","请还原它再试。"); return; }
-                    r.WindowApproved = false;
                     if (!(r.Target == null && r.Clarifying && follow))
                     {
                         r.Requests.Clear();
@@ -720,16 +677,5 @@ sealed partial class PanelUI
         {
             if (room == r) Stop("持续对话已停止。请核对窗口中的内容。");
         }
-    }
-    bool RoomGrant(Session scope, Review request)
-    {
-        var r = room;
-        if (!handsFreeTurn || r == null || !request.ModelAccess) return false;
-        if (!RoomMatches(r) || r.Target != scope.Target || !scope.IsValid() || !scope.BackgroundFirst ||
-            scope.Picture != Is("Picture") || scope.Ocr != Is("Ocr") || scope.Points != Is("Points"))
-            throw new OperationCanceledException();
-        if (!r.WindowApproved) return false;
-        request.AllowRoutine = r.Routine && request.CanOfferRoutine;
-        return true;
     }
 }

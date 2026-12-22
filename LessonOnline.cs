@@ -113,6 +113,7 @@ sealed partial class PanelUI
                 service = RealtimeLink.ResolveEndpoint(options.Endpoint, options.Model, options.BearerKey);
                 if (!service.IsLoopback && string.IsNullOrWhiteSpace(options.BearerKey))
                     throw new InvalidOperationException();
+                options.UseSystemProxy = panel.UseRealtimeSystemProxy(service);
             }
             catch
             {

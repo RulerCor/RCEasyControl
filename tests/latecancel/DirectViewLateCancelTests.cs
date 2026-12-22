@@ -10,8 +10,10 @@ static class DirectViewLateCancelTests
 {
     const int Invalid = unchecked((int)0x80070057);
     const int Abort = unchecked((int)0x80004004);
+    const int Unsupported = unchecked((int)0x80004001);
+    const int NoDevice = unchecked((int)0x887A0004);
     const byte OriginalByte = 0x35, PreviewByte = 0xA1;
-    enum Outcome { Image, Empty, Canceled }
+    enum Outcome { Image, Rejected, Canceled }
     delegate void EditMetadata(ref Plane metadata);
 
     static int passed;
@@ -19,25 +21,27 @@ static class DirectViewLateCancelTests
 
     public static int Main()
     {
+        Environment.SetEnvironmentVariable("RCEASYCONTROL_CAPTURE", "auto");
         RunRoute(pair: false);
         RunRoute(pair: true);
 
-        Run("Visit/extra callback with success status", false, Outcome.Empty, 1,
+        Run("Visit/extra callback with success status", false, Outcome.Rejected, 1,
             f => { f.Send(); f.Send(); f.ReportSuccess = true; }, new[] { 0, Invalid });
         Run("Pair/cancel between callbacks", true, Outcome.Canceled, 1,
             f => { f.Send(); f.Cancellation.Cancel(); f.Send(preview: true); }, new[] { 0, Abort });
-        Run("Pair/preview first", true, Outcome.Empty, 1,
+        Run("Pair/preview first", true, Outcome.Rejected, 1,
             f => f.Send(preview: true), new[] { Invalid });
-        Run("Pair/second full plane", true, Outcome.Empty, 1,
+        Run("Pair/second full plane", true, Outcome.Rejected, 1,
             f => { f.Send(); f.Send(); }, new[] { 0, Invalid });
-        Run("Pair/preview from another source size", true, Outcome.Empty, 1,
+        Run("Pair/preview from another source size", true, Outcome.Rejected, 1,
             f => { f.Send(); f.Send(preview: true, otherSource: true); }, new[] { 0, Invalid });
-        Run("Pair/missing preview with success status", true, Outcome.Empty, 1,
+        Run("Pair/missing preview with success status", true, Outcome.Rejected, 1,
             f => f.Send(), new[] { 0 });
-        Run("Pair/extra callback with success status", true, Outcome.Empty, 1,
+        Run("Pair/extra callback with success status", true, Outcome.Rejected, 1,
             f => { f.SendExpected(); f.Send(preview: true); f.ReportSuccess = true; }, new[] { 0, 0, Invalid });
 
-        Console.WriteLine($"DirectView cases: {passed} passed, {failed} failed");
+        RunFallbackChecks();
+        Console.WriteLine($"Capture cases: {passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
     }
 
@@ -58,15 +62,15 @@ static class DirectViewLateCancelTests
                 Require(!TryOriginal(BitmapSource.Created[0], out _), "Original was published before final Check.");
                 f.Cancellation.Cancel();
             });
-        Run(route + "/already canceled", pair, Outcome.Canceled, 1,
+        Run(route + "/already canceled", pair, Outcome.Canceled, 0,
             f => f.SendExpected(), Array.Empty<int>(), f => f.Cancellation.Cancel());
         Run(route + "/cancel before the first callback", pair, Outcome.Canceled, 1,
             f => { f.Cancellation.Cancel(); f.Send(); }, new[] { Abort });
         Run(route + "/cancel after the callbacks", pair, Outcome.Canceled, 1,
             f => { f.SendExpected(); f.Cancellation.Cancel(); }, validCallbacks);
-        Run(route + "/invalid borrowed plane header", pair, Outcome.Empty, 1,
+        Run(route + "/invalid borrowed plane header", pair, Outcome.Rejected, 1,
             f => f.Send(badHeader: true), new[] { Invalid });
-        Run(route + "/invalid borrowed pitch", pair, Outcome.Empty, 1,
+        Run(route + "/invalid borrowed pitch", pair, Outcome.Rejected, 1,
             f => f.Send(badPitch: true), new[] { Invalid });
 
         foreach (var corruption in new (string Name, EditMetadata Edit)[]
@@ -77,20 +81,121 @@ static class DirectViewLateCancelTests
             ("source height", (ref Plane p) => p.sourceHeight++),
             ("width", (ref Plane p) => p.width++),
             ("height", (ref Plane p) => p.height++),
-            ("route", (ref Plane p) => p.route++)
+            ("route", (ref Plane p) => p.route++),
+            ("reserved field", (ref Plane p) => p.reserved++)
         })
         {
-            Run(route + "/invalid returned metadata: " + corruption.Name, pair, Outcome.Empty, 1,
+            Run(route + "/invalid returned metadata: " + corruption.Name, pair, Outcome.Rejected, 1,
                 f => { f.SendExpected(); corruption.Edit(ref f.Metadata); }, validCallbacks);
         }
     }
 
+    static void RunFallbackChecks()
+    {
+        var target = new Target();
+        var none = CancellationToken.None;
+        BitmapSource Visit() => TryVisit(target, true, false, false, none, 128, Int32Rect.Empty, 0, 0, out _);
+
+        Run("explicit capability and device failure allowlist", () =>
+        {
+            foreach (uint hr in new uint[] { 0x80004001, 0x80070032, 0x887A0004, 0x887A0005, 0x887A0007 })
+                Require(CanRetryCapture(unchecked((int)hr)), $"Unavailable code 0x{hr:X8} was rejected.");
+            foreach (uint hr in new uint[] { 0, 1, 0x80070005, 0x8000000B, 0x80070057, 0x80004004, 0x800704C7,
+                0x8000000A, 0x800705B4, 0x887A000A, 0x887A002B, 0x80004005 })
+                Require(!CanRetryCapture(unchecked((int)hr)), $"Unsafe fallback for 0x{hr:X8}.");
+        });
+
+        Run("Pair and Visit capability failures preserve owned Read and skip repeated calls", () =>
+        {
+            int pairCalls = 0, visitCalls = 0, readCalls = 0;
+            ArrangeReaders(
+                (ref Request r, ref Plane p, TestCopy c, IntPtr x) => { visitCalls++; return Unsupported; },
+                (ref Request r, ref Plane p, TestCopy c, IntPtr x) => { pairCalls++; return Unsupported; },
+                (ref Request r, ref Plane p) =>
+                {
+                    readCalls++;
+                    Require((r.flags & 2) == 0, "The missing native-form capability was requested.");
+                    p.route = 1;
+                    p.width = p.height = p.sourceWidth = p.sourceHeight = 2;
+                    p.pixels = Marshal.AllocCoTaskMem(16);
+                    return 0;
+                });
+            for (int i = 0; i < 2; i++)
+            {
+                Require(Visit() == null, "The unsupported borrowed read returned an image.");
+                Require(TryRead(target, false, true, false, none, out var frame), "The available owned read was bypassed.");
+                DiscardRead(ref frame, true);
+            }
+            Require(pairCalls == 1 && visitCalls == 1 && readCalls == 2, "Unexpected native attempt counts.");
+        });
+
+        Run("device failure skips other RCG read entries and rechecks privacy", () =>
+        {
+            int visits = 0;
+            ArrangeReaders((ref Request r, ref Plane p, TestCopy c, IntPtr x) => { visits++; return NoDevice; }, null,
+                (ref Request r, ref Plane p) => throw new InvalidOperationException("Called Read after device failure."));
+            target.CheckPrivacy = () => throw new CaptureUnavailable("Synthetic privacy refusal");
+            try { ExpectRefusal(() => Visit(), "Synthetic privacy refusal"); }
+            finally { target.CheckPrivacy = null; }
+            Require(Visit() == null && !TryRead(target, true, false, false, none, out _) && !CanCapture(true, false),
+                "The failed graphics device remained eligible.");
+            Require(visits == 2, "The privacy refusal changed the retry state.");
+        });
+
+        Run("unsupported status with unexpected owned output refuses fallback", () =>
+        {
+            ArrangeReaders(null, null, (ref Request r, ref Plane p) => { p.pixels = new IntPtr(1); return Unsupported; });
+            ExpectRefusal(() => TryRead(target, true, false, false, none, out _), "0x80004001");
+            Require(CanCapture(true, false), "Malformed output changed the retry state.");
+        });
+
+        Run("borrowed plane rejection stays terminal when the provider reports unsupported", () =>
+        {
+            ArrangeReaders((ref Request r, ref Plane p, TestCopy c, IntPtr x) =>
+            {
+                var bad = new Plane();
+                Require(c(ref bad, 0, x) == Invalid, "Invalid borrowed plane was accepted.");
+                return Unsupported;
+            }, null);
+            ExpectRefusal(() => Visit(), "0x80004001");
+        });
+
+        foreach (bool strided in new[] { false, true })
+        {
+            int Observe(int hr, IntPtr offered, int callbackResult) =>
+                ObserveFixture(hr, offered, callbackResult, strided, none).GetAwaiter().GetResult();
+            Run(strided ? "WatchPlane startup fallback" : "Watch startup fallback", () =>
+            {
+                Require(Observe(Unsupported, IntPtr.Zero, 0) == Unsupported, "Clean startup failure was not propagated.");
+                Require(Observe(1, IntPtr.Zero, 0) == 0, "Normal stop requested fallback.");
+                ExpectRefusal(() => Observe(Unsupported, new IntPtr(1), 0), "0x80004001");
+                ExpectRefusal(() => Observe(Unsupported, IntPtr.Zero, Abort), "0x80004001");
+                ExpectRefusal(() => Observe(Invalid, IntPtr.Zero, 0), "0x80070057");
+                using var canceled = new CancellationTokenSource();
+                canceled.Cancel();
+                try { ObserveFixture(Unsupported, IntPtr.Zero, 0, strided, canceled.Token).GetAwaiter().GetResult(); }
+                catch (OperationCanceledException) { return; }
+                throw new InvalidOperationException("Cancellation was converted to Watch fallback.");
+            });
+        }
+    }
+
+    static void ExpectRefusal(Action capture, string text)
+    {
+        try { capture(); }
+        catch (CaptureUnavailable error) when (error.Message.Contains(text)) { return; }
+        throw new InvalidOperationException("Expected capture refusal containing " + text);
+    }
+
     static void Run(string name, bool pair, Outcome expected, int checkCount, Action<Fixture> serve,
-        int[] callbackResults, Action<Fixture> configure = null)
+        int[] callbackResults, Action<Fixture> configure = null) =>
+        Run(name, () => Verify(pair, expected, checkCount, serve, callbackResults, configure));
+
+    static void Run(string name, Action check)
     {
         try
         {
-            Verify(pair, expected, checkCount, serve, callbackResults, configure);
+            check();
             passed++;
             Console.WriteLine("PASS " + name);
         }
@@ -110,7 +215,7 @@ static class DirectViewLateCancelTests
         var token = fixture.Cancellation.Token;
         BitmapSource result = null;
         Plane metadata = default;
-        bool canceled = false;
+        Outcome actualOutcome = Outcome.Image;
         try
         {
             result = TryVisit(fixture.Target, exact: true, classic: false, burst: false, token,
@@ -119,8 +224,9 @@ static class DirectViewLateCancelTests
         catch (OperationCanceledException failure)
         {
             Require(failure.CancellationToken == token, "Cancellation exception carried a different token.");
-            canceled = true;
+            actualOutcome = Outcome.Canceled;
         }
+        catch (CaptureUnavailable) { actualOutcome = Outcome.Rejected; }
 
         Require(fixture.Target.Checks == checkCount, $"Unexpected target check count: {fixture.Target.Checks}.");
         Require(fixture.Reads == (callbackResults.Length == 0 ? 0 : 1), "Unexpected reader invocation count.");
@@ -156,7 +262,7 @@ static class DirectViewLateCancelTests
         }
 
         Require((result != null) == (expected == Outcome.Image), "Unexpected image return.");
-        Require(canceled == (expected == Outcome.Canceled), "Unexpected cancellation outcome.");
+        Require(actualOutcome == expected, "Unexpected capture outcome.");
     }
 
     static void Require(bool condition, string message)
@@ -177,7 +283,7 @@ static class DirectViewLateCancelTests
 
         readonly bool pair;
         readonly Action<Fixture> serve;
-        BorrowFn borrow;
+        TestCopy borrow;
 
         internal Fixture(bool pair, Action<Fixture> serve)
         {
@@ -191,10 +297,10 @@ static class DirectViewLateCancelTests
 
         public void Dispose() => Cancellation.Dispose();
 
-        static int UnexpectedVisit(ref Request request, ref Plane metadata, BorrowFn callback, IntPtr context) =>
+        static int UnexpectedVisit(ref Request request, ref Plane metadata, TestCopy callback, IntPtr context) =>
             throw new InvalidOperationException("The Pair fixture was routed to Visit.");
 
-        int Read(ref Request request, ref Plane metadata, BorrowFn callback, IntPtr context)
+        int Read(ref Request request, ref Plane metadata, TestCopy callback, IntPtr context)
         {
             Reads++;
             Require(request.cancelled != IntPtr.Zero, "The reader did not receive a cancellation handle.");

@@ -9,8 +9,7 @@ using System.Windows.Threading;
 
 sealed partial class PanelUI
 {
-    // Keep an optional grant and conversation only in this panel. Neither is persisted,
-    // inherited by parallel tasks, nor available to MCP or live audio sessions.
+    // Short-lived conversational references belong to this panel and its current model.
     sealed class WindowTurn
     {
         readonly Target target;
@@ -20,7 +19,6 @@ sealed partial class PanelUI
         readonly ModelOptions model;
         readonly int route;
         internal readonly long Until;
-        internal bool Routine;
         internal readonly List<string> Previous = new List<string>();
         internal WindowTurn(Target window, ModelOptions options, int mode, long now)
         {
@@ -36,9 +34,9 @@ sealed partial class PanelUI
             target == window && handle == window.H && pid == window.Pid && start == window.Start &&
             now < Until && route == mode && model.Model == options.Model && model.Url == options.Url &&
             model.Mode == options.Mode && model.Key == options.Key && model.Responses == options.Responses &&
-            model.Directions == options.Directions;
+            model.UseSystemProxy == options.UseSystemProxy && model.Directions == options.Directions;
     }
-    WindowTurn grant, priorTurn, pointerTurn;
+    WindowTurn priorTurn, pointerTurn;
     FollowPoint rememberedPointer;
     void ClearPointerTurn()
     {
@@ -59,29 +57,17 @@ sealed partial class PanelUI
             scopeTick.Tick += (s, e) =>
             {
                 if (closingPanel) { scopeTick.Stop(); return; }
-                CheckGrantScope();
-                if (grant != null)
-                {
-                    long remaining = Math.Max(0, grant.Until - stopwatch.ElapsedMilliseconds);
-                    T("GrantHint").Text = IndicatorTarget(picker.SelectedItem as Target) + "    " + TimeSpan.FromMilliseconds(remaining).ToString(@"m\:ss");
-                }
-                if (grant == null && priorTurn == null && pointerTurn == null) scopeTick.Stop();
+                CheckConversationScope();
+                if (priorTurn == null && pointerTurn == null) scopeTick.Stop();
             };
         }
         scopeTick.Start();
     }
-    void CheckGrantScope()
+    void CheckConversationScope()
     {
         if (!ConsumerMode) return;
         if (pointerTurn != null && !Fits(pointerTurn)) ClearPointerTurn();
-        if (grant != null && !Fits(grant)) ForgetRunGrant();
         if (priorTurn != null && !Fits(priorTurn)) ClearFollowup();
-    }
-    void ForgetRunGrant()
-    {
-        grant = null;
-        Visible("ActiveGrant", false);
-        if (priorTurn == null && pointerTurn == null) scopeTick?.Stop();
     }
     void ClearFollowup()
     {
@@ -93,7 +79,7 @@ sealed partial class PanelUI
         Visible("FollowReply", false);
         T("ThreadHint").Text = "";
         T("ThreadHint").ToolTip = null;
-        if (grant == null) scopeTick?.Stop();
+        scopeTick?.Stop();
         if (ConsumerMode && !closingPanel) UpdateModelFace();
     }
     void ArmFollowup()
@@ -130,7 +116,6 @@ sealed partial class PanelUI
         if (working || InSheet || closingPanel) return;
         ClearFollowup();
         ClearCompanionContext();
-        ForgetRunGrant();
         HideResult();
         ResetSurface();
         Status("就绪");
@@ -251,50 +236,5 @@ sealed partial class PanelUI
         }
         if (job.FollowUp && Fits(priorTurn)) ArmFollowup();
         Answer(title, body, Fits(priorTurn), job.Paused || job.Final == "已暂停");
-    }
-    bool ContinueGranted(Session scope, Review review)
-    {
-        if (RoomGrant(scope,review)) return true;
-        if (handsFreeTurn && room != null) return false;
-        if (!ConsumerMode || !review.ModelAccess || !review.Reusable || !Fits(grant) ||
-            scope.Target != picker.SelectedItem || !scope.BackgroundFirst || scope.Picture && !(scope.Ocr && scope.Points) || !scope.IsValid()) return false;
-        long remaining = grant.Until - stopwatch.ElapsedMilliseconds;
-        if (remaining <= 0 || current == null) return false;
-        review.AllowRoutine = grant.Routine && review.CanOfferRoutine;
-        current.CancelAfter((int)Math.Min(180000, remaining));
-        Note("在本窗口的连续操作授权内开始。");
-        return true;
-    }
-    Action AccessOptions(Session scope, Review review)
-    {
-        if (!ConsumerMode || !review.ModelAccess) return null;
-        if (handsFreeTurn && room is VoiceRoom currentRoom && currentRoom.Automatic)
-        {
-            Line("持续对话期间只在这个应用内继续。换应用会再询问。常规查询可在后台完成，其他改动要单独确认。");
-            return () =>
-            {
-                if (RoomMatches(currentRoom) && currentRoom.Target == scope.Target && scope.IsValid())
-                {
-                    currentRoom.WindowApproved = true;
-                    review.AllowRoutine = currentRoom.Routine && review.CanOfferRoutine;
-                }
-            };
-        }
-        if (review.Reusable)
-            Line("同窗授权 3 分钟。换应用、停止或点「结束授权」即可撤回。");
-        if (review.Reusable || review.CanOfferRoutine)
-            Line("常规查询可直接完成。覆盖文字或其他改动会再问你。");
-        return () =>
-        {
-            review.AllowRoutine = review.CanOfferRoutine;
-            if (review.Reusable && scope.Target == picker.SelectedItem && scope.IsValid() && current != null)
-            {
-                grant = new WindowTurn(scope.Target, prefs.Options(), TurnRoute, stopwatch.ElapsedMilliseconds) { Routine = true };
-                T("GrantHint").Text = "此窗口连续操作  3:00";
-                Visible("ActiveGrant", true);
-                KeepScopeClock();
-                current.CancelAfter(180000);
-            }
-        };
     }
 }

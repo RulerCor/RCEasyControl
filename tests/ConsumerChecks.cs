@@ -84,15 +84,18 @@ static class ConsumerChecks
     static Dictionary<string, Func<Harness, Task>> Groups() => new Dictionary<string, Func<Harness, Task>>
     {
         [nameof(OnboardingAndProviderSettings)] = OnboardingAndProviderSettings,
+        [nameof(CustomHttpModelSettings)] = CustomHttpModelSettings,
+        [nameof(ProviderSettings)] = ProviderSettings,
         [nameof(RememberModelWithoutKey)] = RememberModelWithoutKey,
         [nameof(SavedModelSwitching)] = SavedModelSwitching,
         [nameof(SavedModelWindows)] = SavedModelWindows,
         [nameof(ProtocolMismatch)] = ProtocolMismatch,
         [nameof(MissingKeyFeedback)] = MissingKeyFeedback,
         [nameof(LateModelList)] = LateModelList,
-        [nameof(RoutineQueryAndOverwrite)] = RoutineQueryAndOverwrite,
+        [nameof(DirectQueryAndOverwrite)] = DirectQueryAndOverwrite,
         [nameof(PreviewGuideAndFollowup)] = PreviewGuideAndFollowup,
-        [nameof(WorkspaceScopeAndRevocation)] = WorkspaceScopeAndRevocation
+        [nameof(WorkspaceScopeAndStop)] = WorkspaceScopeAndStop,
+        [nameof(VoiceRoomAndWindowSwitch)] = VoiceRoomAndWindowSwitch
     };
 
     static int AtInstallLocation()
@@ -188,11 +191,97 @@ static class ConsumerChecks
         });
         return app.Run();
     }
+    static async Task ProviderSettings(Harness h)
+    {
+        var panel = await h.Open();
+        var more = Id<Button>(panel, "SetupOptions");
+        Click(more);
+        var route = Id<CheckBox>(panel, "ModelSystemProxy");
+        Available(route);
+        Check(route.IsChecked == false, "新配置默认直连。");
+        void Change(bool on)
+        {
+            route.IsChecked = on;
+            route.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, route));
+        }
+        Change(true);
+        Id<PasswordBox>(panel, "ApiKey").Password = Key;
+        Check(route.IsChecked == true, "填密钥不应重置系统代理。");
+        SelectProvider(panel, "deepseek");
+        Check(route.IsChecked == false, "切换服务商串用了代理。");
+        SelectProvider(panel, "openai");
+        Check(route.IsChecked == true, "切回服务商丢失本次表单的代理选择。");
+        SelectProvider(panel, "custom");
+        var address = Id<TextBox>(panel, "ServiceUrl");
+        address.Text = "http://model.invalid:8021/alpha/v1";
+        Check(route.IsChecked == false && route.IsEnabled, "新的独立地址沿用了旧代理。");
+        Change(true);
+        address.Text = "http://model.invalid:8021/beta/v1";
+        Check(route.IsChecked == false, "不同部署使用了相同的系统代理选项。");
+        address.Text = "http://model.invalid:8021/alpha/v1";
+        Check(route.IsChecked == true, "切回相同自定义部署未恢复代理。");
+        Id<TextBox>(panel, "CustomModel").Text = Model;
+        Id<PasswordBox>(panel, "ApiKey").Password = Key;
+        var pending = new TaskCompletionSource<string[]>();
+        CancellationToken active = default(CancellationToken);
+        ModelOptions incoming = null;
+        panel.DiscoverModels = (options, token) =>
+        {
+            incoming = options;
+            active = token;
+            return pending.Task;
+        };
+        Click(Id<Button>(panel, "Discover"));
+        Check(incoming?.UseSystemProxy == true && incoming.Url == address.Text + "/chat/completions",
+            "获取模型列表时缺少代理或请求了错误部署。");
+        Change(false);
+        Check(active.IsCancellationRequested && Named<Button>(panel, "Accept").IsEnabled,
+            "更改代理没有取消旧列表请求。");
+        pending.SetResult(new[] { "retired-model" });
+        await IdleDispatch();
+        Check(!Id<ComboBox>(panel, "ModelPreset").Items.Cast<object>().Any(x => PresetId(x) == "retired-model"),
+            "迟到的模型列表覆盖新路由。");
+        Change(true);
+        Id<ComboBox>(panel, "Retention").SelectedIndex = 2;
+        Click(panel, "Accept");
+        var saved = h.Store.Load(out bool failed);
+        Check(!failed && saved.ProxyProviders.Count == 1 && saved.Options().UseSystemProxy &&
+            !saved.UsesSystemProxy(ModelCatalog.All[0].Endpoint), "表单保存了未选中服务的临时更改。");
+        var peer = await h.Open();
+        Preferences Other() => (Preferences)typeof(PanelUI).GetField("prefs", Private).GetValue(peer);
+        Check(Other().Options().UseSystemProxy, "新面板丢失自定义代理。");
+        Click(panel, "Settings");
+        Click(Id<Button>(panel, "ProxyOptions"));
+        var custom = Id<CheckBox>(panel, "Proxy_custom0");
+        var openai = Id<CheckBox>(panel, "Proxy_openai");
+        Check(custom.IsChecked == true && openai.IsChecked == false &&
+            Id<CheckBox>(panel, "Proxy_deepseek").IsChecked == false, "服务商列表未恢复独立的代理选择。");
+        CheckModelTextPrivacy(panel);
+        custom.IsChecked = false;
+        openai.IsChecked = true;
+        Id<CheckBox>(panel, "Proxy_gemini").IsChecked = true;
+        Click(panel, "Accept");
+        saved = h.Store.Load(out failed);
+        Check(!failed && !saved.Options().UseSystemProxy && saved.ProxyProviders.Count == 2 &&
+            saved.ProxyProviders.Contains("openai") && saved.ProxyProviders.Contains("gemini") &&
+            !Other().Options().UseSystemProxy && Other().Key == Key && Other().Model == Model,
+            "代理变更未同步、串用了身份或影响未选中的服务。");
+        Click(panel, "Settings");
+        Click(Id<Button>(panel, "ProxyOptions"));
+        Id<CheckBox>(panel, "Proxy_openai").IsChecked = false;
+        Click(panel, "Decline");
+        Check(h.Store.Load(out failed).ProxyProviders.Contains("openai") && !failed, "取消后仍修改了代理。");
+        h.ModelServer.Done(0);
+    }
+
     static async Task OnboardingAndProviderSettings(Harness h)
     {
         var panel = await h.Open();
         var provider = Id<ComboBox>(panel, "Provider");
         Available(provider);
+        var introduction = SheetText(panel);
+        Check(introduction.Contains("直接说话或打字"), "首启应说明配置后可以直接开始任务。");
+        CheckModelTargetText(panel, new Uri(ModelCatalog.All.Single(p => p.Id == "openai").Endpoint).Authority);
         Available(Id<Button>(panel, "TryWithoutKey"));
         Check(Id<ComboBox>(panel, "Retention").SelectedIndex == 2 && Equals(Named<Button>(panel,"Accept").Content,"加密保存并继续"),
             "首次使用有密钥的预设时应在主操作上说明加密保存。");
@@ -294,7 +383,78 @@ static class ConsumerChecks
         Click(reopened, "Accept");
         Equal("ultrafast", PresetId(Id<ComboBox>(reopened, "SpeedPreset").SelectedItem), "重开后的已保存费率");
         Equal(Key, Id<PasswordBox>(reopened, "ApiKey").Password, "明确加密保存后的密钥");
+        CheckModelTargetText(reopened, new Uri(saved.Url).Authority);
         h.ModelServer.Done(0);
+    }
+
+    static async Task CustomHttpModelSettings(Harness h)
+    {
+        const string address = "http://192.0.2.42:8326/v1";
+        const string authority = "192.0.2.42:8326";
+        var panel = await h.Open();
+        SelectProvider(panel, "custom");
+        var endpoint = Id<TextBox>(panel, "ServiceUrl");
+        var modelId = Id<TextBox>(panel, "CustomModel");
+        var key = Id<PasswordBox>(panel, "ApiKey");
+        Available(endpoint);
+        Available(modelId);
+        Available(key);
+        int discoveryCalls = 0;
+        Task<string[]> RejectDiscovery(ModelOptions model, CancellationToken token)
+        {
+            discoveryCalls++;
+            throw new InvalidOperationException("保存界面不得连接测试地址。");
+        }
+        panel.DiscoverModels = RejectDiscovery;
+
+        endpoint.Text = address + "?fixture=invalid";
+        modelId.Text = Model;
+        Click(panel, "Accept");
+        Check(Sheet(panel) && !Directory.Exists(h.Profile) && SheetText(panel).Contains("查询或片段"),
+            "带查询字符串的手动地址应报错且不保存。");
+
+        endpoint.Text = address;
+        modelId.Text = Model;
+        key.Password = "invalid bearer key";
+        Click(panel, "Accept");
+        Check(Sheet(panel) && !Directory.Exists(h.Profile) && SheetText(panel).Contains("密钥格式"),
+            "格式错误的手动密钥应报错且不保存。");
+
+        key.Password = Key;
+        CheckModelTargetText(panel, authority);
+        Check(SheetText(panel).Contains("HTTP 明文传输"), "自定义 HTTP 地址应提示明文传输。");
+        var retention = Id<ComboBox>(panel, "Retention");
+        if (!retention.IsVisible) Click(Id<Button>(panel, "SetupOptions"));
+        Available(retention);
+        retention.SelectedIndex = 2;
+        Click(panel, "Accept");
+        var saved = h.Store.Load(out bool failed);
+        Check(!Sheet(panel) && !failed && saved.SaveModel && saved.Remember && saved.Key == Key &&
+            saved.Model == Model && !saved.Responses && saved.Url == address + "/chat/completions",
+            "自定义 HTTP 模型、协议或手动选择保存的密钥没有正确持久化。");
+
+        h.Close(panel);
+        panel = await h.Open();
+        panel.DiscoverModels = RejectDiscovery;
+        Click(panel, "ModelChoice");
+        CheckSavedModelRows(panel, 1);
+        Click(panel, "Accept");
+        Equal(saved.Url, Id<TextBox>(panel, "ServiceUrl").Text, "重开的自定义 HTTP 地址");
+        Equal(Key, Id<PasswordBox>(panel, "ApiKey").Password, "重开的自定义 HTTP 密钥");
+        CheckModelTargetText(panel, authority);
+        CheckModelTextPrivacy(panel);
+        await IdleDispatch();
+        Equal(0, discoveryCalls, "填写、保存或重开设置时的模型发现次数");
+        h.ModelServer.Done(0);
+    }
+
+    static void CheckModelTargetText(PanelUI panel, string authority)
+    {
+        string text = SheetText(panel);
+        Check(text.Contains(authority) && text.Contains("目标窗口") && text.Contains("按需读取"),
+            "模型设置应说明请求接收地址和按需读取的目标窗口。");
+        Check(!text.Contains("另行授权") && !text.Contains("另行确认") && !text.Contains("另行允许"),
+            "模型设置仍承诺普通任务逐次确认窗口访问。");
     }
 
     static async Task RememberModelWithoutKey(Harness h)
@@ -695,23 +855,31 @@ static class ConsumerChecks
 
     static string Catalog(string id) => Json.Dump(new { data = new[] { new { id } } });
 
-    static async Task RoutineQueryAndOverwrite(Harness h)
+    static async Task DirectQueryAndOverwrite(Harness h)
     {
         var panel = await h.OpenLoopback(false);
         var target = await h.Window();
         await panel.Refresh(target.Target);
         target.FieldIs("");
         var server = h.ModelServer;
-        var permission = new Permission();
+        int sheets = h.SheetsOpened(panel);
+        More(panel, "InspectHere");
+        await FinishedDirect(panel, h, sheets + 1);
+        var observation = Displayed(panel);
+        Check(observation?.View?.target == target.Target && observation.View.image == null &&
+            observation.View.items.Any(item => item.name == "等待查询"), "本机查看应读回所选练习窗口的控件。");
+        server.Done(0);
+
+        Click(panel, "CloseDetails");
         string setToken = null, pressToken = null, setHistory = null, pressHistory = null;
-        server.Post(false, permission, Query, new string[0], "等待查询", turn =>
+        server.Post(false, Query, Array.Empty<string>(), "等待查询", turn =>
         {
             setToken = turn.Token;
             var edit = turn.Control("目的地", "set");
             setHistory = "填写 #" + edit["id"] + " 目的地";
             return turn.Step("set", "上海", edit);
         });
-        server.Post(false, permission, Query, () => new[] { setHistory }, "等待查询", turn =>
+        server.Post(false, Query, () => new[] { setHistory }, "等待查询", turn =>
         {
             pressToken = turn.Token;
             Check(pressToken != setToken, "编辑后模型收到旧观察令牌。");
@@ -719,79 +887,48 @@ static class ConsumerChecks
             pressHistory = "#" + button["id"] + "  点击  查询";
             return turn.Step("press", "", button);
         });
-        server.Post(false, permission, Query, () => new[] { setHistory, pressHistory }, QueryResult, turn =>
+        server.Post(false, Query, () => new[] { setHistory, pressHistory }, QueryResult, turn =>
         {
             Check(turn.Token != setToken && turn.Token != pressToken, "查询后未发送新回读结果。");
             return turn.Step("done", QueryResult);
         });
 
-        await Start(panel, h, Query, expectedRequests: 0);
-        Check(IdOrNull<CheckBox>(panel, "Routine") == null && IdOrNull<CheckBox>(panel, "ContinueGrant") == null &&
-            SheetText(panel).Contains("3 分钟") && SheetText(panel).Contains("常规查询"), "访问范围应直接说明，无需配置。");
-        int reviews = 0;
-        var shade = Named<Grid>(panel, "Shade");
-        DependencyPropertyChangedEventHandler opened = (s, e) => { if ((bool)e.NewValue) reviews++; };
-        shade.IsVisibleChanged += opened;
-        try
-        {
-            Accept(panel, permission);
-            await h.Wait(() => !Busy(panel) || Sheet(panel), "常规查询未结束");
-        }
-        finally { shade.IsVisibleChanged -= opened; }
-        Check(!Sheet(panel) && reviews == 0, "授权的空白地点查询又要求逐步确认。");
+        await RunDirect(panel, h, Query);
         AnswerIs(panel, QueryResult, target);
         target.FieldIs("上海");
         target.ResultIs(QueryResult);
-        Available(Named<Button>(panel, "EndGrant"));
+        CheckLegacyControlsRemoved(panel);
         server.Done(3);
 
-        const string overwrite = "把目的地改成北京，先保留这个新值。";
-        Input(panel).Text = overwrite;
-        var reused = new Permission { Granted = true };
-        server.Post(false, reused, overwrite, new string[0], QueryResult,
-            turn => turn.Step("set", "北京", turn.Control("目的地", "set")), forbid: new[] { "上海，点击查询" });
-        Click(panel, "Run");
-        await h.Wait(() => Sheet(panel) || !Busy(panel), "非空字段未给出决定入口");
-        Check(Sheet(panel) && server.Requests == 4 && IdOrNull<CheckBox>(panel, "Routine") == null,
-            "同窗授权可省去模型访问确认，但必须单独确认非空字段覆盖。");
-        Check(ActionDetails(panel, "北京"), "覆盖确认缺少可见的替换目标或新值。");
-        target.FieldIs("上海");
-        Click(panel, "Decline");
-        await Finished(panel, h);
-        target.FieldIs("上海");
-        Equal(overwrite, Input(panel).Text, "拒绝覆盖后的草稿");
-        ConspicuousGrantAbsent(panel);
-        server.Done(4);
-
-        var approved = new Permission();
+        const string overwrite = "把目的地改为北京。";
         string history = null;
-        server.Post(false, approved, overwrite, new string[0], QueryResult, turn =>
+        server.Post(false, overwrite, Array.Empty<string>(), QueryResult, turn =>
         {
             var edit = turn.Control("目的地", "set");
             history = "填写 #" + edit["id"] + " 目的地";
             return turn.Step("set", "北京", edit);
-        });
+        }, forbid: new[] { Query });
         const string receipt = "已填北京，未重新查询。";
-        server.Post(false, approved, overwrite, () => new[] { history }, QueryResult, turn => turn.Step("done", receipt));
-        await Start(panel, h, overwrite, expectedRequests: 4);
-        Check(SheetText(panel).Contains("3 分钟"), "同应用连续处理范围未展示。");
-        Accept(panel, approved);
-        await h.Wait(() => Sheet(panel) || !Busy(panel), "重新授权后缺少单次覆盖确认");
-        Check(Sheet(panel) && server.Requests == 5 && ActionDetails(panel, "北京"),
-            "模型读取授权被错误地当作非空覆盖授权。");
-        target.FieldIs("上海");
-        Click(panel, "Accept");
-        await Finished(panel, h);
+        server.Post(false, overwrite, () => new[] { history }, QueryResult, turn => turn.Step("done", receipt));
+        await RunDirect(panel, h, overwrite);
         AnswerIs(panel, receipt, target);
         target.FieldIs("北京");
         target.ResultIs(QueryResult);
+
+        const string read = "请只告诉我窗口里的查询结果。";
+        server.Post(false, read, Array.Empty<string>(), QueryResult,
+            turn => turn.Step("set", "武汉", turn.Control("目的地", "set")), forbid: new[] { overwrite });
+        await RunDirect(panel, h, read);
+        Available(Named<FrameworkElement>(panel, "AnswerCard"));
+        Check(Named<TextBlock>(panel, "AnswerHeadline").Text == "任务已停止" &&
+            !string.IsNullOrWhiteSpace(Named<TextBox>(panel, "AnswerText").Text) &&
+            !Named<Button>(panel, "FollowReply").IsVisible, "模型提出越权覆盖后应结束任务并显示原因。");
+        Equal(read, Input(panel).Text, "越权操作停止后保留原草稿");
+        target.FieldIs("北京");
+        target.ResultIs(QueryResult);
+        CheckLegacyControlsRemoved(panel);
         server.Done(6);
     }
-
-    static bool ActionDetails(PanelUI panel, string value) =>
-        Visuals(Named<StackPanel>(panel, "SheetBody")).OfType<TextBlock>()
-            .Any(t => t.IsVisible && t.Text.Contains("目的地") && t.Text.Contains(value) &&
-                (t.Text.Contains("替换") || t.Text.Contains("覆盖")));
 
     static async Task PreviewGuideAndFollowup(Harness h)
     {
@@ -800,43 +937,35 @@ static class ConsumerChecks
         await panel.Refresh(target.Target);
         var server = h.ModelServer;
         const string preview = "先设想把目的地改成成都。";
-        var previewPermission = new Permission();
-        server.Post(true, previewPermission, preview, new string[0], "等待查询",
+        server.Post(true, preview, Array.Empty<string>(), "等待查询",
             turn => turn.Step("set", "成都", turn.Control("目的地", "set")));
+        int sheets = h.SheetsOpened(panel);
+        CheckLoopbackSetup(panel, h);
         Input(panel).Text = preview;
         More(panel, "ShowPlan");
-        await AccessSheet(panel, h, 0);
-        Check(IdOrNull<CheckBox>(panel, "Routine") == null && IdOrNull<CheckBox>(panel, "ContinueGrant") == null,
-            "只预览不应提供执行选项。");
-        Accept(panel, previewPermission);
-        await Finished(panel, h);
+        // More opens the tools sheet. Preview itself opens no further sheet.
+        await FinishedDirect(panel, h, sheets + 1);
         AnswerIs(panel, "目的地", target);
+        Check(Named<TextBox>(panel, "AnswerText").Text.Contains("只预览了下一步"), "预览应显示建议及未执行的状态。");
         Equal(preview, Input(panel).Text, "只预览后的草稿");
         target.FieldIs("");
-        ConspicuousGrantAbsent(panel);
+        CheckLegacyControlsRemoved(panel);
         server.Done(1);
 
         More(panel, "GuideOnce");
         const string guide = "告诉我这个窗口里应该在哪儿输入。";
         const string guideAnswer = "请在目的地输入框填写地点。";
-        var guidePermission = new Permission();
-        server.Post(true, guidePermission, guide, new string[0], "等待查询",
+        server.Post(true, guide, Array.Empty<string>(), "等待查询",
             turn => turn.Step("guide", guideAnswer, turn.Control("目的地", "set")), guide: true);
-        await Start(panel, h, guide, 1);
-        Check(IdOrNull<CheckBox>(panel, "ContinueGrant") == null, "只指引不应提供持续操作授权。");
-        Accept(panel, guidePermission);
-        await Finished(panel, h);
+        await RunDirect(panel, h, guide);
         AnswerIs(panel, guideAnswer, target);
         target.FieldIs("");
         More(panel, "ReturnToWork");
 
         const string ambiguous = "帮我看看下一次出发怎么安排。";
         const string question = "你想从哪个城市出发？";
-        var askPermission = new Permission();
-        server.Post(true, askPermission, ambiguous, new string[0], "等待查询", turn => turn.Step("ask", question));
-        await Start(panel, h, ambiguous, 2);
-        Accept(panel, askPermission);
-        await Finished(panel, h);
+        server.Post(true, ambiguous, Array.Empty<string>(), "等待查询", turn => turn.Step("ask", question));
+        await RunDirect(panel, h, ambiguous);
         AnswerIs(panel, question, target);
         Available(Named<Button>(panel, "FollowReply"));
         Available(Named<FrameworkElement>(panel, "ThreadBanner"));
@@ -844,19 +973,14 @@ static class ConsumerChecks
         Available(Named<FrameworkElement>(panel, "ThreadBanner"));
         const string clarification = "就从杭州市出发。";
         const string answer = "已了解，出发地是杭州市。";
-        var followPermission = new Permission();
-        server.Post(true, followPermission, clarification, new[] { ambiguous }, "等待查询", turn => turn.Step("done", answer), follow: true);
-        await Start(panel, h, clarification, 3);
-        Check(IdOrNull<CheckBox>(panel, "ContinueGrant") == null && SheetText(panel).Contains(ambiguous) &&
-            SheetText(panel).Contains(clarification), "跟进前应显示本轮与上一轮文本，不提供持续操作授权。");
-        Accept(panel, followPermission);
-        await Finished(panel, h);
+        server.Post(true, clarification, new[] { ambiguous }, "等待查询", turn => turn.Step("done", answer), follow: true);
+        await RunDirect(panel, h, clarification);
         AnswerIs(panel, answer, target);
         target.FieldIs("");
         server.Done(4);
     }
 
-    static async Task WorkspaceScopeAndRevocation(Harness h)
+    static async Task WorkspaceScopeAndStop(Harness h)
     {
         var panel = await h.OpenLoopback(false);
         var first = await h.Window();
@@ -865,15 +989,10 @@ static class ConsumerChecks
         await panel.Refresh(first.Target);
         var server = h.ModelServer;
         const string mainTask = "查看主任务窗口的练习状态甲。";
-        var main = new Permission();
-        server.Post(false, main, mainTask, new string[0], "等待查询",
+        server.Post(false, mainTask, Array.Empty<string>(), "等待查询",
             t => t.Step("done", "这是主任务窗口甲。"), forbid: new[] { ForeignCity });
-        await Start(panel, h, mainTask, 0);
-        Check(SheetText(panel).Contains("3 分钟"), "同应用连续处理范围未展示。");
-        Accept(panel, main);
-        await Finished(panel, h);
+        await RunDirect(panel, h, mainTask);
         AnswerIs(panel, "主任务窗口甲", first);
-        Available(Named<Button>(panel, "EndGrant"));
 
         var existing = new HashSet<PanelUI>(Panels());
         var parallel = Named<Button>(panel, "Parallel");
@@ -894,59 +1013,46 @@ static class ConsumerChecks
         await h.Wait(() => peer.W.IsLoaded, "并行任务未载入");
         Check(!Named<FrameworkElement>(peer, "AnswerCard").IsVisible && !Named<FrameworkElement>(peer, "ThreadBanner").IsVisible &&
             !Named<Button>(peer, "FollowReply").IsVisible, "并行面板继承了其他任务内容。");
-        ConspicuousGrantAbsent(peer);
+        CheckLegacyControlsRemoved(peer);
         await peer.Refresh(second.Target);
         Check(Named<CheckBox>(peer,"Picture").IsChecked == true && Named<CheckBox>(peer,"Ocr").IsChecked == true &&
             Named<CheckBox>(peer,"Points").IsChecked == true, "并行任务应独立启用按需画面读取。");
         Named<CheckBox>(peer,"Picture").IsChecked = false;
+        const string pendingTask = "把主任务窗口的目的地填成苏州。";
+        var pending = server.Post(false, pendingTask, Array.Empty<string>(), "等待查询",
+            t => t.Step("set", "苏州", t.Control("目的地", "set")), hold: true, forbid: new[] { mainTask, ForeignCity });
+        int mainSheets = h.SheetsOpened(panel);
+        Submit(panel, h, pendingTask);
+        await h.Wait(() => pending.Arrived || Sheet(panel), "主面板的在途请求未到达");
+        Check(pending.Arrived && Busy(panel) && !Sheet(panel), "明确要求应直接开始，等待模型时应可停止。");
+
         const string peerTask = "核对并行任务的窗口状态乙。";
-        var other = new Permission();
-        server.Post(false, other, peerTask, new string[0], "已查询 " + ForeignCity,
-            t => t.Step("done", "并行任务窗口乙。"), forbid: new[] { mainTask });
-        await Start(peer, h, peerTask, 1);
-        Accept(peer, other);
-        await Finished(peer, h);
+        server.Post(false, peerTask, Array.Empty<string>(), "已查询 " + ForeignCity,
+            t => t.Step("done", "并行任务窗口乙。"), forbid: new[] { mainTask, pendingTask });
+        await RunDirect(peer, h, peerTask);
         AnswerIs(peer, "并行任务窗口乙", second);
-        AnswerIs(panel, "主任务窗口甲", first);
+        Check(Busy(panel) && !pending.Finished, "并行任务结束前主面板的请求应仍在等待。");
         first.FieldIs("");
         second.FieldIs(ForeignCity);
-        Available(Named<Button>(panel, "EndGrant"));
 
-        Click(panel, "EndGrant");
-        ConspicuousGrantAbsent(panel);
-        Check(!Named<FrameworkElement>(panel, "ThreadBanner").IsVisible, "撤回后仍显示可发送的跟进上下文。");
-        const string retry = "再查看一次主任务状态丙。";
-        await Start(panel, h, retry, 2);
-        Click(panel, "Decline");
-        await Finished(panel, h);
-        Equal(retry, Input(panel).Text, "拒绝重新授权后应保留草稿");
-        server.Done(2);
-
-        var afterRevoke = new Permission();
-        var pending = server.Post(false, afterRevoke, retry, new string[0], "等待查询",
-            t => t.Step("done", "已撤回等待中的结果样本。"), hold: true, forbid: new[] { mainTask, ForeignCity });
-        await Start(panel, h, retry, 2);
-        Check(SheetText(panel).Contains("3 分钟"), "同应用连续处理范围未展示。");
-        Accept(panel, afterRevoke);
-        await h.Wait(() => pending.Arrived, "重新授权后未开始请求");
         Click(panel, "Stop");
         pending.Release();
-        await Finished(panel, h);
+        await FinishedDirect(panel, h, mainSheets);
         await h.Wait(() => pending.Finished, "停止后服务端未释放回包");
-        ConspicuousGrantAbsent(panel);
+        await IdleDispatch();
+        CheckLegacyControlsRemoved(panel);
         Check(!Named<FrameworkElement>(panel, "AnswerCard").IsVisible &&
             !Named<FrameworkElement>(panel, "ThreadBanner").IsVisible, "停止后的迟到模型回复污染了面板。");
-        Equal(retry, Input(panel).Text, "停止任务后的原草稿");
+        Equal(pendingTask, Input(panel).Text, "停止任务后的原草稿");
+        first.FieldIs("");
         server.Done(3);
 
-        // Selecting another owned window also invalidates a grant independently of Stop.
-        var forSwitch = new Permission();
-        server.Post(false, forSwitch, retry, new string[0], "等待查询", t => t.Step("done", "已取得仅主窗口授权。"));
-        await Start(panel, h, retry, 3);
-        Check(SheetText(panel).Contains("3 分钟"), "同应用连续处理范围未展示。");
-        Accept(panel, forSwitch);
-        await Finished(panel, h);
-        Available(Named<Button>(panel, "EndGrant"));
+        const string beforeSwitch = "再查看一次主任务状态丙。";
+        server.Post(false, beforeSwitch, Array.Empty<string>(), "等待查询", t => t.Step("done", "仍在主窗口丙。"),
+            forbid: new[] { mainTask, pendingTask, ForeignCity });
+        await RunDirect(panel, h, beforeSwitch);
+        AnswerIs(panel, "仍在主窗口丙", first);
+        Available(Named<Button>(panel, "FollowReply"));
         var syntheticCrop = SeedRegion(panel, first.Target);
         Check(!ReferenceEquals(Named<Image>(peer, "Preview").Source, syntheticCrop),
             "当前面板的局部画面污染了另一个任务。");
@@ -955,57 +1061,163 @@ static class ConsumerChecks
         Check(Displayed(panel) == null && Named<Image>(panel, "Preview").Source == null &&
             Named<Canvas>(panel, "Overlay").Children.Count == 0,
             "切换窗口后仍可读取旧目标的局部画面或覆盖层。");
-        ConspicuousGrantAbsent(panel);
+        CheckLegacyControlsRemoved(panel);
         Check(!Named<FrameworkElement>(panel, "ThreadBanner").IsVisible && !Named<Button>(panel, "FollowReply").IsVisible,
             "切换目标后仍保留前一窗口的跟进入口。");
-        await Start(panel, h, "已切换到另一个练习目标。", 4);
-        Click(panel, "Decline");
-        await Finished(panel, h);
+        const string switched = "查看切换后的练习目标。";
+        server.Post(false, switched, Array.Empty<string>(), "已查询 " + ForeignCity,
+            t => t.Step("done", "只读回切换后的目标。"), forbid: new[] { mainTask, pendingTask, beforeSwitch, peerTask });
+        await RunDirect(panel, h, switched);
+        AnswerIs(panel, "只读回切换后的目标", second);
         AnswerIs(peer, "并行任务窗口乙", second);
         first.FieldIs("");
         second.ResultIs("已查询 " + ForeignCity);
-        server.Done(4);
+        server.Done(5);
     }
 
-    static async Task Start(PanelUI panel, Harness h, string text, int expectedRequests)
+    static async Task VoiceRoomAndWindowSwitch(Harness h)
+    {
+        // Keep the simulated foreground outside the two equally named matches.
+        var neutral = await h.Window();
+        neutral.Target.Exe = "neutral-fixture";
+        var first = await h.Window();
+        first.Target.Exe = "route-fixture";
+        first.Target.Title = "甲班次";
+        var second = await h.Window();
+        second.Target.Exe = first.Target.Exe;
+        second.Target.Title = "乙班次";
+        second.Seed(ForeignCity);
+        var panel = await h.OpenLoopback(false, () => new List<Target> { neutral.Target, first.Target, second.Target });
+
+        Click(panel, "Settings");
+        Click(Id<Button>(panel, "VoiceOptions"));
+        var advanced = Id<Expander>(panel, "PreferenceVoiceDetails");
+        Check(!advanced.IsExpanded, "请求上限应放在默认折叠的语音高级设置。");
+        advanced.IsExpanded = true;
+        var budget = Id<ComboBox>(panel, "ListeningBudget");
+        Available(budget);
+        Check(budget.SelectedIndex == 0 && budget.Items.Cast<string>().SequenceEqual(
+            new[] { "不限次数", "20 次", "50 次", "100 次", "200 次" }), "语音请求上限的默认值或可选项有误。");
+        budget.SelectedIndex = 2;
+        Click(panel, "Accept");
+        var saved = h.Store.Load(out bool failed);
+        Check(!failed && saved.ListeningBudget == 50, "语音请求上限未写入临时设置。");
+
+        var recognition = new SyntheticRecognition();
+        int inputOpens = 0;
+        panel.OpenRoomInput = _ =>
+        {
+            Check(Interlocked.Increment(ref inputOpens) == 1, "同一次持续对话重复开启识别器。");
+            return recognition;
+        };
+        CheckLoopbackSetup(panel, h);
+        int sheets = h.SheetsOpened(panel);
+        Click(panel, "HandsFree");
+        await h.Wait(() => Sheet(panel) || (Room(panel) is object active && RoomValue<bool>(active, "Listening")),
+            "点击说话未直接启动合成识别");
+        var room = Room(panel);
+        Check(room != null && !Sheet(panel) && h.SheetsOpened(panel) == sheets,
+            "点击说话出现旧的开始持续对话页面，或未创建对话。");
+        Equal(50, RoomValue<int>(room, "Limit"), "当前对话采用保存的请求上限");
+
+        var server = h.ModelServer;
+        const string ambiguous = "读取 route-fixture 的查询结果。";
+        server.Speech(ambiguous, Array.Empty<string>(), "route-fixture");
+        recognition.Emit(ambiguous);
+        await h.Wait(() => Sheet(panel), "两个名称相同的窗口未要求澄清");
+        Equal(sheets + 1, h.SheetsOpened(panel), "窗口歧义只打开一次澄清页");
+        Equal(1, server.Requests, "选定窗口前只能发送语音意图请求");
+        Available(Id<TextBox>(panel, "ChooseByName"));
+        Check(SheetText(panel).Contains("名称或序号") && Id<Button>(panel, "UseApp1").ToolTip.ToString().Contains("甲班次") &&
+            Id<Button>(panel, "UseApp2").ToolTip.ToString().Contains("乙班次"),
+            "澄清页应列出两个匹配的练习窗口。");
+
+        const string firstReply = "甲班次正在等待查询。";
+        server.Post(false, ambiguous, Array.Empty<string>(), "等待查询",
+            t => t.Step("done", firstReply), forbid: new[] { ForeignCity, second.Target.Title });
+        Click(Id<Button>(panel, "UseApp1"));
+        await VoiceReply(firstReply, first);
+
+        const string switchTask = "读取乙班次的查询结果。";
+        const string secondReply = "乙班次结果已核对。";
+        server.Speech(switchTask, new[] { ambiguous }, second.Target.Title);
+        server.Post(false, switchTask, Array.Empty<string>(), "已查询 " + ForeignCity,
+            t => t.Step("done", secondReply), forbid: new[] { ambiguous, firstReply });
+        recognition.Emit(switchTask);
+        await VoiceReply(secondReply, second);
+        Equal(4, RoomValue<int>(room, "RequestsStarted"), "语音路由与两次窗口规划均计入同一对话");
+        first.FieldIs("");
+        second.FieldIs(ForeignCity);
+
+        const string pendingTask = "把乙班次的目的地改为南京。";
+        server.Speech(pendingTask, new[] { switchTask }, second.Target.Title);
+        var pending = server.Post(false, pendingTask, Array.Empty<string>(), "已查询 " + ForeignCity,
+            t => t.Step("set", "南京", t.Control("目的地", "set")), hold: true, forbid: new[] { ambiguous, switchTask });
+        recognition.Emit(pendingTask);
+        await h.Wait(() => pending.Arrived || Sheet(panel), "关闭窗口前模型未收到绑定的任务");
+        Check(pending.Arrived && Busy(panel) && !Sheet(panel), "断开测试需要在目标操作回复尚未到达时关闭窗口。");
+        second.Disconnect();
+        await h.Wait(() => Room(panel) == null && !Busy(panel) && recognition.Disposed,
+            "目标窗口关闭后未停止在途任务并释放合成识别器");
+        pending.Release();
+        await h.Wait(() => pending.Finished, "断开后服务端未释放延迟响应");
+        await IdleDispatch();
+        Check(!Named<FrameworkElement>(panel, "AnswerCard").IsVisible && !Named<Button>(panel, "FollowReply").IsVisible &&
+            h.SheetsOpened(panel) == sheets + 1, "断开后仍显示迟到结果、跟进入口或额外确认页。");
+        first.FieldIs("");
+        neutral.FieldIs("");
+        CheckLegacyControlsRemoved(panel);
+        server.Done(6);
+
+        async Task VoiceReply(string answer, Fixture fixture)
+        {
+            await h.Wait(() => Sheet(panel) || !ReferenceEquals(room, Room(panel)) ||
+                (!Busy(panel) && RoomValue<Task>(room, "Active") == null &&
+                    Named<TextBox>(panel, "AnswerText").Text.Contains(answer)), "未收到持续对话的窗口回执");
+            Check(ReferenceEquals(room, Room(panel)) && RoomValue<bool>(room, "Listening") &&
+                !Sheet(panel) && h.SheetsOpened(panel) == sheets + 1 && Volatile.Read(ref inputOpens) == 1,
+                "已明确目标的对话应持续使用同一识别器，且无需再确认。");
+            AnswerIs(panel, answer, fixture);
+        }
+    }
+
+    static object Room(PanelUI panel) => typeof(PanelUI).GetField("room", Private).GetValue(panel);
+
+    static T RoomValue<T>(object room, string name) => (T)room.GetType().GetField(name, Private).GetValue(room);
+
+    static void CheckLoopbackSetup(PanelUI panel, Harness h)
     {
         var options = ((Preferences)typeof(PanelUI).GetField("prefs", Private).GetValue(panel)).Options();
         Check(options.Url == h.ModelServer.Base + "/v1/" + (options.Responses ? "responses" : "chat/completions") &&
             options.Model == Model && options.Key == Key && options.Mode == "", "任务端点或模型超出模拟范围。");
         NoPicture(panel);
+    }
+
+    static void Submit(PanelUI panel, Harness h, string text)
+    {
+        CheckLoopbackSetup(panel, h);
         Input(panel).Text = text;
         Click(panel, "Run");
-        await AccessSheet(panel, h, expectedRequests);
     }
 
-    static async Task AccessSheet(PanelUI panel, Harness h, int expectedRequests)
+    static async Task RunDirect(PanelUI panel, Harness h, string text)
     {
-        await h.Wait(() => Sheet(panel) || !Busy(panel), "模型访问确认未出现");
-        Check(Sheet(panel) && Busy(panel) && !Input(panel).IsEnabled,
-            "发送前应出现可操作的模型访问确认，并隔离背景。");
-        Available(Named<Button>(panel, "Accept"));
-        Available(Named<Button>(panel, "Decline"));
-        string notice = SheetText(panel);
-        Check(notice.Contains(new Uri(h.ModelServer.Base).Authority) && notice.Contains(Model) &&
-            notice.Contains(Input(panel).Text), "模型访问确认未显示接收方、模型和本轮草稿。");
-        Equal(expectedRequests, h.ModelServer.Requests, "访问确认前请求数");
+        int sheets = h.SheetsOpened(panel);
+        Submit(panel, h, text);
+        await FinishedDirect(panel, h, sheets);
     }
 
-    static void Accept(PanelUI panel, Permission permission)
+    static async Task FinishedDirect(PanelUI panel, Harness h, int sheets)
     {
-        Available(Named<Button>(panel, "Accept"));
-        permission.Granted = true;
-        Click(panel, "Accept");
+        await h.Wait(() => h.SheetsOpened(panel) != sheets || !Busy(panel), "任务未回到可操作状态");
+        Check(!Sheet(panel) && h.SheetsOpened(panel) == sheets, "直接执行、预览或指引时出现额外确认页。");
     }
-
-    static Task Finished(PanelUI panel, Harness h) =>
-        h.Wait(() => !Busy(panel) && !Sheet(panel), "任务未回到可操作状态");
 
     static Frame Displayed(PanelUI panel) => (Frame)typeof(PanelUI).GetField("displayed", Private).GetValue(panel);
 
     static BitmapSource SeedRegion(PanelUI panel, Target target)
     {
-        // Inject only a synthetic WPF receipt. No picture grant, capture, or native image API.
+        // Inject a synthetic WPF receipt without calling a capture API.
         var bitmap = BitmapSource.Create(2, 2, 96, 96, PixelFormats.Bgra32, null, new byte[16], 8);
         bitmap.Freeze();
         var area = new Frame
@@ -1043,10 +1255,10 @@ static class ConsumerChecks
             "台架只允许运行默认后台控件模式。");
     }
 
-    static void ConspicuousGrantAbsent(PanelUI panel)
+    static void CheckLegacyControlsRemoved(PanelUI panel)
     {
-        Check(!Named<FrameworkElement>(panel, "ActiveGrant").IsVisible &&
-            !Named<Button>(panel, "EndGrant").IsVisible, "无有效授权时仍显示持续授权控件。");
+        Check(new[] { "ActiveGrant", "EndGrant", "GrantHint" }.All(name => panel.W.FindName(name) == null),
+            "普通任务界面仍注册旧的持续授权控件。");
     }
 
     static void FillLoopback(PanelUI panel, Loopback server, bool responses)
@@ -1106,8 +1318,12 @@ static class ConsumerChecks
     static bool Busy(PanelUI panel) => (bool)typeof(PanelUI).GetField("working", Private).GetValue(panel);
     static bool Sheet(PanelUI panel) => Named<Grid>(panel, "Shade").IsVisible;
     static IEnumerable<PanelUI> Panels() => (IEnumerable<PanelUI>)typeof(PanelUI).GetField("desks", Private).GetValue(null);
-    static string SheetText(PanelUI panel) => string.Join("\n", Visuals(Named<StackPanel>(panel, "SheetBody"))
-        .OfType<TextBlock>().Where(t => t.IsVisible).Select(t => t.Text));
+    static string SheetText(PanelUI panel)
+    {
+        panel.W.UpdateLayout();
+        return string.Join("\n", Visuals(Named<StackPanel>(panel, "SheetBody"))
+            .OfType<TextBlock>().Where(t => t.IsVisible).Select(t => t.Text));
+    }
     static Task IdleDispatch() => Dispatcher.CurrentDispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle).Task;
 
     static void Available(FrameworkElement element)
@@ -1159,6 +1375,7 @@ static class ConsumerChecks
         readonly CancellationToken token;
         readonly List<PanelUI> panels = new List<PanelUI>();
         readonly List<Fixture> fixtures = new List<Fixture>();
+        readonly Dictionary<PanelUI, int> sheetsOpened = new Dictionary<PanelUI, int>();
 
         internal Harness(string profile, CancellationToken token)
         {
@@ -1171,12 +1388,21 @@ static class ConsumerChecks
         {
             Check(panel != null && panel.ConsumerMode, "未进入 ConsumerMode。");
             panels.Add(panel);
+            sheetsOpened.Add(panel, 0);
+            Named<Grid>(panel, "Shade").IsVisibleChanged += (_, e) =>
+            {
+                if ((bool)e.NewValue) sheetsOpened[panel]++;
+            };
+            panel.VoiceFactory = () => throw new InvalidOperationException("ConsumerChecks 禁用实际听写。");
+            panel.OpenRoomInput = _ => throw new InvalidOperationException("ConsumerChecks 只允许使用合成语音。");
         }
 
-        internal async Task<PanelUI> Open()
+        internal int SheetsOpened(PanelUI panel) => sheetsOpened[panel];
+
+        internal async Task<PanelUI> Open(Func<List<Target>> enumerate = null)
         {
             token.ThrowIfCancellationRequested();
-            var panel = new PanelUI(false, Store, true, () => new List<Target>(), true);
+            var panel = new PanelUI(false, Store, true, enumerate ?? (() => new List<Target>()), true);
             Track(panel);
             panel.W.ShowActivated = false;
             panel.W.ShowInTaskbar = false;
@@ -1191,9 +1417,9 @@ static class ConsumerChecks
             panels.Remove(panel);
         }
 
-        internal async Task<PanelUI> OpenLoopback(bool responses)
+        internal async Task<PanelUI> OpenLoopback(bool responses, Func<List<Target>> enumerate = null)
         {
-            var panel = await Open();
+            var panel = await Open(enumerate);
             FillLoopback(panel, ModelServer, responses);
             Id<ComboBox>(panel, "Retention").SelectedIndex = 0;
             Click(panel, "Accept");
@@ -1296,23 +1522,41 @@ static class ConsumerChecks
             Check(ReadControls().items.Count(i => i.name == result && i.op == "") == 1,
                 "目标练习窗口缺少实际查询结果 " + result);
 
+        internal void Disconnect()
+        {
+            Demo.Close(child);
+            if (!child.WaitForExit(350))
+            {
+                child.Kill();
+                Check(child.WaitForExit(1500), "未能及时退出练习子进程。");
+            }
+        }
+
         public void Dispose()
         {
-            using (child)
-            {
-                Demo.Close(child);
-                if (!child.WaitForExit(350))
-                {
-                    child.Kill();
-                    Check(child.WaitForExit(1500), "未能及时退出练习子进程。");
-                }
-            }
+            using (child) Disconnect();
         }
     }
 
-    sealed class Permission
+    sealed class SyntheticRecognition : PilotVoice.IContinuousRecognitionSession
     {
-        internal volatile bool Granted;
+        Action<string> segment;
+        Action<Exception> completed;
+        internal volatile bool Disposed;
+        public PilotVoice.InputMeter Meter { private get; set; }
+
+        public bool StartContinuous(Action<string> onSegment, Func<bool> canStart, Action<Exception> onCompleted)
+        {
+            if (!canStart()) return false;
+            segment = onSegment;
+            completed = onCompleted;
+            return true;
+        }
+
+        internal void Emit(string text) => segment(text);
+        public void Finish() => completed(null);
+        public Task StopContinuousAsync() => Task.CompletedTask;
+        public void Dispose() => Disposed = true;
     }
 
     sealed class ModelTurn
@@ -1363,7 +1607,7 @@ static class ConsumerChecks
             if (follow)
                 Check(received.EndsWith("\n" + task, StringComparison.Ordinal) && actualHistory.Length == history.Length &&
                     actualHistory.Zip(history, (a, e) => a.EndsWith("\n" + e, StringComparison.Ordinal)).All(ok => ok),
-                    "跟进请求未携带经确认的上一轮要求。");
+                    "跟进请求未携带同一窗口与模型的上一轮要求。");
             else
             {
                 Equal(task, received, "当前任务");
@@ -1400,9 +1644,12 @@ static class ConsumerChecks
                     output = new[] { new { type = "message", role = "assistant", status = "completed",
                         content = new[] { new { type = "output_text", text = step } } } }
                 });
-            return Json.Dump(new { choices = new[] { new { finish_reason = "stop", message = new { role = "assistant", content = step } } } });
+            return ChatReply(step);
         }
     }
+
+    static string ChatReply(string content) =>
+        Json.Dump(new { choices = new[] { new { finish_reason = "stop", message = new { role = "assistant", content } } } });
 
     sealed class Exchange
     {
@@ -1457,17 +1704,36 @@ static class ConsumerChecks
             return exchange;
         }
 
-        internal Exchange Post(bool responses, Permission permission, string task, string[] history, string result,
-            Func<ModelTurn, string> reply, bool hold = false, bool follow = false, bool guide = false, string[] forbid = null) =>
-            Post(responses, permission, task, () => history, result, reply, hold, follow, guide, forbid);
-
-        internal Exchange Post(bool responses, Permission permission, string task, Func<string[]> history, string result,
-            Func<ModelTurn, string> reply, bool hold = false, bool follow = false, bool guide = false, string[] forbid = null) =>
-            Expect("POST", responses ? "/v1/responses" : "/v1/chat/completions", Key, body =>
+        internal Exchange Speech(string words, string[] prior, string app) =>
+            Expect("POST", "/v1/chat/completions", Key, body =>
             {
-                Check(permission.Granted, "在模型访问确认之前发起了请求。");
-                return reply(new ModelTurn(body, responses, task, history(), result, follow, guide, forbid));
-            }, hold);
+                Check(!body.Contains(Key) && !body.Contains(SeparateKey) && !body.Contains(ForeignCity),
+                    "语音路由请求混入窗口数据或密钥。");
+                var data = Parse(body);
+                Keys(data, "model", "stream", "messages");
+                Equal(Model, data["model"], "语音路由使用当前模型");
+                Equal(false, data["stream"], "语音路由流式开关");
+                var messages = ((IList)data["messages"]).Cast<Map>().ToArray();
+                Equal(2, messages.Length, "语音路由消息数量");
+                Equal("system", messages[0]["role"], "语音路由系统角色");
+                Equal("user", messages[1]["role"], "语音路由用户角色");
+                var request = Parse((string)messages[1]["content"]);
+                Keys(request, "speech", "prior_requests", "operating");
+                Equal(words, request["speech"], "合成识别提交的语句");
+                Equal(false, request["operating"], "上一轮已结束");
+                Check(((IList)request["prior_requests"]).Cast<string>().SequenceEqual(prior),
+                    "语音路由的上一轮范围未随任务和目标更新。");
+                return ChatReply(Json.Dump(new { op = "act", text = "", app }));
+            });
+
+        internal Exchange Post(bool responses, string task, string[] history, string result,
+            Func<ModelTurn, string> reply, bool hold = false, bool follow = false, bool guide = false, string[] forbid = null) =>
+            Post(responses, task, () => history, result, reply, hold, follow, guide, forbid);
+
+        internal Exchange Post(bool responses, string task, Func<string[]> history, string result,
+            Func<ModelTurn, string> reply, bool hold = false, bool follow = false, bool guide = false, string[] forbid = null) =>
+            Expect("POST", responses ? "/v1/responses" : "/v1/chat/completions", Key,
+                body => reply(new ModelTurn(body, responses, task, history(), result, follow, guide, forbid)), hold);
 
         async Task AcceptLoop()
         {

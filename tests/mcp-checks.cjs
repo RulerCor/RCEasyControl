@@ -259,7 +259,7 @@ scenario('stdio, initialization, discovery and unauthorized calls', [], async h 
     const initialized = result(await h.rpc('initialize', {
         protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'practice-🧪', version: '1' }
     }, 'initialize'));
-    assert.deepEqual(initialized.serverInfo, { name: 'RCEasyControl', version: '1.1.0' });
+    assert.deepEqual(initialized.serverInfo, { name: 'RCEasyControl', version: '1.2.0' });
     assert.deepEqual(initialized.capabilities.tools, {});
     assert.equal(initialized.protocolVersion, '2025-06-18');
     h.notify('notifications/initialized');

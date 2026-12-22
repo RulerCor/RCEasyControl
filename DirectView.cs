@@ -8,7 +8,9 @@ using System.Windows.Media.Imaging;
 
 static partial class GraphicsBridge
 {
-    internal static bool CanVisit => Enabled && (plugin.Value.Features.features & 64) != 0 && plugin.Value.Visit != null;
+    internal static bool CanVisit => Enabled && (plugin.Value.Features.features & VisitCapability) != 0 && plugin.Value.Visit != null;
+    static bool CanBorrow(Plugin loaded) => loaded.VisitRetry.Ready &&
+        (loaded.Features.features & VisitCapability) != 0 && loaded.Visit != null;
 
     // 以预览为弱键，绑定同次采集的不可变原图。
     static readonly ConditionalWeakTable<BitmapSource, ExactPixels> originals =
@@ -20,15 +22,36 @@ static partial class GraphicsBridge
     internal static BitmapSource TryVisit(Target t, bool exact, bool classic, bool burst, CancellationToken token,
         int maximum, Int32Rect region, int expectedWidth, int expectedHeight, out Plane metadata)
     {
-        metadata = new Plane { bytes = (uint)Marshal.SizeOf<Plane>() };
-        if (!CanVisit)
+        ValidateReadRequest(maximum, region, expectedWidth, expectedHeight);
+        if (maximum > 1440)
+            throw new ArgumentOutOfRangeException(nameof(maximum));
+        token.ThrowIfCancellationRequested();
+        metadata = default;
+        if (!Enabled)
             return null;
+
+        var loaded = plugin.Value;
         bool crop = region != Int32Rect.Empty;
-        if (maximum < 128 || maximum > 1440 || crop &&
-            (region.X < 0 || region.Y < 0 || region.Width < 1 || region.Height < 1 || expectedWidth < 1 || expectedHeight < 1 ||
-            expectedWidth > 16384 || expectedHeight > 16384 || (long)expectedWidth * expectedHeight > 32000000 ||
-            region.Width > expectedWidth || region.Height > expectedHeight || region.X > expectedWidth - region.Width || region.Y > expectedHeight - region.Height))
-            throw new ArgumentOutOfRangeException("region");
+        if (loaded.DeviceRetry.Ready && CanPair(loaded, exact, crop))
+        {
+            var image = BorrowFrame(loaded, t, exact, classic: false, burst, token, maximum, region,
+                expectedWidth, expectedHeight, pair: true, out metadata);
+            if (image != null)
+                return image;
+        }
+        if (!loaded.DeviceRetry.Ready || !CanBorrow(loaded))
+            return null;
+
+        return BorrowFrame(loaded, t, exact, CanUseClassic(loaded, classic, exact, crop), burst, token,
+            maximum, region, expectedWidth, expectedHeight, pair: false, out metadata);
+    }
+
+    static BitmapSource BorrowFrame(Plugin loaded, Target t, bool exact, bool classic, bool burst, CancellationToken token,
+        int maximum, Int32Rect region, int expectedWidth, int expectedHeight, bool pair, out Plane metadata)
+    {
+        metadata = default;
+        bool crop = region != Int32Rect.Empty;
+        string entry = pair ? "Pair" : "Visit";
         t.Check();
         token.ThrowIfCancellationRequested();
         var request = new Request
@@ -45,7 +68,6 @@ static partial class GraphicsBridge
             expectedWidth = crop ? expectedWidth : 0,
             expectedHeight = crop ? expectedHeight : 0
         };
-        bool pair = exact && !crop && plugin.Value.Pair != null && (plugin.Value.Features.features & 128) != 0;
         BitmapSource image = null, preview = null;
         ExactPixels original = null;
         Plane observed = default;
@@ -53,6 +75,7 @@ static partial class GraphicsBridge
         var handle = token.CanBeCanceled ? token.WaitHandle.SafeWaitHandle : null;
         bool held = false;
         Exception fault = null;
+        bool invalid = false;
         BorrowFn visit = (ref Plane f, uint pitch, IntPtr context) =>
         {
             try
@@ -61,11 +84,14 @@ static partial class GraphicsBridge
                 int sw = f.sourceWidth, sh = f.sourceHeight, w = f.width, h = f.height;
                 bool second = ++count == 2 && pair;
                 bool full = exact && !second;
-                if ((count != 1 && !second) ||
-                    !ValidReadPlane(f, full, classic && !pair, maximum, region, expectedWidth, expectedHeight) ||
+                if (invalid || fault != null || (count != 1 && !second) ||
+                    !ValidReadPlane(f, full, classic, maximum, region, expectedWidth, expectedHeight) ||
                     !ValidPitch(w, h, pitch) ||
                     second && (observed.sourceWidth != sw || observed.sourceHeight != sh || Math.Max(sw, sh) <= maximum))
+                {
+                    invalid = true;
                     return unchecked((int)0x80070057);
+                }
                 if (pair && full && Math.Max(w, h) > maximum)
                     original = ExactPixels.CopyFrom(f.pixels, (int)pitch, w, h);
                 else
@@ -92,28 +118,34 @@ static partial class GraphicsBridge
                 handle.DangerousAddRef(ref held);
                 request.cancelled = handle.DangerousGetHandle();
             }
-            var read = pair ? plugin.Value.Pair : plugin.Value.Visit;
+            var read = pair ? loaded.Pair : loaded.Visit;
             using var native = Lifetime.EnterNative();
-            int hr = read(ref request, ref metadata, visit, IntPtr.Zero);
+            var returned = new Plane { bytes = (uint)Marshal.SizeOf<Plane>() };
+            int hr = read(ref request, ref returned, visit, IntPtr.Zero);
             token.ThrowIfCancellationRequested();
             if (fault != null)
-                throw new CaptureUnavailable("无法建立窗口画面。");
-            if (hr == unchecked((int)0x80070005))
-                throw new CaptureUnavailable("窗口已关闭或不允许采集。");
-            if (crop && hr == unchecked((int)0x8000000B))
-                throw new CaptureUnavailable("窗口尺寸已变化，请重新读取。");
-            bool shouldScale = pair && Math.Max(observed.sourceWidth, observed.sourceHeight) > maximum;
-            if (hr != 0 || count != (shouldScale ? 2 : 1) || (preview != null) != shouldScale || (shouldScale ? original == null : image == null) ||
-                metadata.pixels != IntPtr.Zero || metadata.bytes != observed.bytes ||
-                metadata.sourceWidth != observed.sourceWidth || metadata.sourceHeight != observed.sourceHeight ||
-                metadata.width != observed.width || metadata.height != observed.height || metadata.route != observed.route)
+                throw new CaptureUnavailable("无法建立 RCG " + entry + " 窗口画面：" + fault.Message);
+            if (invalid)
+                throw InvalidFrame(entry, hr);
+            if (hr != 0)
+            {
+                if (count != 0)
+                    throw ReadFailure(entry, hr, crop);
+                CheckReadFailure(loaded, pair ? loaded.PairRetry : loaded.VisitRetry, entry, hr, returned, crop, t, token);
                 return null;
+            }
+            bool shouldScale = pair && Math.Max(observed.sourceWidth, observed.sourceHeight) > maximum;
+            if (count != (shouldScale ? 2 : 1) || (preview != null) != shouldScale || (shouldScale ? original == null : image == null) ||
+                returned.pixels != IntPtr.Zero || returned.bytes != observed.bytes || returned.reserved != 0 ||
+                returned.sourceWidth != observed.sourceWidth || returned.sourceHeight != observed.sourceHeight ||
+                returned.width != observed.width || returned.height != observed.height || returned.route != observed.route)
+                throw InvalidFrame(entry, hr);
             t.Check();
             token.ThrowIfCancellationRequested();
-            if (preview == null)
-                return image;
-            originals.Add(preview, original);
-            return preview;
+            if (preview != null)
+                originals.Add(preview, original);
+            metadata = returned;
+            return preview ?? image;
         }
         finally
         {

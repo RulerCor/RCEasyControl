@@ -108,6 +108,12 @@ internal static class ModelCatalogChecks
 
     static async Task InspectRequests()
     {
+        var lan = ModelCatalog.CustomEndpoint("http://192.0.2.42:8326/v1", false, Key);
+        Equal("http://192.0.2.42:8326/v1/chat/completions", lan, "HTTP Chat base with a custom port");
+        Check((await Plan(lan, "local-model")).ContainsKey("messages"), "HTTP chat");
+        var remote = ModelCatalog.CustomEndpoint("http://models.example.invalid:8080/store/v1/", true, Key);
+        Equal("http://models.example.invalid:8080/store/v1/responses", remote, "HTTP Responses base with a prefix");
+        Check((await Plan(remote, "local-model")).ContainsKey("input"), "HTTP responses");
         var defaults = await Plan(OpenAi, "gpt-6.2-sol");
         Check(defaults.ContainsKey("input") && Equals(defaults["store"], false), "Responses envelope and storage flag");
         foreach (string field in new[] { "service_tier", "reasoning", "thinking", "reasoning_effort" })
@@ -201,6 +207,8 @@ internal static class ModelCatalogChecks
     {
         foreach (var target in new[]
         {
+            (Address: ModelCatalog.CustomEndpoint("http://192.0.2.42:8326/v1", false, Key), List: "http://192.0.2.42:8326/v1/models", Auth: Key),
+            (Address: "http://models.example.invalid/v1/responses", List: "http://models.example.invalid/v1/models", Auth: (string)null),
             (Address: OpenAi, List: "https://api.openai.com/v1/models", Auth: Key),
             (Address: DeepSeek, List: "https://api.deepseek.com/models", Auth: Key),
             (Address: DeepResponses, List: "https://api.deepseek.com/models", Auth: Key),
@@ -242,7 +250,7 @@ internal static class ModelCatalogChecks
         {
             await Reject<InvalidOperationException>(() => List(handler, OpenAi, null), "先填写");
             await Reject<InvalidOperationException>(() => List(handler, Custom, "fake\r\nCookie: test"), "Bearer");
-            await Reject<InvalidOperationException>(() => List(handler, "http://models.example.invalid/v1/responses"), "HTTPS");
+            await Reject<InvalidOperationException>(() => List(handler, "ftp://models.example.invalid/v1/responses"), "HTTPS");
             await Reject<InvalidOperationException>(() => List(handler, Custom + "?key=" + Key), "HTTPS");
             await Reject<InvalidOperationException>(() => List(handler,
                 "https://models.example.invalid/tenant%2Ffixture/v1/responses"), "HTTPS");

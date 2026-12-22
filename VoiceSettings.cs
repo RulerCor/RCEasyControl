@@ -593,6 +593,7 @@ sealed partial class PanelUI
             }
             panel.prefs.Voice = updated.Voice;
             panel.prefs.VoiceWarmSeconds = updated.VoiceWarmSeconds;
+            panel.prefs.ListeningBudget = updated.ListeningBudget;
             panel.RefreshVoiceWarmth();
         }
     }

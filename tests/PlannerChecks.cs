@@ -108,13 +108,16 @@ static class PlannerChecks
     static async Task Configuration()
     {
         Equal("https", Planner.Endpoint(Options()).Scheme, "remote HTTPS scheme");
+        foreach (var remote in new[] { "http://192.0.2.2/v1/responses", "http://localhost.example.invalid/v1/responses",
+            "http://[2001:db8::2]:8326/v1/chat/completions" })
+            Equal(new Uri(remote), Planner.Endpoint(Options(remote)), "custom HTTP address is preserved");
         Equal("127.0.0.1", Planner.Endpoint(Options("http://localhost:8972/v1/chat/completions")).Host,
             "localhost is pinned to loopback");
         var ipv6 = Planner.Endpoint(Options("http://[::1]:8972/v1/chat/completions"));
         Equal(IPAddress.IPv6Loopback, IPAddress.Parse(ipv6.Host.Trim('[', ']')), "IPv6 loopback");
         foreach (string url in new[] {
-            null, "/v1/responses", "ftp://localhost/v1/responses", "http://192.0.2.2/v1/responses",
-            "http://localhost.example.invalid/v1/responses", "https://name:pass@model.example.invalid/v1/responses",
+            null, "/v1/responses", "ftp://localhost/v1/responses",
+            "http://user@example.invalid/v1/chat/completions", "https://name:pass@model.example.invalid/v1/responses",
             "https://@model.example.invalid/v1/responses", "https://model.example.invalid/v1/responses?",
             "https://model.example.invalid/v1/responses?api_key=secret",
             "https://model.example.invalid/v1/responses#", "https://model.example.invalid\\v1\\responses",
@@ -125,7 +128,7 @@ static class PlannerChecks
             {
                 Planner.Endpoint(Options(url));
                 return Task.CompletedTask;
-            }, "RCEASYCONTROL_URL", "reject unsafe endpoint " + (url ?? "<empty>"));
+            }, "HTTPS", "reject unsafe endpoint " + (url ?? "<empty>"));
         }
 
         using (var handler = Planner.CreateHandler())
@@ -133,7 +136,9 @@ static class PlannerChecks
             Check(!handler.AllowAutoRedirect, "production handler cannot follow redirects");
             Check(!handler.UseCookies && !handler.UseDefaultCredentials && !handler.UseProxy,
                 "production handler sends no ambient credentials");
-            Equal(SslProtocols.None, handler.SslProtocols, "TLS negotiation uses OS protocol policy");
+            Check((handler.SslProtocols & SslProtocols.Tls12) != 0 &&
+                (handler.SslProtocols & ~(SslProtocols.Tls12 | (SslProtocols)12288)) == 0,
+                "model transport enables TLS 1.2 and optionally 1.3 without legacy protocols");
         }
 
         // These values live only in the standalone test process.
@@ -167,7 +172,7 @@ static class PlannerChecks
             using (var client = new HttpClient(never))
             {
                 await Reject<InvalidOperationException>(() => Planner.Next("task", Fixture(), null,
-                    CancellationToken.None, Options(null), null, client, Deadline), "URL", "null injected URL does not fall back");
+                    CancellationToken.None, Options(null), null, client, Deadline), "HTTPS", "null injected URL does not fall back");
                 var bad = Options();
                 bad.Model = " ";
                 await Reject<InvalidOperationException>(() => Planner.Next("task", Fixture(), null,

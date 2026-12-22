@@ -290,6 +290,14 @@ sealed partial class Session
             cancel.Dispose();
         }
     }
+    // Act consumes Last when it acquires the operation. Match the exact
+    // consumed frame, not a later observation or an arbitrary UI snapshot.
+    internal bool IsActingOn(Frame snapshot)
+    {
+        lock (gate)
+            return Active && snapshot != null && pending != null && pending.Previous == snapshot &&
+                !pending.Token.IsCancellationRequested;
+    }
     public Frame Last
     {
         get

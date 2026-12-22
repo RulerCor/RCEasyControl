@@ -55,7 +55,6 @@ sealed partial class PanelUI
             new Session(target, true, true, false, false, prefs.Language) : CreateScope(target, false);
         if (ConsumerMode)
         {
-            ForgetRunGrant();
             ClearFollowup();
             inspectRequested = true;
             SetDetails(true, true);
@@ -66,13 +65,23 @@ sealed partial class PanelUI
         using var activity = Ledger.Shared.BeginTask(ActivityJournal.TaskKind.Watch);
         int count = 0, changes = 0, unchanged = 0;
         ulong previous = 0;
+        int streamUnavailable = 0;
         try
         {
-            if (scope.Picture && !scope.Ocr && GraphicsBridge.CanWatch)
+            if (scope.Picture && !scope.Ocr && GraphicsBridge.CanStreamWatch)
             {
-                await LiveWatch(id, scope, activity, ct);
-                activity.Complete(true);
-                return;
+                streamUnavailable = await GraphicsBridge.TryStreamWatch(() => LiveWatch(id, scope, activity, ct));
+                if (streamUnavailable == 0)
+                {
+                    activity.Complete(true);
+                    return;
+                }
+                ct.ThrowIfCancellationRequested();
+                if (id != revision || !scope.Active)
+                    throw new OperationCanceledException(scope.Token);
+                target.Check();
+                GraphicsBridge.DeferStreamWatch(streamUnavailable);
+                Status("实时观察暂不可用，正在改用定时读取。");
             }
             while (clock.Elapsed < TimeSpan.FromMinutes(10))
             {
@@ -110,7 +119,17 @@ sealed partial class PanelUI
             activity.Complete(true);
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { if (id == revision) { Status(ex.Message, true); Note(ex.Message); } }
+        catch (Exception ex)
+        {
+            if (id == revision)
+            {
+                string message = streamUnavailable != 0 && count == 0
+                    ? "实时观察不可用 (0x" + streamUnavailable.ToString("X8") + ")。" + ex.Message
+                    : ex.Message;
+                Status(message, true);
+                Note(message);
+            }
+        }
         finally
         {
             scope.End();

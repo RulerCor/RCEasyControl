@@ -47,15 +47,9 @@ sealed partial class PanelUI
             Click("AnswerDismiss", HideResult);
             Click("NewThread", FreshTask);
             Click("ForgetThread", () => { ClearFollowup(); input.Focus(); });
-            Click("EndGrant", () =>
-            {
-                if (working) Stop("已结束连续操作。已发出的动作无法撤回。");
-                else { ForgetRunGrant(); ClearFollowup(); Status("已结束连续操作。"); }
-            });
             Click("PreviewPlan", async () => await Local(false, false, previewOnly: true));
             W.Closing += (s, e) => { closingPanel = true; EndReplySession(); };
             W.Closed += (s, e) => { bubble?.Dispose(); bubble = null; };
-            W.IsVisibleChanged += (s, e) => { if (!W.IsVisible) ForgetRunGrant(); };
         }
         else if (!mcp)
         {
@@ -260,7 +254,7 @@ sealed partial class PanelUI
         var options = prefs.Options();
         string suffix = string.IsNullOrEmpty(options.Mode) ? "" : " · " + ModelCatalog.ModeName(options.Mode);
         T("ModelLabel").Text = ready ? ModelCatalog.ModelName(options.Model) + suffix : "连接模型";
-        B("ModelChoice").ToolTip = ready ? options.Model + suffix + "   更换模型或速度" : "选择服务和模型";
+        B("ModelChoice").ToolTip = ready ? options.Model + suffix + (options.UseSystemProxy ? " · 系统代理" : "") + "   更换模型或速度" : "选择服务和模型";
         T("Placeholder").Text = "";
         B("Run").Content = !ready ? "连接模型" : Guided ? "指给我看" : "开始";
         Visible("ModelChoice", true);
@@ -283,7 +277,7 @@ sealed partial class PanelUI
             case Pulse.Stage.Composing: title = "正在转写"; copy = "正在本机把语音转成文字。"; break;
             case Pulse.Stage.Thinking: title = "正在理解你的要求"; copy = "正在等待模型回复。"; break;
             case Pulse.Stage.Waiting: title = "需要你确认"; copy = "先检查本次操作的范围。"; break;
-            case Pulse.Stage.Reading: title = "正在查看窗口"; copy = "只读取已确认的窗口。"; break;
+            case Pulse.Stage.Reading: title = "正在查看窗口"; copy = "正在读取目标窗口。"; break;
             case Pulse.Stage.Acting: title = Guided ? "正在找位置" : "正在操作"; copy = "连按两次 Esc 可以随时停止。"; break;
             case Pulse.Stage.Success: title = "已完成"; copy = "可以继续说，也可以开始新任务。"; break;
             case Pulse.Stage.Paused: title = "已暂停"; copy = "可以修改要求再继续。"; break;
@@ -349,7 +343,7 @@ sealed partial class PanelUI
         AutomationProperties.SetAutomationId(row, id);
         row.Click += (s, e) =>
         {
-            if (recording != null && (id == "VoiceOptions" || id == "ControlOptions" || id == "OutputOptions" || id == "UpdateSettings"))
+            if (recording != null && (id == "ProxyOptions" || id == "VoiceOptions" || id == "ControlOptions" || id == "OutputOptions" || id == "UpdateSettings"))
             {
                 T("SheetTitle").Text = "正在收音，请先结束对话";
                 return;
@@ -365,6 +359,7 @@ sealed partial class PanelUI
         BeginSheet("设置", "完成", Dismiss);
         Visible("Decline", false);
         LinkRow("模型与速度", ModelReady ? T("ModelLabel").Text : "选择服务，连接模型", OpenModelSetup, "Models");
+        LinkRow("系统代理", "选择跟随 Windows 系统代理的模型服务商", OpenProxyChoices, "ProxyOptions");
         LinkRow("语音输入", "听写语言、语音包和全局听写", OpenVoiceChoices, "VoiceOptions");
         LinkRow("操作偏好", "快捷键、动作速度和模型偏好", OpenControlChoices, "ControlOptions");
         LinkRow("回复与显示", "弹窗、朗读、标注和减少动态效果", OpenOutputChoices, "OutputOptions");

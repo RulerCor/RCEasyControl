@@ -305,7 +305,7 @@
             <Button Name="More" Grid.Column="1" Style="{StaticResource Glyph}" Margin="0" HorizontalAlignment="Left" ToolTip="展开工具栏" AutomationProperties.Name="展开工具栏" Background="{DynamicResource Muted}">
              <Path Name="Cross" Width="17" Height="17" Data="M 1,8.5 H16 M8.5,1 V16" StrokeThickness="1.9" Stroke="{DynamicResource Ink}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" RenderTransformOrigin=".5,.5"/>
             </Button>
-            <Button Name="HandsFree" Grid.Column="2" Visibility="Collapsed" Style="{StaticResource Ghost}" Margin="0,0,8,0" Height="44" MinWidth="44" Padding="10,4" FontSize="16" ToolTip="持续对话。按住 F8 可以只说一句" AutomationProperties.Name="开始持续对话" Content="持续对话">
+            <Button Name="HandsFree" Grid.Column="2" Visibility="Collapsed" Style="{StaticResource Ghost}" Margin="0,0,8,0" Height="44" MinWidth="44" Padding="10,4" FontSize="16" ToolTip="打开麦克风并持续对话，按住 F8 只说一句" AutomationProperties.Name="开始持续对话" Content="持续对话">
              <Button.ContentTemplate><DataTemplate>
               <StackPanel Orientation="Horizontal">
                <Path Data="M1 9 V14 M6 5 V18 M11 1 V22 M16 6 V17 M21 9 V14" Width="23" Height="24" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center"/>
@@ -340,9 +340,6 @@
          </WrapPanel>
         </Border>
        </DockPanel>
-       <Border Name="ActiveGrant" Visibility="Collapsed" CornerRadius="15" Background="{DynamicResource Tint}" Margin="0,4,0,0" Padding="12,4">
-        <DockPanel><Button Name="EndGrant" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Content="结束授权" Foreground="{DynamicResource Link}"/><TextBlock Name="GrantHint" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource Link}"/></DockPanel>
-       </Border>
        <DockPanel Name="ThreadBanner" Visibility="Collapsed" Margin="6,2,6,0">
         <Button Name="ForgetThread" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Content="清除"/>
         <TextBlock Name="ThreadHint" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{DynamicResource Secondary}"/>

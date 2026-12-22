@@ -27,7 +27,9 @@ public sealed class RealtimeLink : IDisposable
         public TimeSpan TurnTimeout = TimeSpan.FromSeconds(25);
         public int SessionTokenBudget = 32000;
         public bool EnablePcm16Input;
+        public bool UseSystemProxy;
         internal bool ExplanationOnly;
+        internal Func<IWebProxy> SystemProxyProvider;
     }
 
     public sealed class Control
@@ -256,6 +258,7 @@ public sealed class RealtimeLink : IDisposable
     readonly CancellationTokenSource lifetime = new CancellationTokenSource();
     readonly TaskCompletionSource<bool> ready = Signal();
     readonly Uri endpoint;
+    readonly Func<IWebProxy> systemProxyProvider;
     readonly string model;
     string key;
     readonly TimeSpan connectTimeout, turnTimeout;
@@ -292,6 +295,8 @@ public sealed class RealtimeLink : IDisposable
         model = options.Model;
         key = options.BearerKey ?? "";
         endpoint = ResolveEndpoint(options.Endpoint, model, key);
+        if (options.UseSystemProxy && endpoint.Scheme == "wss")
+            systemProxyProvider = options.SystemProxyProvider ?? WebRequest.GetSystemWebProxy;
         connectTimeout = options.ConnectTimeout;
         turnTimeout = options.TurnTimeout;
         tokenBudget = options.SessionTokenBudget;
@@ -654,7 +659,7 @@ public sealed class RealtimeLink : IDisposable
                     {
                         try
                         {
-                            await transport.Open(endpoint, model, key, setup.Token).ConfigureAwait(false);
+                            await transport.Open(endpoint, model, key, systemProxyProvider, setup.Token).ConfigureAwait(false);
                             await Initialize(transport.Socket, setup.Token).ConfigureAwait(false);
                             setup.Token.ThrowIfCancellationRequested();
                         }
@@ -1584,6 +1589,8 @@ public sealed class RealtimeLink : IDisposable
     sealed class Transport : IDisposable
     {
         const string WebSocketGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+        static readonly Regex ConnectSuccess = Pattern(@"\AHTTP/1\.[01] 2[0-9]{2}(?: [\t\x20-\x7E]*)?\z");
+        static readonly Regex HeaderName = Pattern(@"\A[!#$%&'*+.^_`|~0-9A-Za-z-]+\z");
         readonly Socket tcp;
         Stream stream;
         public WebSocket Socket
@@ -1600,20 +1607,23 @@ public sealed class RealtimeLink : IDisposable
             tcp.NoDelay = true;
         }
 
-        internal async Task Open(Uri uri, string model, string key, CancellationToken ct)
+        internal async Task Open(Uri uri, string model, string key, Func<IWebProxy> proxyProvider, CancellationToken ct)
         {
             string host = uri.IdnHost;
-            // Direct connection and a single upgrade. No HTTP redirect or credential forwarding path.
-            await UntilCancelled(Task.Factory.FromAsync(tcp.BeginConnect, tcp.EndConnect, host, uri.Port, null), ct)
+            var proxy = proxyProvider == null ? null : await FindProxy(uri, proxyProvider, ct).ConfigureAwait(false);
+            var peer = proxy ?? uri;
+            ct.ThrowIfCancellationRequested();
+            await UntilCancelled(Task.Factory.FromAsync(tcp.BeginConnect, tcp.EndConnect, peer.IdnHost, peer.Port, null), ct)
                 .ConfigureAwait(false);
             stream = new NetworkStream(tcp, false);
-            if (uri.Scheme == "wss")
+            if (proxy != null)
             {
-                var tls = new SslStream(stream, false);
-                stream = tls;
-                await UntilCancelled(tls.AuthenticateAsClientAsync(host, null, SslProtocols.None, true), ct)
-                    .ConfigureAwait(false);
+                if (proxy.Scheme == Uri.UriSchemeHttps)
+                    await StartTls(proxy.IdnHost, ct).ConfigureAwait(false);
+                await OpenTunnel(uri, ct).ConfigureAwait(false);
             }
+            if (uri.Scheme == "wss")
+                await StartTls(host, ct).ConfigureAwait(false);
             string nonce;
             using (var random = RandomNumberGenerator.Create())
             {
@@ -1621,17 +1631,69 @@ public sealed class RealtimeLink : IDisposable
                 random.GetBytes(bytes);
                 nonce = Convert.ToBase64String(bytes);
             }
-            string authority = uri.HostNameType == UriHostNameType.IPv6 ? "[" + host + "]" : host;
-            if (!uri.IsDefaultPort)
-                authority += ":" + uri.Port.ToString(CultureInfo.InvariantCulture);
             var request = Encoding.ASCII.GetBytes("GET " + uri.AbsolutePath + "?model=" + Uri.EscapeDataString(model) +
-                " HTTP/1.1\r\nHost: " + authority + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+                " HTTP/1.1\r\nHost: " + Authority(uri, !uri.IsDefaultPort) + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
                 "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " + nonce + "\r\n" +
                 (key.Length == 0 ? "" : "Authorization: Bearer " + key + "\r\n") + "\r\n");
             await stream.WriteAsync(request, 0, request.Length, ct).ConfigureAwait(false);
             await CheckUpgrade(stream, nonce, ct).ConfigureAwait(false);
             Socket = WebSocket.CreateClientWebSocket(stream, null, 8192, 8192, TimeSpan.FromSeconds(20), false,
                 WebSocket.CreateClientBuffer(8192, 8192));
+        }
+
+        static async Task<Uri> FindProxy(Uri uri, Func<IWebProxy> provider, CancellationToken ct)
+        {
+            var destination = new UriBuilder(uri) { Scheme = Uri.UriSchemeHttps, Port = uri.Port }.Uri;
+            // Windows can synchronously resolve PAC/WPAD. Bound our wait by the same setup deadline as the socket.
+            var lookup = Task.Run(() => provider()?.GetProxy(destination), ct);
+            try
+            {
+                await UntilCancelled(lookup, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is WebException || ex is System.Security.SecurityException)
+            {
+                throw new WireException("无法查询实时连接的系统代理。");
+            }
+
+            var proxy = await lookup.ConfigureAwait(false);
+            // IWebProxy returns the destination itself for a bypass or DIRECT route.
+            if (proxy?.IsAbsoluteUri == true && proxy.AbsoluteUri == destination.AbsoluteUri)
+                return null;
+            if (proxy == null || !proxy.IsAbsoluteUri ||
+                (proxy.Scheme != Uri.UriSchemeHttp && proxy.Scheme != Uri.UriSchemeHttps) ||
+                (proxy.HostNameType != UriHostNameType.Dns && proxy.HostNameType != UriHostNameType.IPv4 &&
+                    proxy.HostNameType != UriHostNameType.IPv6) || proxy.Port <= 0 || proxy.UserInfo.Length != 0 ||
+                proxy.AbsolutePath != "/" || proxy.Query.Length != 0 || proxy.Fragment.Length != 0)
+                throw new WireException("实时连接的系统代理地址无效或不受支持。");
+            return proxy;
+        }
+
+        static string Authority(Uri uri, bool includePort)
+        {
+            string host = uri.IdnHost;
+            if (uri.HostNameType == UriHostNameType.IPv6)
+                host = "[" + host + "]";
+            return includePort ? host + ":" + uri.Port.ToString(CultureInfo.InvariantCulture) : host;
+        }
+
+        async Task OpenTunnel(Uri uri, CancellationToken ct)
+        {
+            string authority = Authority(uri, true);
+            var request = Encoding.ASCII.GetBytes("CONNECT " + authority + " HTTP/1.1\r\nHost: " + authority + "\r\n\r\n");
+            await stream.WriteAsync(request, 0, request.Length, ct).ConfigureAwait(false);
+            var lines = await ReadHeaderLines(stream, ct).ConfigureAwait(false);
+            if (!ConnectSuccess.IsMatch(lines[0]))
+                throw new WireException("系统代理拒绝了实时连接的 CONNECT 请求。");
+            ParseHeaders(lines);
+        }
+
+        async Task StartTls(string host, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            var tls = new SslStream(stream, false);
+            stream = tls;
+            await UntilCancelled(tls.AuthenticateAsClientAsync(host, null, Planner.ModelTls, true), ct)
+                .ConfigureAwait(false);
         }
 
         static async Task UntilCancelled(Task task, CancellationToken ct)
@@ -1649,8 +1711,9 @@ public sealed class RealtimeLink : IDisposable
             }
         }
 
-        static async Task CheckUpgrade(Stream stream, string nonce, CancellationToken ct)
+        static async Task<string[]> ReadHeaderLines(Stream stream, CancellationToken ct)
         {
+            // Keep bytes after the header available for TLS or WebSocket.
             var head = new byte[8192];
             int size = 0;
             while (size < head.Length)
@@ -1662,25 +1725,37 @@ public sealed class RealtimeLink : IDisposable
                     throw BadWire();
                 if (size >= 4 && head[size - 4] == '\r' && head[size - 3] == '\n' &&
                     head[size - 2] == '\r' && head[size - 1] == '\n')
-                    break;
+                    return Encoding.ASCII.GetString(head, 0, size - 4).Split(new[] { "\r\n" }, StringSplitOptions.None);
             }
-            string[] lines = Encoding.ASCII.GetString(head, 0, size).Split(new[] { "\r\n" }, StringSplitOptions.None);
-            if (lines.Length < 5 || lines[lines.Length - 2] != "" || lines[lines.Length - 1] != "" ||
-                !lines[0].StartsWith("HTTP/1.1 101 ", StringComparison.Ordinal))
-                throw new WireException("实时服务拒绝了 WebSocket 握手。");
+            throw BadWire();
+        }
+
+        static Dictionary<string, string> ParseHeaders(string[] lines)
+        {
             var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            for (int i = 1; i < lines.Length - 2; i++)
+            for (int i = 1; i < lines.Length; i++)
             {
                 int colon = lines[i].IndexOf(':');
-                if (colon <= 0 || char.IsWhiteSpace(lines[i][0]) || lines[i].IndexOfAny(new[] { '\r', '\n' }) >= 0)
+                if (colon <= 0 || lines[i].IndexOfAny(new[] { '\r', '\n' }) >= 0)
                     throw BadWire();
                 string name = lines[i].Substring(0, colon);
+                if (!HeaderName.IsMatch(name))
+                    throw BadWire();
                 string value = lines[i].Substring(colon + 1).Trim();
                 if (headers.TryGetValue(name, out var previous))
                     headers[name] = previous + "," + value;
                 else
                     headers.Add(name, value);
             }
+            return headers;
+        }
+
+        static async Task CheckUpgrade(Stream stream, string nonce, CancellationToken ct)
+        {
+            var lines = await ReadHeaderLines(stream, ct).ConfigureAwait(false);
+            if (!lines[0].StartsWith("HTTP/1.1 101 ", StringComparison.Ordinal))
+                throw new WireException("实时服务拒绝了 WebSocket 握手。");
+            var headers = ParseHeaders(lines);
             using (var sha = SHA1.Create())
             {
                 // RFC 6455 specifies SHA-1 for this upgrade token. TLS authenticates WSS.

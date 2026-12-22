@@ -60,6 +60,8 @@ sealed class Preferences
     public string Url = "", Model = "", Key = "", Language = "", Voice = "";
     public bool Responses, Remember, ReduceMotion, SaveModel, OneReview = true;
     public int Rounds = 12;
+    public int ListeningBudget;
+    internal static readonly int[] ListeningBudgets = { 0, 20, 50, 100, 200 };
     public string Directions = "", FastModel = "", Speaker = "", PanelKey = "";
     public bool QuickCompanion, HideBubbles, PrivateBubbles, DisableUpdateCheck, CheckPortable;
     public string Mode = "";
@@ -67,6 +69,41 @@ sealed class Preferences
     public bool ChooseFastModel, ReadStages, VoicePreview;
     public int Pace, CaptionTone, SpeechRate, SpeechVolume = 75;
     public List<Recipe> Recipes = new List<Recipe>();
+    public List<string> ProxyProviders = new List<string>();
+
+    internal bool UsesSystemProxy(string endpoint) =>
+        ProxyProviders.Count != 0 && ProxyProviders.Contains(ModelCatalog.ProxyKey(endpoint));
+
+    internal bool UsesRealtimeSystemProxy(Uri endpoint)
+    {
+        const string suffix = "/realtime";
+        if (ProxyProviders.Count == 0 || endpoint?.Scheme != "wss" ||
+            !endpoint.AbsolutePath.EndsWith(suffix, StringComparison.Ordinal)) return false;
+        var service = new UriBuilder(endpoint) {
+            Scheme = Uri.UriSchemeHttps, Port = endpoint.Port,
+            Path = endpoint.AbsolutePath.Substring(0, endpoint.AbsolutePath.Length - suffix.Length) + "/responses"
+        };
+        return UsesSystemProxy(service.Uri.AbsoluteUri);
+    }
+
+    internal void SetSystemProxy(string endpoint, bool enabled)
+    {
+        string key = ModelCatalog.ProxyKey(endpoint);
+        if (key.Length == 0)
+            throw new InvalidOperationException("请先填写服务商的接口地址。");
+        if (!enabled) ProxyProviders.Remove(key);
+        else if (!ProxyProviders.Contains(key)) ProxyProviders.Add(key);
+    }
+
+    // A temporary endpoint must not leave a route behind in the local store.
+    internal void TrimProxyProviders()
+    {
+        if (ProxyProviders.Count == 0) return;
+        var keep = new HashSet<string>(ModelCatalog.All.Where(p => p.Id != "custom").Select(p => p.Id));
+        foreach (var model in Choices()) keep.Add(ModelCatalog.ProxyKey(model.Url));
+        if (!string.IsNullOrEmpty(Url)) keep.Add(ModelCatalog.ProxyKey(Url));
+        ProxyProviders.RemoveAll(key => string.IsNullOrEmpty(key) || !keep.Contains(key));
+    }
     // Keep the active connection in its original fields for existing installations.
     // Only inactive saved choices are stored here. A temporary choice stays in memory.
     public List<SavedModel> SavedModels = new List<SavedModel>();
@@ -203,7 +240,8 @@ sealed class Preferences
         Key = Key,
         Mode = Mode,
         Responses = Responses,
-        Directions = Directions
+        Directions = Directions,
+        UseSystemProxy = UsesSystemProxy(Url)
     };
     public Preferences Copy() => new Preferences
     {
@@ -220,6 +258,7 @@ sealed class Preferences
         VoiceWarmSeconds = VoiceWarmSeconds,
         OneReview = OneReview,
         Rounds = Rounds,
+        ListeningBudget = ListeningBudget,
         Directions = Directions,
         FastModel = FastModel,
         ChooseFastModel = ChooseFastModel,
@@ -237,6 +276,7 @@ sealed class Preferences
         SpeechRate = SpeechRate,
         SpeechVolume = SpeechVolume,
         Recipes = Recipes?.ToList(),
+        ProxyProviders = ProxyProviders?.ToList(),
         SavedModels = SavedModels?.Select(item => item?.Copy()).ToList(),
         AskForKey = AskForKey,
         ConnectionId = ConnectionId,
@@ -372,6 +412,7 @@ sealed class LocalStore
         }
         if (!p.Remember)
             p.Key = "";
+        p.TrimProxyProviders();
     }
 
     static void Validate(Preferences p)
@@ -384,8 +425,14 @@ sealed class LocalStore
             if (entry == null || !entry.WellFormed() || p.SavedModels.Take(i).Any(entry.Same))
                 throw new InvalidDataException("本机模型记录无效。");
         }
+        if (p.ProxyProviders == null || p.ProxyProviders.Count > Preferences.ModelLimit + ModelCatalog.All.Length ||
+            p.ProxyProviders.Any(key => string.IsNullOrEmpty(key) || key.Length > 64) ||
+            p.ProxyProviders.Distinct().Count() != p.ProxyProviders.Count)
+            throw new InvalidDataException("模型服务代理设置无效。");
         if (p.Recipes == null)
             throw new InvalidDataException("任务库格式无效。");
+        if (Array.IndexOf(Preferences.ListeningBudgets, p.ListeningBudget) < 0)
+            throw new InvalidDataException("持续对话的请求上限无效。");
         if (!StreamingVoice.ValidRetention(p.VoiceWarmSeconds))
             throw new InvalidDataException("增强语音保温时间无效。");
         if (p.Pace < 0 || p.Pace > 2 || p.CaptionTone < 0 || p.CaptionTone > 3 ||

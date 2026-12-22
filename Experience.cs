@@ -60,7 +60,7 @@ sealed partial class PanelUI : ITrayPanel
         foreach (var panel in desks.ToArray())
         {
             panel.CancelVoice();
-            if (panel.room != null || panel.grant != null || panel.priorTurn != null || panel.working || panel.flow != null || panel.liveCancel != null || panel.liveAuthorizing || panel.drawing != null || panel.selecting)
+            if (panel.room != null || panel.priorTurn != null || panel.working || panel.flow != null || panel.liveCancel != null || panel.liveAuthorizing || panel.drawing != null || panel.selecting)
                 panel.Stop("已停止后续操作，已送达的动作请先核对。");
             else
                 _ = panel.speaker.StopAsync();
@@ -170,7 +170,7 @@ sealed partial class PanelUI : ITrayPanel
     {
         bool open = W.IsVisible && W.WindowState != WindowState.Minimized;
         bool free = room == null && !working && voiceCancel == null && flow == null && liveCancel == null && !InSheet && !selecting;
-        return new TrayPanelState(open, !InSheet && !selecting, !free || drawing != null || grant != null || priorTurn != null, free, free);
+        return new TrayPanelState(open, !InSheet && !selecting, !free || drawing != null || priorTurn != null, free, free);
     }
     void ITrayPanel.SetTrayOpen(bool open)
     {
@@ -178,7 +178,7 @@ sealed partial class PanelUI : ITrayPanel
             RevealPanel();
         else
         {
-            if (observing || liveCancel != null || working || room != null || grant != null)
+            if (observing || liveCancel != null || working || room != null)
                 Stop("已暂停任务，重新打开后请核对。");
             InterruptTalk(VoiceFlowEnd.Cancelled);
             StopTalkReplay();
@@ -197,7 +197,7 @@ sealed partial class PanelUI : ITrayPanel
     {
         BeginSheet("反馈问题", "知道了", Dismiss);
         Visible("Decline", false);
-        Line("RCEasyControl    1.1.0", true);
+        Line("RCEasyControl    1.2.0", true);
         Line("请附 Windows 版本、目标应用、复现步骤和错误提示。提交前去掉账号、密钥和敏感窗口内容。");
         Field("问题反馈地址", "https://github.com/RulerCor/RCEasyControl/issues").IsReadOnly = true;
     }

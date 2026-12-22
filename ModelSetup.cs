@@ -78,7 +78,6 @@ sealed partial class PanelUI
     {
         ClearCompanionContext();
         ClearFollowup();
-        ForgetRunGrant();
         EndReplySession();
         ResetGuideBindings();
         HideResult();
@@ -136,6 +135,7 @@ sealed partial class PanelUI
         models.SetResourceReference(Control.BackgroundProperty, "Tint");
         var speed = new ComboBox { Height = fieldHeight };
         var remember = new ComboBox { Height = fieldHeight };
+        CheckBox systemProxy = null;
         var customModel = new TextBox { Height = fieldHeight, MaxLength = 180 };
         var address = new TextBox { Height = fieldHeight, MaxLength = 2048 };
         var workspace = new TextBox { Height = fieldHeight, MaxLength = 63 };
@@ -158,19 +158,7 @@ sealed partial class PanelUI
             var service = Service();
             if (service.Id == "qwen") return ModelCatalog.WorkspaceEndpoint(workspace.Text);
             if (service.Id != "custom") return service.Endpoint;
-            string url = address.Text.Trim();
-            var currentAddress = Planner.Endpoint(new ModelOptions { Url = url, Key = secret.Password });
-            var path = currentAddress.AbsolutePath.TrimEnd('/');
-            bool route = protocol.SelectedIndex == 1;
-            if (path.EndsWith("/responses", StringComparison.Ordinal) || path.EndsWith("/chat/completions", StringComparison.Ordinal))
-            {
-                RequireSetting(route == path.EndsWith("/responses", StringComparison.Ordinal), "所选协议和地址不匹配，请检查地址结尾。");
-                return url;
-            }
-            // Preserve custom deployment paths. Append a verb only to an apparent base URL.
-            if (path.Length == 0 || path.EndsWith("/v1", StringComparison.Ordinal))
-                return url.TrimEnd('/') + (route ? "/responses" : "/chat/completions");
-            return url;
+            return ModelCatalog.CustomEndpoint(address.Text, protocol.SelectedIndex == 1, secret.Password);
         }
         string SelectedModel() => (models.SelectedItem as Preset)?.Id ?? customModel.Text.Trim();
         string SelectedMode() => (speed.SelectedItem as Preset)?.Id ?? "";
@@ -207,10 +195,13 @@ sealed partial class PanelUI
         void CloseWith(Preferences updated, string message)
         {
             // Choosing session-only should not create a preferences folder on first run.
-            if (updated.SaveModel || prefs.SaveModel || prefs.Choices().Count > 0) store.Save(updated);
+            updated.TrimProxyProviders();
+            bool persist = updated.SaveModel || prefs.SaveModel || prefs.Choices().Count > 0;
+            if (persist) store.Save(updated);
             var prior = prefs;
             prefs = updated;
             RevokeRemovedModels(prior, updated);
+            if (persist) ApplyRouteChanges(prior, updated);
             ResetModelContext();
             Dismiss();
             Status(message);
@@ -274,6 +265,7 @@ sealed partial class PanelUI
                 RequireSetting(!prefs.ContainsSavedKey(next.Options().Model) && !prefs.ContainsSavedKey(next.Url),
                     "请将密钥只填在专用框里。");
                 CheckModel(next.Options());
+                next.SetSystemProxy(next.Url, systemProxy.IsChecked == true);
                 next.RememberChoice(prefs);
                 CloseWith(next, next.Remember ? "模型和密钥已在本机加密保存。" :
                     next.SaveModel ? "已保存模型选择，密钥只在本次使用。" : "本次模型已选好。发送任务时才连接服务。");
@@ -471,6 +463,8 @@ sealed partial class PanelUI
         actions.Children.Add(optionsButton);
         var optionsPanel = new StackPanel();
         Body.Children.Add(optionsPanel);
+        systemProxy = ConsumerCheck(optionsPanel, "此服务商使用系统代理", "ModelSystemProxy", false);
+        systemProxy.ToolTip = "同一服务商的其他模型也会使用 Windows 系统代理。可在设置中分别选择。";
         Pair(optionsPanel, "保存方式", remember);
         var retentionText = new TextBlock
         {
@@ -493,10 +487,10 @@ sealed partial class PanelUI
             Show(optionsPanel, expanded);
             UpdateOptionalRows();
             string retention = remember.SelectedIndex == 2 ? "加密保存密钥" : remember.SelectedIndex == 0 ? "仅本次" : "仅记住模型";
-            var title = first ? "更多选项" : "保存选项";
+            var title = "更多选项" + (systemProxy.IsChecked == true ? " · 系统代理" : "");
             optionsButton.Content = (expanded ? "▾" : "▸") + "  " + title + (first && remember.SelectedIndex == 2 ? "" : " · " + retention);
             Tag(optionsButton, "SetupOptions", (expanded ? "收起" : "展开") + title + "，" + retention);
-            optionsButton.ToolTip = first ? "获取服务端模型、选择可用的速度和保存方式" : "选择保存方式";
+            optionsButton.ToolTip = "系统代理、保存方式和可用的响应速度";
         }
         optionsButton.Click += (s, e) =>
         {
@@ -576,25 +570,42 @@ sealed partial class PanelUI
         void ShowRecipient()
         {
             var url = EndpointForMode();
-            const string permission = "窗口内容需另行授权。";
+            const string sharing = "按需读取目标窗口的控件、画面和文字。";
             targetText.ToolTip = null;
             if (url.Length == 0)
             {
                 string guidance = Service().Id == "qwen" ? "请填写百炼北京业务空间 ID，API 密钥可在阿里云控制台获取。" :
-                    "请填写兼容接口的完整地址或 /v1 地址。本机回环地址可使用 HTTP。";
-                targetText.Text = guidance + "\n发送时，输入的文字会交给你选的模型服务。" + permission;
+                    "可填 HTTP 或 HTTPS 地址，例如 http://主机:端口/v1。";
+                targetText.Text = guidance + "\n模型会收到你的要求和相关窗口内容。";
             }
             else
             {
                 var endpoint = new Uri(url);
-                string fee = endpoint.IsLoopback ? "" : "费用以服务商费率为准。";
-                string keyScope = secret.Visibility == Visibility.Visible ? "密钥只发给该地址。" : "";
-                targetText.Text = "发送时，输入的文字会发给你选的模型（" + endpoint.Authority + "）。\n" +
-                    permission + keyScope + fee;
+                string fee = endpoint.IsLoopback ? "" : endpoint.Scheme == Uri.UriSchemeHttp
+                    ? "HTTP 明文传输，请使用可信网络。" : "费用以服务商费率为准。";
+                string keyScope = secret.Visibility == Visibility.Visible && endpoint.Scheme == Uri.UriSchemeHttps ? "密钥只发给该地址。" : "";
+                targetText.Text = "要求和语音转写会发给 " + endpoint.Authority + "。模型" +
+                    sharing + "\n" + keyScope + fee;
                 targetText.ToolTip = endpoint.GetLeftPart(UriPartial.Authority);
             }
             reload.ToolTip = Service().CanList ? "仅请求此服务的模型列表，附当前密钥，不含任务和窗口数据。" : "";
         }
+        void LoadRoute()
+        {
+            string url = Service().Id == "custom" ? EndpointForMode() : Service().Endpoint;
+            systemProxy.IsEnabled = url.Length > 0;
+            systemProxy.IsChecked = systemProxy.IsEnabled && editing.UsesSystemProxy(url);
+            UpdateOptionsMenu(optionsPanel.Visibility == Visibility.Visible);
+        }
+        systemProxy.Click += (s, e) =>
+        {
+            CancelRequest();
+            Show(warning, false);
+            string url = Service().Id == "custom" ? EndpointForMode() : Service().Endpoint;
+            if (url.Length > 0) editing.SetSystemProxy(url, systemProxy.IsChecked == true);
+            UpdateOptionsMenu(optionsPanel.Visibility == Visibility.Visible);
+            ShowRecipient();
+        };
         void ChangeService()
         {
             changing = true;
@@ -621,6 +632,7 @@ sealed partial class PanelUI
             ShowRecipient();
             Rebuild(item.Models, initial ? existing.Model : "", initial ? existing.Mode : "");
             OfferRetention(requiresSecret);
+            LoadRoute();
             changing = false;
             initial = false;
         }
@@ -635,6 +647,7 @@ sealed partial class PanelUI
             Show(warning,false);
             ShowRecipient();
             Rebuild(Service().Models, "", "");
+            LoadRoute();
         }
         providers.SelectionChanged += (s, e) => { if (providers.SelectedIndex >= 0) ChangeService(); };
         address.TextChanged += (s, e) =>
@@ -701,11 +714,11 @@ sealed partial class PanelUI
             warning.Visibility = Visibility.Collapsed;
             try
             {
-                var options = new ModelOptions { Url = Endpoint(), Key = secret.Password.Trim() };
+                var options = new ModelOptions { Url = Endpoint(), Key = secret.Password.Trim(), UseSystemProxy = systemProxy.IsChecked == true };
                 RequireSetting(!prefs.ContainsSavedKey(options.Url), "请将密钥只填在专用框里。");
                 var destination = Planner.Endpoint(options);
                 RequireSetting(!Service().RequiresKey || !string.IsNullOrEmpty(options.Key), "请先填写 API 密钥。");
-                targetText.Text = "正在从 " + destination.Authority + " 获取模型列表…";
+                targetText.Text = (options.UseSystemProxy ? "按系统代理设置连接 " : "正在连接 ") + destination.Authority + "…";
                 var ids = await DiscoverModels(options, local.Token);
                 if (!open || turn != generation || local.IsCancellationRequested) return;
                 RequireSetting(ids != null && ids.Length > 0, "服务没有返回模型，可以手动填写。");

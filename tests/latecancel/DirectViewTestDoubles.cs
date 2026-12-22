@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 
 internal sealed class Target
@@ -9,6 +12,7 @@ internal sealed class Target
     internal int Pid => 1;
     internal int Checks { get; private set; }
     internal Action<int> OnCheck;
+    internal Action CheckPrivacy;
 
     internal void Check()
     {
@@ -22,76 +26,67 @@ internal sealed class CaptureUnavailable : Exception
     internal CaptureUnavailable(string message) : base(message) { }
 }
 
+static class Desktop
+{
+    internal static void CheckCapture(Target target, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        target.CheckPrivacy?.Invoke();
+        target.Check();
+    }
+}
+
+static class Native
+{
+    internal static void RequireVisibleFrame(IntPtr window) { }
+}
+
 static partial class GraphicsBridge
 {
-    const uint Exact = 1, Classic = 2, Burst = 4;
-    const bool Enabled = true;
-    static readonly Lazy<TestPlugin> plugin = new Lazy<TestPlugin>();
-    static readonly TestLifetime Lifetime = new TestLifetime();
+    delegate int PreviewFn(IntPtr plane, IntPtr context);
+    delegate int WatchFn(ref Request req, uint interval, uint duration, PreviewFn callback, IntPtr context);
+    delegate int BoxWatchFn();
+    delegate int PreviewPlaneFn(IntPtr plane, uint pitch, IntPtr context);
+    delegate int WatchPlaneFn(ref Request req, IntPtr box, uint interval, uint duration, PreviewPlaneFn callback, IntPtr context);
+    static bool CanWatch => Enabled && plugin.Value.Watch != null;
 
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct Request
+    internal delegate int TestCopy(ref Plane plane, uint pitch, IntPtr context);
+    internal delegate int TestVisit(ref Request request, ref Plane plane, TestCopy copy, IntPtr context);
+    internal delegate int TestRead(ref Request request, ref Plane plane);
+
+    internal static void ArrangeReaders(TestVisit visit, TestVisit pair, TestRead read = null, bool nativeForms = false)
     {
-        public uint bytes, flags;
-        public IntPtr window;
-        public int process, maximum;
-        public IntPtr cancelled;
-        public int expectedWidth, expectedHeight, left, top, width, height;
+        var fixture = new Lazy<Plugin>(() => new Plugin
+        {
+            Features = new Info { features = 11u | (visit == null ? 0u : VisitCapability) |
+                (pair == null ? 0u : PairCapability) | (nativeForms ? NativeForms : 0u) },
+            Visit = visit == null ? null : (ref Request r, ref Plane p, BorrowFn copy, IntPtr c) => visit(ref r, ref p, copy.Invoke, c),
+            Pair = pair == null ? null : (ref Request r, ref Plane p, BorrowFn copy, IntPtr c) => pair(ref r, ref p, copy.Invoke, c),
+            Read = read == null ? null : new ReadFn(read.Invoke)
+        });
+        typeof(GraphicsBridge).GetField(nameof(plugin), BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, fixture);
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    internal struct Plane
+    internal static Task<int> ObserveFixture(int result, IntPtr offered, int callbackResult, bool strided,
+        CancellationToken token) => TryStreamWatch(() => Task.Run(() =>
     {
-        public uint bytes, route;
-        public int width, height, sourceWidth, sourceHeight;
-        public IntPtr pixels;
-        public uint setupUs, frameUs, copyUs, reserved;
-    }
-
-    internal delegate int BorrowFn(ref Plane plane, uint pitch, IntPtr context);
-    internal delegate int VisitFn(ref Request request, ref Plane plane, BorrowFn copy, IntPtr context);
-
-    sealed class TestPlugin
-    {
-        internal FeatureSet Features;
-        internal VisitFn Visit, Pair;
-    }
-
-    struct FeatureSet
-    {
-        internal uint features;
-    }
-
-    sealed class TestLifetime : IDisposable
-    {
-        internal IDisposable EnterNative() => this;
-        public void Dispose() { }
-    }
-
-    internal static void ArrangeReaders(VisitFn visit, VisitFn pair)
-    {
-        plugin.Value.Features.features = pair == null ? 64u : 192u;
-        plugin.Value.Visit = visit;
-        plugin.Value.Pair = pair;
-    }
-
-    // The fixture supplies an exact 256x2 plane and a 128x1 preview.
-    // A second source size gives the same preview size for the Pair mismatch test.
-    static bool ValidReadPlane(Plane f, bool exact, bool classic, int maximum,
-        Int32Rect region, int expectedWidth, int expectedHeight)
-    {
-        if (classic || maximum != 128 || region != Int32Rect.Empty || expectedWidth != 0 || expectedHeight != 0)
-            throw new InvalidOperationException("The test double only accepts the untrimmed fixture request.");
-        if (f.bytes != Marshal.SizeOf<Plane>() || f.pixels == IntPtr.Zero)
-            return false;
-        bool fixtureSource = f.sourceWidth == 256 && f.sourceHeight == 2;
-        if (exact)
-            return fixtureSource && f.width == 256 && f.height == 2 && f.route == 1;
-        bool otherSource = f.sourceWidth == 512 && f.sourceHeight == 4;
-        return (fixtureSource || otherSource) && f.width == 128 && f.height == 1 && f.route == 2;
-    }
-
-    static bool ValidPitch(int width, int height, uint pitch) => height > 0 && pitch == width * 4;
+        var request = new Request();
+        var watch = TrackWatch((ref Request r, uint i, uint d, PreviewFn callback, IntPtr c) =>
+        {
+            callback(offered, c);
+            return result;
+        });
+        var watchPlane = TrackWatchPlane((ref Request r, IntPtr b, uint i, uint d, PreviewPlaneFn callback, IntPtr c) =>
+        {
+            callback(offered, 0, c);
+            return result;
+        });
+        int hr = strided ? watchPlane(ref request, IntPtr.Zero, 33, 1000, (_, _, _) => callbackResult, IntPtr.Zero) :
+            watch(ref request, 33, 1000, (_, _) => callbackResult, IntPtr.Zero);
+        token.ThrowIfCancellationRequested();
+        if (hr < 0)
+            throw new CaptureUnavailable("Fixture Watch failed (0x" + hr.ToString("X8") + ").");
+    }));
 }
 
 namespace System.Windows

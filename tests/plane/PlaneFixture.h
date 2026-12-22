@@ -106,6 +106,12 @@ public:
 
     HWND Window() const { return window_; }
 
+    // Submission times for the fixture's own two cards, distinct from capture time.
+    using Stamps = std::array<Microseconds, 2>;
+    Stamps Submissions(size_t scene) const noexcept {
+        return {submitted_[scene][0].load(), submitted_[scene][1].load()};
+    }
+
     bool Owns() const {
         DWORD process{};
         return window_ && GetWindowThreadProcessId(window_, &process) == uiThread_ &&
@@ -190,7 +196,8 @@ private:
 
     bool Present(HWND window) {
         const bool ok = surfaces_[scene_][phase_].Present(window, Scenes[scene_].source);
-        if (!ok) paintFailed_ = true;
+        if (ok) submitted_[scene_][phase_] = Us(Clock::now().time_since_epoch());
+        else paintFailed_ = true;
         return ok;
     }
 
@@ -234,6 +241,7 @@ private:
     }
 
     std::array<std::array<Surface, 2>, Scenes.size()> surfaces_;
+    std::array<std::array<std::atomic<Microseconds>, 2>, Scenes.size()> submitted_{};
     std::thread thread_;
     HWND window_{};
     DWORD uiThread_{};

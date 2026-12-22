@@ -88,6 +88,32 @@ static class PhaseBench
         static extern bool SetWaitableTimer(IntPtr h, ref long due, int period, IntPtr routine, IntPtr arg, bool resume);
         [DllImport("kernel32")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
         [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h);
+        // The fixture is placed at (0,0) on the primary display. Spread the
+        // samples over one reported refresh, including virtual displays.
+        [StructLayout(LayoutKind.Explicit, Size = 220)]
+        struct DisplayMode
+        {
+            [FieldOffset(68)] internal ushort size;
+            [FieldOffset(72)] internal uint fields;
+            [FieldOffset(184)] internal uint frequency;
+        }
+        [DllImport("user32.dll", ExactSpelling = true)]
+        static extern bool EnumDisplaySettingsW(IntPtr name, int index, ref DisplayMode mode);
+
+        static int PhaseSpan()
+        {
+            if (Environment.GetEnvironmentVariable("RCE_BENCH_NO_PHASE") == "1") return 0;
+            var mode = new DisplayMode { size = (ushort)Marshal.SizeOf<DisplayMode>() };
+            if (EnumDisplaySettingsW(IntPtr.Zero, -1, ref mode) && (mode.fields & 0x00400000) != 0 &&
+                mode.frequency >= 2 && mode.frequency <= 1000)
+            {
+                Console.WriteLine("Reported primary refresh {0} Hz", mode.frequency);
+                return (int)Math.Round(1000000d / mode.frequency);
+            }
+            Console.WriteLine("Unknown display frequency, using 33333 us phase span");
+            return 33333;
+        }
+
         readonly IntPtr timer;
         readonly int[][] offsets;
         public Pace(int rounds, int workers)
@@ -95,7 +121,7 @@ static class PhaseBench
             timer = CreateWaitableTimerEx(IntPtr.Zero, null, 2, 0x100002);
             if (timer == IntPtr.Zero)
                 throw new System.ComponentModel.Win32Exception();
-            int span = Environment.GetEnvironmentVariable("RCE_BENCH_NO_PHASE") == "1" ? 0 : 33333;
+            int span = PhaseSpan();
             offsets = new int[workers][];
             for (int k = 0; k < workers; k++)
             {
@@ -292,6 +318,8 @@ static class PhaseBench
                 }
                 foreach (var key in names)
                     Console.WriteLine("{0}x{1} {2} {3} p50={4:F2} p95={5:F2} ms, {6}/{7} stale", w, h, category, key, P(samples[key], .5), P(samples[key], .95), stale[key], rounds);
+                if (stale.Values.Any(n => n != 0))
+                    throw new InvalidOperationException("A marker did not match the latest repaint. See the CSV.");
             }
             finally
             {
@@ -323,7 +351,11 @@ static class PhaseBench
             CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
             if (args.Length > 0 && args[0] == "--read")
             {
-                Task.Run(() => ReadLoop(args)).GetAwaiter().GetResult();
+                Task.Run(() =>
+                {
+                    try { ReadLoop(args); }
+                    finally { GraphicsBridge.Shutdown(); }
+                }).GetAwaiter().GetResult();
                 return 0;
             }
             if (args.Length < 5)

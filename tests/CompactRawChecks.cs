@@ -168,6 +168,25 @@ static class CompactRawChecks
 
     static void CheckPixels()
     {
+        // The snapshot must own its pixels even after releasing an eight MiB source.
+        foreach (int height in new[] { 1023, 1024, 1025 })
+        {
+            const int width = 2048, testStride = width * 4;
+            var bufferPtr = Marshal.AllocHGlobal(testStride * height);
+            ExactPixels captured;
+            try
+            {
+                Fill(bufferPtr, width, height, testStride, height);
+                captured = ExactPixels.CopyFrom(bufferPtr, testStride, width, height);
+            }
+            finally { Marshal.FreeHGlobal(bufferPtr); }
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            var stripe = new Int32Rect(0, height - 7, width, 7);
+            var target = new byte[testStride * stripe.Height];
+            captured.CopyPixels(stripe, target, testStride, 0);
+            Verify(stripe, target, testStride, 0, height);
+        }
         const int pitch = Stride + 256;
         var source = Marshal.AllocHGlobal(pitch * Height);
         ExactPixels first, second;

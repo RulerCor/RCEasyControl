@@ -13,9 +13,9 @@ static partial class GraphicsBridge
     internal static readonly CaptureLifetime Lifetime = new CaptureLifetime(Reset, work => Task.Run(work));
 
     const string FileName = "RCEasyControl.Graphics.dll";
-    const string Expected = "60408B2BEBD410DCAE29D59CACB3E49EF6012795158AC718F360A256ABB1365A";
-    const uint Exact = 1, Classic = 2, Burst = 4;
-    const uint NativeForms = 4, VisitCapability = 64, PairCapability = 128;
+    const string Expected = "E36705C3DBA7C8239E804754FB4EA63A28AC99EA0C47433A12A77B9E99697A61";
+    const uint Exact = 1, Classic = 2, Burst = 4, ScaleForm = 8;
+    const uint NativeForms = 4, VisitCapability = 64, PairCapability = 128, ScaledForms = 1024;
     const int NotImplemented = unchecked((int)0x80004001);
     const int NotSupported = unchecked((int)0x80070032);
     const int DxgiUnsupported = unchecked((int)0x887A0004);
@@ -311,7 +311,7 @@ static partial class GraphicsBridge
     // All geometry is checked before reading even the first byte. A preview
     // tile has a separate contract and cannot be used as an owned input.
     internal static bool ValidReadPlane(Plane f, bool exact, bool classic, int maximum,
-        System.Windows.Int32Rect region, int expectedWidth, int expectedHeight)
+        System.Windows.Int32Rect region, int expectedWidth, int expectedHeight, bool allowScaledForm = false)
     {
         if (f.bytes != Marshal.SizeOf<Plane>() || f.pixels == IntPtr.Zero || f.reserved != 0 ||
             f.sourceWidth < 1 || f.sourceHeight < 1 || f.sourceWidth > 16384 || f.sourceHeight > 16384 ||
@@ -328,7 +328,8 @@ static partial class GraphicsBridge
             return f.width == w && f.height == h &&
                 (crop ? f.route == 5 : f.route == 1 || f.route == 3 && classic && !exact);
         int longest = Math.Max(w, h);
-        return (crop ? f.route == 6 : f.route == 2 || f.route == 4) &&
+        return (crop ? f.route == 6 : f.route == 2 || f.route == 4 ||
+            f.route == 8 && classic && allowScaledForm && maximum <= 1440) &&
             f.width == Math.Max(1, (w * maximum + longest / 2) / longest) &&
             f.height == Math.Max(1, (h * maximum + longest / 2) / longest);
     }
@@ -362,6 +363,12 @@ static partial class GraphicsBridge
 
     static bool CanUseClassic(Plugin loaded, bool classic, bool exact, bool crop) =>
         classic && !exact && !crop && (loaded.Features.features & NativeForms) != 0;
+    static uint FormFlags(Plugin loaded, bool classic, int maximum)
+    {
+        if (!classic) return 0;
+        return maximum <= 1440 && (loaded.Features.features & ScaledForms) != 0 ? Classic | ScaleForm : Classic;
+    }
+
     internal static string Name => Enabled ? "RCG API v" + Capabilities.abi : "Windows 标准采集";
     internal static string Route(uint id)
     {
@@ -381,6 +388,8 @@ static partial class GraphicsBridge
                 return "RCG · 局部缩放";
             case 7:
                 return "RCG · 预览选区";
+            case 8:
+                return "RCG · 原生表单缩放";
             case 0:
                 return "Windows 标准采集";
             default:
@@ -423,6 +432,7 @@ static partial class GraphicsBridge
         classic = CanUseClassic(loaded, classic, exact, crop);
         target.Check();
         cancel.ThrowIfCancellationRequested();
+        var formFlags = FormFlags(loaded, classic, maximum);
         var req = new Request
         {
             bytes = (uint)Marshal.SizeOf<Request>(),
@@ -435,7 +445,7 @@ static partial class GraphicsBridge
             height = region.Height,
             expectedWidth = crop ? expectedWidth : 0,
             expectedHeight = crop ? expectedHeight : 0,
-            flags = (exact ? Exact : 0) | (classic ? Classic : 0) | (burst ? Burst : 0)
+            flags = (exact ? Exact : 0) | formFlags | (burst ? Burst : 0)
         };
         SafeWaitHandle handle = cancel.CanBeCanceled ? cancel.WaitHandle.SafeWaitHandle : null;
         bool held = false, accepted = false, owned = false;
@@ -457,7 +467,7 @@ static partial class GraphicsBridge
                 return false;
             }
             target.Check();
-            if (!ValidReadPlane(frame, exact, classic, maximum, region, expectedWidth, expectedHeight))
+            if (!ValidReadPlane(frame, exact, classic, maximum, region, expectedWidth, expectedHeight, (formFlags & ScaleForm) != 0))
                 throw InvalidFrame("Read", hr);
             cancel.ThrowIfCancellationRequested();
             accepted = true;

@@ -499,13 +499,7 @@ internal static class VoiceSourcesChecks
         using (var stop = new CancellationTokenSource())
         using (var waiting = new ManualResetEventSlim())
         using (var body = new BlockingBody(waiting))
-        using (var transport = Script((_, __) =>
-        {
-            var content = new StreamContent(body);
-            content.Headers.ContentLength = ChunkSize;
-            content.Headers.ContentRange = new ContentRangeHeaderValue(0, ChunkSize - 1, RuntimeLength);
-            return new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = content };
-        }))
+        using (var transport = Script((_, __) => Full(body)))
         {
             string destination = Path.Combine(root, "body-cancel");
             Task install = VoiceSources.InstallAsync(null, destination, null, stop.Token, transport, temp);
@@ -514,6 +508,7 @@ internal static class VoiceSourcesChecks
             bool completed = ((IAsyncResult)install).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(5));
             Require(started && completed && body.Closed && !Directory.Exists(destination),
                 "Cancellation did not interrupt an active response body.");
+            Require(transport.Calls == 1, "A full response started additional requests.");
             Expect<OperationCanceledException>(() => install.GetAwaiter().GetResult());
             CheckScratch();
         }

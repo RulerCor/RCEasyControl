@@ -766,6 +766,50 @@ void RequireCancelledBorrow(RcgVisitV2Fn borrow, const View& view, UINT flags,
     RequireClearedResult(metadata, operation);
 }
 
+void CheckScaledForms(const Api& api, const View& view, UINT features) {
+    if (!(features & RcgScaledForms)) return;
+    Require((features & (RcgScale | RcgNativeForms)) == (RcgScale | RcgNativeForms),
+        "缩放表单缺少前置能力");
+    constexpr UINT flags = RcFrameClassic | RcFrameScaleForm;
+    auto q = Request(view, flags, 160);
+    auto v1 = q.frame;
+    v1.bytes = sizeof(RcFrameRequest);
+    RejectReadWithSentinel(api.readV1, &v1, "V1 不接受 V2 的新标志");
+    auto noForm = Request(view, RcFrameScaleForm, 160);
+    RejectReadWithSentinel(api.read, &noForm, "缺少表单许可");
+    auto invalid = Request(view, flags | RcFrameExact, 160);
+    RejectReadWithSentinel(api.read, &invalid, "精确像素不能走表单缩放");
+    auto big = Request(view, flags, 1441);
+    RejectReadWithSentinel(api.read, &big, "超长预览");
+    auto crop = Region(view, Whole(view), flags, 160);
+    RejectReadWithSentinel(api.read, &crop, "源像素区域不能走表单缩放");
+
+    BYTE sentinel = 0xA5;
+    std::atomic<unsigned> callbacks{0};
+    auto meta = SentinelResult(sentinel);
+    Require(api.visit(&crop, &meta, UnexpectedPlane, &callbacks) == E_INVALIDARG &&
+        callbacks == 0, "Visit 接受了带区域的表单缩放");
+    RequireClearedResult(meta, "Visit 拒绝区域");
+    meta = SentinelResult(sentinel);
+    Require(api.pair(&invalid, &meta, UnexpectedPlane, &callbacks) == E_INVALIDARG &&
+        callbacks == 0, "Pair 接受了缩放标志");
+    RequireClearedResult(meta, "Pair 拒绝缩放");
+    Event cancel;
+    auto watch = Request(view, flags | RcFrameBurst, 160, cancel.handle);
+    Require(api.watch(&watch, 33, 100, UnexpectedPreview, &callbacks) == E_INVALIDARG &&
+        callbacks == 0, "Watch 接受了缩放标志");
+    RequireCancelledBorrow(api.visit, view, flags, "Visit 缩放表单预取消");
+    Event stopped(FALSE, TRUE);
+    auto aborted = Request(view, flags, 160, stopped.handle);
+    RejectReadWithSentinel(api.read, &aborted, "Read 缩放表单预取消");
+
+    // The fixture is a plain Win32 window. Even a host hint cannot make
+    // it eligible for a classic-form result. Expect a normal fresh capture.
+    auto normal = Read(api, view, q, Whole(view));
+    Require(normal.route == RcgScaled || normal.route == RcgDirect, "非表单没有走标准缩放");
+    PrintTiming("V2 非表单回退", normal);
+}
+
 void CancelReadsAndBorrows(const Api& api, const View& view, UINT features) {
     CheckOwner(view);
     for (const UINT flags : {UINT{RcFrameExact}, UINT{RcFrameExact | RcFrameClassic}}) {
@@ -1205,6 +1249,7 @@ int Run(unsigned idleMs, bool inputDesktop) {
     int failures = 0;
     const auto& view = fixtures.views[0];
     int targetCount = static_cast<int>(std::min(info.maxTargets, static_cast<UINT>(kTargetCount)));
+    failures += RunCase("V2 缩放表单协商、取消与非表单回退", [&] { CheckScaledForms(api, view, info.features); });
     failures += RunCase("Read V1/V2 无效请求清空已填充的输出", [&] { RejectInvalidReads(api, view); });
     failures += RunCase("Read V1/V2、Visit、Pair 预置自动重置取消事件", [&] {
         CancelReadsAndBorrows(api, view, info.features);

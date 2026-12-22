@@ -54,13 +54,14 @@ static partial class GraphicsBridge
         string entry = pair ? "Pair" : "Visit";
         t.Check();
         token.ThrowIfCancellationRequested();
+        var formFlags = FormFlags(loaded, classic, maximum);
         var request = new Request
         {
             bytes = (uint)Marshal.SizeOf<Request>(),
             window = t.H,
             process = t.Pid,
             maximum = maximum,
-            flags = (exact ? Exact : 0) | (classic ? Classic : 0) | (burst ? Burst : 0),
+            flags = (exact ? Exact : 0) | formFlags | (burst ? Burst : 0),
             left = region.X,
             top = region.Y,
             width = region.Width,
@@ -85,7 +86,7 @@ static partial class GraphicsBridge
                 bool second = ++count == 2 && pair;
                 bool full = exact && !second;
                 if (invalid || fault != null || (count != 1 && !second) ||
-                    !ValidReadPlane(f, full, classic, maximum, region, expectedWidth, expectedHeight) ||
+                    !ValidReadPlane(f, full, classic, maximum, region, expectedWidth, expectedHeight, (formFlags & ScaleForm) != 0) ||
                     !ValidPitch(w, h, pitch) ||
                     second && (observed.sourceWidth != sw || observed.sourceHeight != sh || Math.Max(sw, sh) <= maximum))
                 {

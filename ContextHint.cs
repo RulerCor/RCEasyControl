@@ -25,6 +25,7 @@ internal sealed class ContextHint
     readonly HintBorder card;
     readonly TextBlock label;
     Button hovered, anchor;
+    WeakReference<Button> returnFocus;
     Point? dismissedOverCard;
     bool reading, keyboard, pressing;
 
@@ -86,7 +87,14 @@ internal sealed class ContextHint
         {
             if (e.OriginalSource == anchor || e.OriginalSource == hovered) Dismiss();
         }), true);
-        window.Deactivated += (s, e) => Reset();
+        window.Deactivated += (s, e) =>
+        {
+            // WPF restores logical focus on activation, sometimes after Activated.
+            // Do not reopen a hint or keep a removed page alive across that switch.
+            var previous = ButtonAt(FocusManager.GetFocusedElement(window));
+            returnFocus = previous == null ? null : new WeakReference<Button>(previous);
+            Reset();
+        };
         window.IsVisibleChanged += (s, e) => { if (!window.IsVisible) Reset(); };
         window.StateChanged += (s, e) => { if (window.WindowState == WindowState.Minimized) Reset(); };
         window.Closed += (s, e) => { Reset(); window.ClearValue(OwnerProperty); };
@@ -182,6 +190,12 @@ internal sealed class ContextHint
     void FocusGained(object sender, KeyboardFocusChangedEventArgs e)
     {
         var button = ButtonAt(e.NewFocus);
+        if (returnFocus != null && e.NewFocus != window)
+        {
+            bool restored = returnFocus.TryGetTarget(out var previous) && previous == button;
+            returnFocus = null;
+            if (restored) return;
+        }
         if (button == null || button == ButtonAt(e.OldFocus) || pressing ||
             InputManager.Current.MostRecentInputDevice is MouseDevice ||
             InputManager.Current.MostRecentInputDevice is StylusDevice) return;

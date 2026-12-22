@@ -249,8 +249,15 @@ static class ContextHintChecks
             Require(other.IsActive && !window.IsActive && Shown(layer) == null,
                 "Switching the active window must dismiss and stop timers.");
             window.Activate();
+            // WPF can defer focus restoration on an inactive desktop. Restore the
+            // very same logical element before checking whether its hint reopened.
+            title.Focus();
             await Flush(window);
+            Require(window.IsActive && title.IsKeyboardFocused, "The private desktop must restore the original keyboard focus.");
             Require(Shown(layer) == null, "Window activation alone must not reopen the previous focus hint.");
+            Require(input.Focus() && input.MoveFocus(new TraversalRequest(FocusNavigationDirection.Previous)) &&
+                title.IsKeyboardFocused && Shown(layer) == (string)title.ToolTip,
+                "A new keyboard traversal after activation must show the button hint again.");
             input.Focus();
             await Flush(window);
             Pointer(title, Mouse.MouseEnterEvent);

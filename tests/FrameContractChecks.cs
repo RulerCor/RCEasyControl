@@ -57,6 +57,17 @@ static class FrameContractChecks
             p.height = 810;
             p.route = 4;
             Check(Read(p) && !Read(p, true), "direct");
+            p.route = 8;
+            bool Scaled(Plane plane, bool classic = true, bool exact = false) =>
+                GraphicsBridge.ValidReadPlane(plane, exact, classic, 1440, Int32Rect.Empty, 0, 0, true);
+            Check(!Read(p) && !Read(p, false, true) && !Scaled(p, false) && Scaled(p) && !Scaled(p, true, true),
+                "scaled form needs capability, opt-in and non-exact form");
+            Check(!GraphicsBridge.ValidReadPlane(p, false, true, 1440,
+                new Int32Rect(0, 0, 3839, 2159), 3839, 2159, true), "scaled form cannot return a crop");
+            p.height--;
+            Check(!Scaled(p), "scaled form dimensions");
+            p.height++;
+            Check(GraphicsBridge.Route(8).Contains("表单"), "scaled form diagnostic route");
             p.route = 2;
             Check(Read(p), "copied");
             p.bytes = 49;
@@ -89,6 +100,8 @@ static class FrameContractChecks
             p.route = 3;
             Check(Read(p, false, true) && !Read(p) && !Read(p, true, true), "form guard");
 
+            p.route = 8;
+            Check(!Scaled(p), "scaled form cannot report a full native plane");
             var crop = new Int32Rect(5, 7, 361, 97);
             bool Part(Plane frame, bool exact = false) =>
                 GraphicsBridge.ValidReadPlane(frame, exact, false, 128, crop, 384, 133);

@@ -431,7 +431,7 @@ History entries record requests already made, not confirmed results. Use the lat
             Native.WriteImage(image, jpeg);
             if (jpeg.Length > 3 * 1024 * 1024)
                 throw new InvalidOperationException("窗口图像过大。请关闭画面后重试。");
-            return "data:image/jpeg;base64," + Convert.ToBase64String(jpeg.GetBuffer(), 0, (int)jpeg.Length);
+            return JpegDataUrl.Create(jpeg.GetBuffer(), (int)jpeg.Length);
         }
     }
 

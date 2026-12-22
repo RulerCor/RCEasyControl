@@ -1088,7 +1088,7 @@ public sealed class RealtimeLink : IDisposable
     static object ImagePart(byte[] jpeg) => new
     {
         type = "input_image",
-        image_url = "data:image/jpeg;base64," + Convert.ToBase64String(jpeg),
+        image_url = JpegDataUrl.Create(jpeg, jpeg.Length),
         detail = "low"
     };
 
@@ -1435,12 +1435,14 @@ public sealed class RealtimeLink : IDisposable
         bool inScan = false, hasFrame = false, hasScan = false;
         while (offset < image.Length)
         {
-            if (image[offset++] != 255)
+            if (inScan)
             {
-                if (!inScan)
+                offset = Array.IndexOf(image, (byte)255, offset);
+                if (offset < 0)
                     return false;
-                continue;
             }
+            if (image[offset++] != 255)
+                return false;
             while (offset < image.Length && image[offset] == 255)
                 offset++;
             if (offset == image.Length)

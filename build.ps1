@@ -23,7 +23,7 @@ $extra=@('/target:winexe','/resource:Panel.xaml,Panel.xaml','/resource:Lesson.xa
 $files=@(Get-ChildItem -File -Filter *.cs | ForEach-Object Name)
 if($Core){
     $target="Core.dll";$extra=@('/target:library')
-    $files=@("TraceBook.cs","Desktop.cs","GraphicsBridge.cs","CaptureLifetime.cs","DirectView.cs","Vision.cs","VisualDelta.cs","ActivityJournal.cs","Ledger.cs","TargetKeys.cs","ControlLease.cs","WindowQueue.cs","Planner.cs","ModelCatalog.cs","Pointer.cs","Ocr.cs","Voice.cs","VoiceFlow.cs","Spoken.cs","StreamingVoice.cs","StreamingWorker.cs","VoicePack.cs","TargetSignals.cs","Session.cs","FollowPoint.cs","Assisted.cs","Runbook.cs","Mcp.cs")
+    $files=@("TraceBook.cs","Desktop.cs","GraphicsBridge.cs","CaptureLifetime.cs","DirectView.cs","Vision.cs","VisualDelta.cs","ActivityJournal.cs","Ledger.cs","TargetKeys.cs","ControlLease.cs","WindowQueue.cs","JpegDataUrl.cs","Planner.cs","ModelCatalog.cs","Pointer.cs","Ocr.cs","Voice.cs","VoiceFlow.cs","Spoken.cs","StreamingVoice.cs","StreamingWorker.cs","VoicePack.cs","TargetSignals.cs","Session.cs","FollowPoint.cs","Assisted.cs","Runbook.cs","Mcp.cs")
 } elseif($Tests){
     $target='Integration.exe';$extra+='/main:Integration';$files+='tests\Integration.cs'
 } elseif($TestMain){

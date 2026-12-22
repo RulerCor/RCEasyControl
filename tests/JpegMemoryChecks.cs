@@ -26,6 +26,7 @@ static class JpegMemoryChecks
             {
                 CheckSnapshots();
                 CheckLimit();
+                CheckConcurrentUrls();
                 Console.WriteLine("通过 BGRA 快照所有权、同尺寸交替、裁切、JPEG 码流和 3 MiB 上限检查。");
             }
             else if ((args.Length == 2 || args.Length == 4 && args[2] == "--csv") && args[0] == "--pairs" && int.TryParse(args[1], out int pairs) && pairs >= 20 && pairs <= 401)
@@ -69,6 +70,26 @@ static class JpegMemoryChecks
         if (jpeg.Length > MaxBytes)
             throw new InvalidOperationException("窗口图像过大。请关闭画面后重试。");
         return Prefix + Convert.ToBase64String(jpeg);
+    }
+
+    static void CheckConcurrentUrls()
+    {
+        // Each caller supplies its own data. Include a partial buffer, boundary
+        // changes for Base64 padding and a frame larger than the shared buffer.
+        var lengths = new[] { 0, 1, 2, 3, 11, 12345, 32771, 786411, 786414, 910001 };
+        System.Threading.Tasks.Parallel.For(0, lengths.Length * 3,
+            new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 6 }, i =>
+            {
+                int length = lengths[i % lengths.Length];
+                var data = new byte[length + 61];
+                new Random(97 + i).NextBytes(data);
+                var expected = Prefix + Convert.ToBase64String(data, 0, length);
+                Require(JpegDataUrl.Create(data, length) == expected, "并发编码与当前画面不一致。");
+            });
+        var sample = new byte[] { 1, 2 };
+        Require(JpegDataUrl.Create(sample, 2) == Prefix + Convert.ToBase64String(sample),
+            "大图编码后紧接的小图有残留。");
+        Console.WriteLine("通过六路并发、Base64 边界、超长画面和连续切换。");
     }
 
     static void CheckSnapshots()

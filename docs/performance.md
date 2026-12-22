@@ -1,6 +1,74 @@
 # 响应速度和资源占用 · Performance
 
-[采集实测](#120-窗口采集实测) · [读懂数据](#读懂数据) · [后台反应](#后台反应) · [图形采集](#图形采集) · [语音](#语音) · [复测](#复测) · [English](#reading-the-results)
+[采集实测](#131-窗口采集实测) · [首读](#首次读取和连续读取) · [资源与画质](#资源开销与画质) · [读懂数据](#读懂数据) · [后台反应](#后台反应) · [图形采集](#图形采集) · [语音](#语音) · [复测](#复测) · [English](#reading-the-results)
+
+## 1.3.1 窗口采集实测
+
+**适用范围。** Ryzen 7 8745HS、Radeon 780M、Windows 11 x64 版本 26300。测试开始和结束时，Windows 给出的显示模式、活动路径和信号刷新率都为 **17 Hz**，约 58.82 毫秒一次。这个数字用于安排采样时机。其他显示器和远程会话需要单独实测。
+
+**怎么读。** 每格为 **P50 / P95**，单位毫秒，越低越快。把 66 次用时从短到长排列，P50 取第 33 个值，P95 取第 63 个值。每个场景、每种实现预热 4 次，再测 66 次。各路轮换顺序，在系统报告的一个刷新周期内错开重绘。重绘前的等待和测试窗口的重绘时间均不计入。总计 1,584 次正式读窗，窗口尺寸、采集路线和本轮定位色块全部符合预期。
+
+**起点与终点。** 从程序检查目标窗口开始，直到生成预览 JPEG。每个测试窗口由程序自行绘制，包含控件、文字、细线及变化的色块。预览长边最多 1440 像素。第二类请求还要保留同一帧的原始像素供操作核对。标准采集使用本程序随附的 Windows Graphics Capture 和 Direct3D 11 实现。这项测试不计网络、推理、语音、动作和显示器上屏。
+
+| 窗口 | 请求 | Windows 标准 | RCG 1.3.0 | RCG 1.3.1 |
+| --- | --- | ---: | ---: | ---: |
+| 788 × 559 | 预览 | 54.10 / 90.91 | 17.53 / 20.79 | 17.03 / 20.97 |
+| 788 × 559 | 原图与预览 | 61.07 / 91.15 | 59.14 / 86.00 | 59.91 / 88.73 |
+| 1920 × 1080 | 预览 | 73.25 / 101.09 | 67.50 / 95.57 | 34.02 / 41.35 |
+| 1920 × 1080 | 原图与预览 | 73.29 / 101.51 | 63.46 / 94.79 | 66.53 / 94.75 |
+| 2560 × 1440 | 预览 | 75.75 / 106.68 | 65.74 / 93.60 | 67.23 / 91.52 |
+| 2560 × 1440 | 原图与预览 | 77.47 / 109.23 | 65.08 / 98.59 | 69.36 / 98.37 |
+| 3840 × 2160 | 预览 | 111.16 / 133.67 | 70.03 / 103.62 | 65.97 / 101.28 |
+| 3840 × 2160 | 原图与预览 | 89.11 / 123.63 | 75.48 / 102.38 | 69.66 / 104.83 |
+
+**1080p 预览**在这台机器上比上版节省 33.48 毫秒，P50 缩短 49.6%，P95 缩短 56.7%。仅当 Windows Forms 表单不透明、无系统边框、客户区与窗口范围一致且在尺寸限制内时，程序才能直接获取缩小的重绘结果。带系统标题栏的表单、普通网页和各类自绘应用不能直接套用该结果。超时或发现未绘制像素就回到该窗口的系统采集。[路线条件与限制](rcg-api.md)
+
+**需要原图**时，新路线不参与。1080p 同帧保留原图的 P50 比上版多 3.07 毫秒，P95 相差 0.04 毫秒。4K 的两类请求都继续等待系统帧。其预览等帧 P50 从 45.22 降至 40.46 毫秒，GPU 读回与缩放阶段从 3.65 变为 3.71 毫秒。前后两次分位数的变化会受帧到达时机影响。
+
+### 首次读取和连续读取
+
+两个版本按 ABBA 和 BAAB 轮换。在每种请求、每个版本下启动 32 个新进程，每个进程读取 4 帧。首次调用与后三次分开统计。两类请求共计 128 个进程、512 帧，全部命中对应的图案，同序号两组的 BGRA 指纹一致。计时仅涵盖 RCG 读取接口，不包括启动进程、加载 DLL、关闭目标和 JPEG 编码。系统文件缓存可能已经预热。
+
+| 请求 | 阶段 | 每版样本 | 1.3.0 P50 / P95 | 1.3.1 P50 / P95 |
+| --- | --- | ---: | ---: | ---: |
+| 960 × 544 原图 | 首次 | 32 | 126.01 / 242.38 | 122.65 / 181.36 |
+| 960 × 544 原图 | 后续 | 96 | 64.16 / 68.49 | 63.42 / 67.54 |
+| 缩至 360 × 204 | 首次 | 32 | 181.42 / 245.51 | 125.16 / 186.79 |
+| 缩至 360 × 204 | 后续 | 96 | 64.15 / 67.44 | 64.25 / 67.85 |
+
+首次读窗时，设备准备和窗口准备可以重叠。原图和预览分别做了 16 组交替对照，每项都有 14 组由新版先完成读取。后续读窗的差异小得多。各列独立排序，分阶段的 P50 或 P95 不能直接相加。
+
+### 资源开销与画质
+
+下表每格顺序均为 **标准采集 / RCG 1.3.0 / RCG 1.3.1**。CPU 时间为测试进程消耗的处理器时间均值，不包含显卡、桌面合成和所有目标进程的总开销。私有提交为测试进程在采集期间的占用，包含运行时和测试程序，不能当成引擎独占内存或助手空闲时的用量。
+
+| 窗口 | 请求 | 每次进程 CPU 用时均值（毫秒） | 进程私有提交 P95（MiB） |
+| --- | --- | ---: | ---: |
+| 788 × 559 | 预览 | 6.63 / 5.45 / 8.76 | 69.26 / 43.94 / 43.95 |
+| 788 × 559 | 原图与预览 | 9.94 / 8.05 / 9.94 | 69.21 / 71.17 / 71.07 |
+| 1920 × 1080 | 预览 | 16.81 / 10.65 / 17.05 | 112.15 / 98.23 / 61.14 |
+| 1920 × 1080 | 原图与预览 | 18.23 / 11.36 / 13.73 | 110.16 / 100.88 / 100.34 |
+| 2560 × 1440 | 预览 | 23.44 / 9.71 / 9.00 | 146.73 / 109.21 / 108.35 |
+| 2560 × 1440 | 原图与预览 | 26.28 / 16.57 / 12.78 | 146.87 / 119.36 / 133.54 |
+| 3840 × 2160 | 预览 | 41.19 / 11.36 / 13.97 | 252.94 / 96.25 / 105.51 |
+| 3840 × 2160 | 原图与预览 | 34.80 / 17.99 / 13.97 | 253.32 / 201.93 / 170.38 |
+
+1080p 重绘预览比上版多占用了约 6.40 毫秒的进程 CPU 时间，换来更短的等帧时间。系统压力、设备、电源状态和窗口本身都会影响选择。
+
+- **面积缩放。** 对 60 组尺寸与行距，独立整数面积参考共检查 58,381,160 个 BGRA 通道值。JPEG 压缩前单通道峰值误差为 1 个 8 位码值。额外注入的 900 处单像素漏绘全部被拒绝。7 种实际测试表单各重绘两轮，预览和同图案原图的面积参考逐像素一致。
+- **系统采集路线。** 15 组自建窗口尺寸各读取 8 帧，全部识别为完整的 A 或 B 画面，每一组都观察到两种序号。105 组缩放或裁切画质数据对照整数面积参考，45,119,949 个 RGB 通道值的最大绝对误差为 1。另有 240 个预览选区与整幅预览的对应区域逐字节相同。[几何验证方法](../tests/geometry/README.md)
+- **识字。** 对 4160 × 2240 自建图中的中文、数字和英文各重复 3 次，共 96 个重复字符位。RCG 整窗预览的累计编辑距离为 96，标准采集为 93。两者改用原始选区后都降至 3。编辑距离合计插入、删除和替换，数字仍可能看错。小字优先读取原始选区。
+- **并行与退出。** 两窗和六窗轮换测试共 96 批、384 次预热后的读取。每批不同窗口的请求时间区间都有重叠。重叠表示允许并发，实际耗时还受资源竞争影响。两版各 60 个短进程完成退出测试，范围包括 WPF、MCP 输入结束和显式卸载。
+
+### 本机控件交互
+
+用隔离桌面里的自建窗口测试 MCP 的标准输入输出通道，41 项检查全部通过。下面只计入预热后的调用，使用同一台电脑上的测试客户端和控件。动作测试使用测试批准回调。示例控件可以直接读取，不触发画面采集。
+
+| 调用 | 样本 | P50（毫秒） | P95（毫秒） |
+| --- | ---: | ---: | ---: |
+| 往返探测 | 30 | 0.10 | 0.33 |
+| 读取控件 | 24 | 6.29 | 8.88 |
+| 控件动作和重新读取 | 12 | 20.75 | 26.80 |
 
 ## 1.3.0 的测量范围
 
@@ -41,7 +109,7 @@
 
 先选对要测的事。普通表单可以只读取控件。任务依赖图标或排版时，再附带画面。可以等待选区画面变化，再核对出现的结果文字或目标状态。
 
-以下各表保留较早构建在这台 Windows 电脑上的测量结果，与上面的 1.2.0 实测分开比较。系统版本 10.0.26300，AMD Ryzen 7 8745HS，16 个逻辑处理器，Radeon 780M，.NET Framework 4.8.1。测量当天的显示输出为 2560 × 1440、30 Hz，每个刷新间隔约为 33.33 毫秒。4K 表示自建窗口的像素尺寸。本轮没有用高速相机或光电设备测量人手输入到显示器亮起的时间。
+以下各表保留较早构建在这台 Windows 电脑上的测量结果，与上面的 1.3.1 和 1.2.0 实测分开比较。系统版本 10.0.26300，AMD Ryzen 7 8745HS，16 个逻辑处理器，Radeon 780M，.NET Framework 4.8.1。测量当天的显示输出为 2560 × 1440、30 Hz，每个刷新间隔约为 33.33 毫秒。4K 表示自建窗口的像素尺寸。本轮没有用高速相机或光电设备测量人手输入到显示器亮起的时间。
 
 除特别说明，时间都用毫秒，以预热后的试次为准。从快到慢排序后，取样本数乘百分位向上取整的那一条，最低取第一条。200 次成功测量中，P50 取第 100 条，P95 取第 190 条，P99 取第 198 条。成功率单独计算。高分位容易受少数慢样本影响，只比较起点、终点相同的时间。分阶段中位数不能直接相加。
 
@@ -136,7 +204,7 @@
 
 ## 复测
 
-先按 [构建指南](build.md) 编译并准备与当前版本匹配的可选图形 DLL。控件、语音和浏览器可分别复测。下面使用同一程序的两个子进程交替测量。RCG 需要可信的配套模块。两条路径均会在当前桌面打开自建的非激活测试窗。
+先按 [构建指南](build.md) 编译并准备与当前版本匹配的可选图形 DLL。控件、语音和浏览器可分别复测。下面使用同一程序的两个子进程交替测量。PhaseBench 读取主显示器刷新周期，读不到有效值时按约 33.33 毫秒分布采样。RCG 需要可信的配套模块。两条路径均会在当前桌面打开自建的非激活测试窗。
 
 ```powershell
 .\build.ps1 -ManagedOnly -TestMain PhaseBench -TestSources tests/PhaseBench.cs
@@ -149,7 +217,9 @@
 
 ## Reading the results
 
-All times are in milliseconds. Sort successful samples by duration and take the nearest rank rounded up. For 200 trials, P50, P95 and P99 are samples 100, 190 and 198. Completion counts are reported separately. The 1.2.0 table covers window checks, capture and JPEG encoding on a Radeon 780M. All 720 measured images matched their target markers. A 4K preview took 94.95 ms at P50, compared with 123.95 ms for standard capture and 89.78 ms for 1.1.0. The remaining tables are historical measurements on the same machine with a 30 Hz display. The large capture fixtures are synthetic surfaces.
+The 1.3.1 comparison uses a Ryzen 7 8745HS and a Radeon 780M under Windows 11 x64. Both the display mode and the signal reported 17 Hz at the start and end of the run. Each of 24 combinations had four warm-ups and 66 timed reads. All 1,584 measured results matched the expected markers. Times cover target checks, window capture and preview JPEG encoding. For a borderless 1080p Windows Forms fixture, preview P50 / P95 fell from 67.50 / 95.57 ms to 34.02 / 41.35 ms. The new path used 6.40 ms more CPU time per read on average. Keeping the original image changed P50 from 63.46 to 66.53 ms. The separate first-call comparison measures the API alone in fresh processes. Window types, display timing and system load can change these results.
+
+All times are in milliseconds. Sort successful samples by duration and take the nearest rank rounded up. For 200 trials, P50, P95 and P99 are samples 100, 190 and 198. Completion counts are reported separately. The 1.2.0 table covers window checks, capture and JPEG encoding on a Radeon 780M. All 720 measured images matched their target markers. A 4K preview took 94.95 ms at P50, compared with 123.95 ms for standard capture and 89.78 ms for 1.1.0. The older control and graphics tables below the Chinese percentile guide reflect a previous 30 Hz session on this machine. The large capture fixtures are synthetic surfaces.
 
 The first historical table compares an in-app event, a direct write with readback, Windows UI Automation and a checked RCEasyControl task. The second historical table measures a local four-choice task, first at receipt and then at verified readback. A test callback grants approval. Human input, network requests, external inference and display scanout are outside these measurements.
 

@@ -138,6 +138,7 @@ public:
         request.frame = {sizeof(request), RcFrameBurst, fixture_.Window(), GetCurrentProcessId(), MaxSide, cancel_};
         caller_ = GetCurrentThreadId();
         startCpu_ = previousCpu_ = ProcessCpuUs();
+        before_ = fixture_.Submissions(plan.scene);
         begin = Clock::now();
         if (Strided(plan.lane)) {
             hr = api.plane(&request, Boxed(plan.lane) ? &box_ : nullptr, plan.interval, duration, Plane, this);
@@ -176,6 +177,7 @@ private:
 
     HRESULT OnCallback(const RcFrameResult* borrowed, UINT pitch) noexcept {
         const auto arrival = Clock::now();
+        const auto submitted = fixture_.Submissions(plan.scene);
         if (returned || caller_ != GetCurrentThreadId() || terminal_) {
             unexpectedCallback = true;
             return E_UNEXPECTED;
@@ -237,7 +239,21 @@ private:
         const auto copied = Clock::now();
         sample.rowCopy = Us(copied - copyBegin);
         sample.sequence = Sequence(tight, area, scene);
-        if (sample.sequence < 0) return Fail(sample.detail = "pattern_sequence");
+        if (sample.sequence < 0) {
+            // Report just the test pattern markers. Never skip a failed first frame.
+            std::fprintf(stderr, "Invalid card %s %s #%d, expected G=%d/%d, markers G/A:",
+                scene.name, Name(plan.lane), planes, Green(scene.firstSequence), Green(scene.firstSequence + 1));
+            const size_t count = size_t(area.width) * area.height;
+            const size_t center = size_t(area.height / 2) * area.width + area.width / 2;
+            for (const size_t index : std::array<size_t, 5>{0, size_t(area.width - 1), count - area.width,
+                    count - 1, center}) {
+                std::fprintf(stderr, " %d/%d", tight[index * 4 + 1], tight[index * 4 + 3]);
+            }
+            std::fprintf(stderr, " begin_us=%lld arrival_us=%lld previous_ab_us=%lld/%lld current_ab_us=%lld/%lld\n",
+                Us(begin.time_since_epoch()), Us(arrival.time_since_epoch()), before_[0], before_[1],
+                submitted[0], submitted[1]);
+            return Fail(sample.detail = "pattern_sequence");
+        }
         if (reference_ && !Compare(sample)) return Fail(sample.detail = "bgra_mismatch");
         sample.patternOk = reference_ != nullptr;
         sample.validate = Us(Clock::now() - copied);
@@ -273,6 +289,7 @@ private:
     }
 
     const Fixture& fixture_;
+    Fixture::Stamps before_{};
     const Cards* reference_;
     const RcgPreviewBox box_;
     const Scene& currentScene_;

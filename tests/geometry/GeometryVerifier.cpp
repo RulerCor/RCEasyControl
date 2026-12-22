@@ -189,7 +189,7 @@ struct Api {
 
 constexpr wchar_t FixtureClass[] = L"RcgGeometryFixture";
 constexpr UINT Change = WM_APP + 1, Finish = WM_APP + 2;
-enum Pattern : WPARAM { ShowA, ShowB, Refresh, Alternate };
+enum Pattern : WPARAM { ShowA, ShowB, Refresh, SwitchToA, SwitchToB };
 
 struct Surface {
     HDC dc = CreateCompatibleDC(nullptr);
@@ -303,16 +303,19 @@ public:
                 return 0;
             }
             case Change:
-                KillTimer(hwnd, 1);
-                if (w == Refresh || w == Alternate) {
-                    self->alternate_ = w == Alternate;
-                    return SetTimer(hwnd, 1, 53, nullptr) != 0;
+                if (self->timer_) KillTimer(hwnd, self->timer_);
+                self->timer_ = 0;
+                if (w == Refresh || w == SwitchToA || w == SwitchToB) {
+                    if (!SetTimer(hwnd, w, w == Refresh ? 53 : 20, nullptr)) return 0;
+                    self->timer_ = w;
+                    return 1;
                 }
                 self->phase_ = w == ShowB;
                 return self->Present(hwnd);
             case WM_TIMER:
-                if (w == 1) {
-                    if (self->alternate_) self->phase_ ^= 1;
+                // A queued tick from a previous mode must not change the current phase.
+                if (w && w == self->timer_) {
+                    if (w != Refresh) self->phase_ = w == SwitchToB;
                     self->Present(hwnd);
                 }
                 return 0;
@@ -363,7 +366,7 @@ private:
     Surface* surface_{}; // Used on the window thread while Ui owns it.
     DWORD thread_{};
     unsigned phase_{};
-    bool alternate_{};
+    UINT_PTR timer_{};
     std::atomic<bool> activated_{false}, paintFailed_{false};
     bool destroyed_{};
 };
@@ -778,10 +781,18 @@ void CheckPair(Case& test, Image source, int cap) {
 
 void CheckTransitions(Case& test) {
     test.where = {"tear_exact", "correctness", "pass", 0, Whole(test.size), test.size, RcgFull};
-    test.fixture.Set(Alternate);
+    // Alternate settled reads with reads started while a single phase change is pending.
+    // Hold each new phase until the next change so a slow compositor cannot alias the flips.
+    constexpr std::array<Pattern, 8> phases{
+        ShowA, SwitchToB, ShowB, SwitchToA, ShowA, SwitchToB, ShowB, SwitchToA};
     unsigned seenA{}, seenB{};
-    for (int sample = 0; sample < 8; ++sample) {
-        std::this_thread::sleep_for(39ms);
+    for (const auto phase : phases) {
+        test.Guard();
+        test.fixture.Set(phase);
+        if (phase == ShowA || phase == ShowB) {
+            test.fixture.Set(Refresh);
+            std::this_thread::sleep_for(150ms);
+        }
         const auto frame = test.Read(RcFrameExact | RcFrameBurst, Whole(test.size), 0, Route(RcgFull));
         const auto out = View(frame.result);
         const auto a = test.fixture.Card(0);

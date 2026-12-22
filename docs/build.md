@@ -82,7 +82,11 @@ $pack = Join-Path $env:LOCALAPPDATA 'RCEasyControl\Voice\zh-en-1'
 .\tests\run-readtiny.ps1 -Edge
 .\examples\test-rcg.ps1 -CurrentDesktop
 .\tests\Run-RcgApiV2Tests.ps1 -InputDesktop
+.\build.ps1 -ManagedOnly -TestMain ScaledFormChecks -TestSources tests/ScaledFormChecks.cs,tests/GraphicsChecks.cs
+.\bin\ScaledFormChecks.exe --own-windows
 ```
+
+最后两行需要 1.3.1 配套的 RCG DLL。测试只创建并采集自己的置底窗口，使用独立整数面积积分比对整幅 RGB、透明度与行距。它还验证竖窗、奇数尺寸、系统边框、4K 回退、精确原图、取消、回调与自有缓冲的一致性。若系统暂时无法按时完成绘制，生产程序会切换到系统采集。测试要求观察到预期路线，遇到回退会明确报告。
 
 原生 ABI 回归要求图形模块报告 `RcgWatchPlane`（512）并导出 `RcgWatchPlaneV2`。测试将合法输出结构的载荷字段预填为非零值，检查 Read V1/V2 遇到无效请求时的清理。每次取消用例都传入独立的预置自动重置事件，检查 Read、Visit、Pair 和各观察入口的失败结果及零回调。整窗和框选的 WatchPlane 用例使用自建窗口，检查显式字节行距、右下边界的逐行像素、非法框及宿主拒绝。
 

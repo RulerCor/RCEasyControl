@@ -22,11 +22,15 @@ $trustedSha256 = Read-Host '输入可信发行清单上的 SHA-256'
 
 `-BuildOnly` 仅编译 C++ 示例。`-Offline` 通过隔离桌面启动器运行纯内存检查，验证行距、跨度和裁切原点。两种模式均无需图形 DLL。产物位于 `bin/rcg-sdk/`。
 
-### RCEasyControl 1.3.0 的默认选择
+### RCEasyControl 1.3.1 的默认选择
 
 应用从应用目录查找 `RCEasyControl.Graphics.dll`，使用应用构建固定的摘要及其加载门槛，包括文件大小、导出、能力和采集尺寸。应用的可用路线还受内部适配策略约束。省略图形 DLL 或启动前设置 `RCEASYCONTROL_CAPTURE=standard` 可使用标准路径。装入 DLL 后应检查应用实际采用的路线，应用加载失败时可回落到标准采集。
 
 官方安装包和便携包默认优先加载 RCG。请求原图和预览遇到明确的能力或设备错误时，按条件从 Pair 切换到 Visit、Read 或同窗标准采集。故障入口或设备暂停尝试 15 秒。观察若在交付首帧前遇到支持的启动故障，面板可以改用定时同窗读取。目标身份变化、访问拒绝、数据异常与取消会中止本次交付。每次重新取帧仍校验窗口和内容保护状态。
+
+1.3.1 在第一次整窗采集时，同时准备图形设备和窗口。一起到达的整窗请求共享设备准备过程。若系统不支持并行初始化，就按原顺序重试。准备设备本身不读取窗口。读取仍使用新的取帧会话，关闭最后一个目标后释放设备。
+
+符合条件的 Windows Forms 窗口可以直接生成缩小的整窗预览。这条新增路线只处理不透明、无系统边框、窗口范围和客户区相同的表单。当前实现把源图限制在长边 2560 像素以内，总像素不超过 2048 × 1152。绘制不完整、超时或超出范围时，改用同一窗口的 Windows Graphics Capture。短期内跳过重复失败的绘制尝试。需要精确像素的点击核对、原图、源图裁剪和持续观察各自保留原路径。
 
 独立宿主按下文协商 ABI 和功能，记录加载错误、缺失导出、能力和实际路线，并自行决定降级路径。标准采集 DLL 对外提供 `Take`、`RcReleaseCapture` 和 `RcShutdownCapture`。
 
@@ -46,6 +50,7 @@ $trustedSha256 = Read-Host '输入可信发行清单上的 SHA-256'
 | `RcgPair` (128) | `RcgPairV2` 同帧原图和按需缩图 |
 | `RcgWatchBox` (256) | `RcgWatchBoxV2` 框选预览观察 |
 | `RcgWatchPlane` (512) | `RcgWatchPlaneV2` 整窗或选区观察，附实际字节行距 |
+| `RcgScaledForms` (1024) | 允许 `RcgReadV2` 和 `RcgVisitV2` 请求原生表单缩放 |
 
 `RcgInfo.maxSide` 和 `maxPixels` 是查询到的采集尺寸上限，`maxTargets` 是可保留采集资源的目标窗口数上限。宿主应据此限制尺寸和目标数，自行控制并行工作量。`RcgRequest.frame.maxSide` 是本次请求的预览长边参数，按入口的请求范围填写。实际源宽高从帧元数据取得，原图可大于请求中的预览长边。例如示例设置 `maxSide = 192`，仍要求精确读取 383 × 241 的原图。
 
@@ -64,13 +69,19 @@ $trustedSha256 = Read-Host '输入可信发行清单上的 SHA-256'
 
 单帧读取中，只有宿主确认经典原生表单及其子控件适用，并确认 `RcgNativeForms` 可用时才使用 `RcFrameClassic`。`RcFrameBurst` 用于同一有效授权的短时重复读取。上表给出示例使用的请求写法。对额外标记组合和读取入口的其他长边值，应核对 DLL 提供方公布的该入口约束。
 
+### 可选的表单预览缩放
+
+先用 `RcgQueryV2` 确认 `RcgNativeForms`、`RcgScale` 和 `RcgScaledForms`。宿主核对表单和子控件后，才能为整窗预览同时设置 `RcFrameClassic | RcFrameScaleForm`。仅支持 V2 的 Read 和 Visit，预览长边范围为 128 到 1440。缩小时可以收到路线 8、2 或 4。源图已经足够小时，仍返回路线 3 或 1。新能力缺失时省略 `RcFrameScaleForm` 即可。结构长度、已有导出与 V1 的合同均保持不变。
+
+`RcFrameScaleForm` 不得用于 `RcFrameExact`、区域读取、Pair、Watch 系列和 V1。不要将任何预览路线的坐标直接用作点击凭据。按原图尺寸还原坐标，再核对目标窗口与最新原图。
+
 ### 坐标与结果
 
 Read 和 Visit 的区域以未缩放源图左上角为原点，使用物理像素。填写正的预期源宽高及区域宽高。用减法或更宽整数检查 `left + width` 和 `top + height` 的边界，避免溢出。源图大小变化后重新取得坐标基准。控件逻辑坐标、屏幕坐标和图像显示坐标都要先转换到请求所需的像素网格。
 
 WatchBox 的矩形使用完整预览的像素坐标。先用同一 HWND、授权会话、预览长边和预览采样路线取得完整 Watch 预览，保存实际源宽高、实际预览宽高和路线。将其宽高分别填入 `RcgPreviewBox.sourceWidth/sourceHeight` 和 `previewWidth/previewHeight`，再设置该预览上的框选矩形。框选沿用完整预览的采样网格，回传路线 7、矩形大小和完整源图尺寸。源图、预览尺寸或路线基准变化后，重新取得完整预览，再生成选区。
 
-每个平面的 `width/height` 是交付尺寸，`sourceWidth/sourceHeight` 是完整源尺寸。路由 1 为整窗原图，2 为整窗缩放，3 为原生表单，4 为直接采样，5 为区域原图，6 为区域缩放，7 为框选预览。按所选入口校验路线与尺寸。Pair 第一个平面是路线 1，缩图是路线 2 或 4。WatchBox 必须是路线 7，输出宽高与选区一致。
+每个平面的 `width/height` 是交付尺寸，`sourceWidth/sourceHeight` 是完整源尺寸。路由 1 为整窗原图，2 为整窗缩放，3 为原生表单，4 为直接采样，5 为区域原图，6 为区域缩放，7 为框选预览，8 为原生表单缩放。按所选入口校验路线与尺寸。Pair 第一个平面是路线 1，缩图是路线 2 或 4。WatchBox 必须是路线 7，输出宽高与选区一致。
 
 3840 × 2160 源图的 1440 × 810 完整预览含 4,665,600 字节 BGRA8。80 × 80 框选交付 25,600 字节像素。系统仍采集整窗，读回字节数、实际显存、CPU 和延迟要分别测量。
 
@@ -180,8 +191,10 @@ V1 使用 `RcFrameReadV1` 和 `RcFrameCloseV1`。请求为 `RcFrameRequest`，`b
 
 RCG 遵循 Windows 的会话、权限和受保护内容限制。最小化、隐藏、受保护或跨桌面窗口可能无法提供帧。遮挡场景取决于目标窗口和系统合成。接口用于采集。
 
-`setupUs`、`frameUs` 和 `copyUs` 分别报告 ABI 准备、取帧和像素读回的微秒数。Read 的 `copyUs` 包含把像素拷入返回缓冲区的时间。Visit 和 Pair 还包含同步宿主回调时间。Watch 与 WatchBox 包含紧密排布，WatchPlane 计至映射就绪，三种观察均不计入后续的宿主回调。Pair 入口返回的是原图元数据，测整次调用或第二平面时另行记录相应观测值。测量首个样本时交代进程和模块何时就绪，以及区间是否包括采集资源建立。读窗到内存中预览 JPEG 的墙钟时间应注明起止点，按需要另计队列、隐私检查、宿主复制、编码、进程通信与交付。观察数据可分别报告接受帧的 ABI `copyUs`、重绘消息返回到宿主回调入口以及到独立复核完成的墙钟时间。记录构建、DLL 摘要、实际路线、输出尺寸和样本数，双平面验收则分别核对两张图。
+`setupUs`、`frameUs` 和 `copyUs` 分别报告 ABI 准备、取帧和像素读回的微秒数。Read 的 `copyUs` 包含把像素拷入返回缓冲区的时间。系统图形采集的 Visit 和 Pair 还包含同步宿主回调时间。表单路线 3 和 8 在回调前完成计时。Watch 与 WatchBox 包含紧密排布，WatchPlane 计至映射就绪，三种观察均不计入后续的宿主回调。Pair 入口返回的是原图元数据，测整次调用或第二平面时另行记录相应观测值。测量首个样本时交代进程和模块何时就绪，以及区间是否包括采集资源建立。读窗到内存中预览 JPEG 的墙钟时间应注明起止点，按需要另计队列、隐私检查、宿主复制、编码、进程通信与交付。观察数据可分别报告接受帧的 ABI `copyUs`、重绘消息返回到宿主回调入口以及到独立复核完成的墙钟时间。记录构建、DLL 摘要、实际路线、输出尺寸和样本数，双平面验收则分别核对两张图。
 
 ## English quick start
+
+For whole-window previews only, V2 Read and Visit can opt in to scaled Windows Forms by setting `RcFrameClassic | RcFrameScaleForm` after checking the form and negotiating `RcgNativeForms | RcgScale | RcgScaledForms`. Pass a maximum edge of 128–1440. The optional route 8 uses the same output dimensions as route 2. Keep the new flag clear for exact pixels, regions, Pair, Watch and V1.
 
 In PowerShell 7, build with `./examples/test-rcg.ps1 -BuildOnly` or run the isolated in-memory checks with `-Offline`. For capture, supply the x64 graphics DLL and its independently trusted `-ExpectedSha256`. Enable features using both the V2 capability bits and the required exports. Read V1/V2 transfers tightly packed BGRA8 pixels only on `S_OK`. Release those pixels once with `CoTaskMemFree`. Visit/Pair borrow rows with an explicit pitch and accept a plane only on callback `S_OK`. Commit Pair as a group after successful return and final host checks. Watch/WatchBox borrow tightly packed rows for the callback, use null planes for privacy checks, and use callback `S_FALSE` for a normal stop. WatchPlane uses the observation contract with an explicit byte pitch. A null box requests a full preview. Validate non-null rows on every callback. Initialize WinRT on capture and cleanup threads, cancel and drain all work including per-window closes, and wait for final cleanup before unloading.

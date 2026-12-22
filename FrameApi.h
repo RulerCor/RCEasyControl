@@ -7,7 +7,8 @@
 enum RcFrameFlags : unsigned {
     RcFrameExact = 1,       // Preserve all source pixels when validating pointer input.
     RcFrameClassic = 2,     // Host verified a conventional native form with supported children.
-    RcFrameBurst = 4        // Short-lived repeated reads within an active grant.
+    RcFrameBurst = 4,       // Short-lived repeated reads within an active grant.
+    RcFrameScaleForm = 8    // V2 Read/Visit only, opt into scaled classic previews (see below).
 };
 struct RcFrameRequest {
     UINT bytes, flags;
@@ -31,11 +32,11 @@ typedef void (WINAPI* RcFrameCloseV1Fn)(HWND window);
 // authorization, sensitive controls and ownership before and after every call.
 enum RcgCapability : UINT {
     RcgScale = 1, RcgCrop = 2, RcgNativeForms = 4, RcgCancel = 8, RcgPerWindow = 16, RcgWatch = 32, RcgVisit = 64, RcgPair = 128,
-    RcgWatchBox = 256, RcgWatchPlane = 512
+    RcgWatchBox = 256, RcgWatchPlane = 512, RcgScaledForms = 1024
 };
 enum RcgRoute : UINT {
     RcgFull = 1, RcgScaled = 2, RcgForm = 3, RcgDirect = 4,
-    RcgRegion = 5, RcgRegionScaled = 6, RcgPreviewTile = 7
+    RcgRegion = 5, RcgRegionScaled = 6, RcgPreviewTile = 7, RcgFormScaled = 8
 };
 struct RcgInfo {
     UINT bytes, abi, features, maxPixels, maxSide, maxTargets;
@@ -51,6 +52,10 @@ struct RcgRequest {
 // dimension d uses max(1, (d * maxSide + longest / 2) / longest) with
 // integer division. Use the dimensions returned by the API for later crops.
 typedef HRESULT (WINAPI* RcgQueryV2Fn)(RcgInfo*);
+// After negotiating RcgScaledForms, RcgNativeForms and RcgScale, a V2 host
+// may add RcFrameScaleForm to RcFrameClassic for whole-window previews at
+// 128..1440. This permits RcgFormScaled using the same dimensions as RcgScaled.
+// Never set it for exact pixels, Pair, Watch, a region or a V1 request.
 // Read V1 and V2 transfer a CoTaskMem allocation only on S_OK. Free it once
 // even if host validation later rejects the frame. A failed read leaves
 // pixels null. The rows are top-down, tightly packed, sRGB-compatible BGRA8.

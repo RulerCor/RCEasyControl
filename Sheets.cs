@@ -202,31 +202,18 @@ sealed partial class PanelUI
         var updated = store.Load(out bool failed);
         if (failed || prefs.StoreRevision == updated.StoreRevision)
             return;
-        if (prefs.SessionSelection)
-        {
-            var saved = updated.SaveModel ? updated.Copy() : null;
+        if (prefs.SessionSelection || prefs.SaveModel)
+            updated.KeepCurrentChoice(prefs);
+        else if (!updated.SaveModel)
             updated.CopyConnection(prefs);
-            updated.SessionSelection = true;
-            updated.OtherConnection = saved;
-        }
-        else if (!prefs.SaveModel && !updated.SaveModel)
-        {
-            updated.Url = prefs.Url;
-            updated.Model = prefs.Model;
-            updated.FastModel = prefs.FastModel;
-            updated.Mode = prefs.Mode;
-            updated.ChooseFastModel = prefs.ChooseFastModel;
-            updated.Key = prefs.Key;
-            updated.Responses = prefs.Responses;
-        }
-        else if (prefs.SaveModel && updated.SaveModel && !updated.Remember && !prefs.Remember &&
-            prefs.Url == updated.Url && prefs.Model == updated.Model)
-            updated.Key = prefs.Key;
+        var changed = prefs.Url != updated.Url || prefs.Responses != updated.Responses ||
+            prefs.Options().Model != updated.Options().Model || prefs.Mode != updated.Mode || prefs.Key != updated.Key;
         ApplyVoicePreferences(updated);
         prefs = updated;
         if (ConsumerMode)
         {
-            ForgetRunGrant();
+            if (changed) ResetModelContext();
+            else ForgetRunGrant();
             UpdateModelFace();
         }
     }
@@ -272,6 +259,10 @@ sealed partial class PanelUI
                     if (updated.FastModel == prefs.FastModel) updated.ChooseFastModel = false;
                 }
                 if (updated.Url.Length > 0 && updated.Model.Length > 0) CheckModel(updated.Options());
+                if (updated.Url != prefs.Url || updated.Model != prefs.Model || updated.FastModel != prefs.FastModel ||
+                    updated.ChooseFastModel != prefs.ChooseFastModel || updated.Responses != prefs.Responses ||
+                    updated.Remember != prefs.Remember || updated.SaveModel != prefs.SaveModel || updated.Key != prefs.Key)
+                    updated.RememberChoice(prefs);
                 bool wasGlobal = globalVoice;
                 Desktop.Require(SetGlobalVoice(global.IsChecked == true), "Ctrl + Alt + 空格 已被其他程序或任务窗口使用。");
                 try
@@ -316,6 +307,7 @@ sealed partial class PanelUI
         var original = endpoint.Text.Trim();
         endpoint.TextChanged += (s, e) => { if (original != endpoint.Text.Trim()) key.Password = ""; };
         responses = Flag("使用 Responses 格式", prefs.Responses);
+        responses.Click += (s, e) => key.Clear();
         saveModel = Flag("保留此接口和模型设置", prefs.SaveModel);
         remember = Flag("使用当前 Windows 账户加密保存密钥", prefs.Remember);
         remember.IsEnabled = prefs.SaveModel;

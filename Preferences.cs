@@ -13,6 +13,48 @@ sealed class Recipe
     public override string ToString() => Name;
 }
 
+// A profile contains only connection information. Window permissions, prompts,
+// pending actions, receipts and task history never travel with a saved model.
+sealed class SavedModel
+{
+    public string Url = "", Model = "", FastModel = "", Mode = "", Key = "", Id = "";
+    public bool Responses, Remember, ChooseFastModel, AskForKey;
+    internal string EffectiveModel => ChooseFastModel && !string.IsNullOrWhiteSpace(FastModel) ? FastModel : Model;
+
+    internal static SavedModel From(Preferences p) => new SavedModel
+    {
+        Id = p.ConnectionId ?? "", Url = p.Url ?? "", Model = p.Model ?? "", FastModel = p.FastModel ?? "", Mode = p.Mode ?? "",
+        Responses = p.Responses, ChooseFastModel = p.ChooseFastModel,
+        Remember = p.Remember, Key = p.Remember ? p.Key ?? "" : "",
+        AskForKey = !p.Remember && (p.AskForKey || !string.IsNullOrEmpty(p.Key))
+    };
+
+    internal SavedModel Copy() => (SavedModel)MemberwiseClone();
+    internal bool Same(SavedModel other) => other != null && Url == other.Url && Responses == other.Responses &&
+        EffectiveModel == other.EffectiveModel && Mode == other.Mode;
+    internal void Apply(Preferences p)
+    {
+        p.ConnectionId = Id;
+        p.Url = Url;
+        p.Model = Model;
+        p.FastModel = FastModel;
+        p.Mode = Mode;
+        p.ChooseFastModel = ChooseFastModel;
+        p.Responses = Responses;
+        p.Remember = Remember;
+        p.Key = Remember ? Key : "";
+        p.AskForKey = AskForKey;
+        p.SaveModel = true;
+    }
+    internal bool WellFormed() =>
+        Id != null && (Id.Length == 0 || Guid.TryParseExact(Id, "N", out _)) &&
+        Url != null && Url.Length > 0 && Url.Length <= 2048 && Model != null && Model.Length <= 180 &&
+        FastModel != null && FastModel.Length <= 180 && !string.IsNullOrWhiteSpace(EffectiveModel) &&
+        Mode != null && Mode.Length <= 40 && Key != null && Key.Length <= 4096 &&
+        (Remember || Key.Length == 0) && !(AskForKey && Remember) &&
+        !Url.Any(char.IsControl) && !EffectiveModel.Any(char.IsControl) && !Mode.Any(char.IsControl);
+}
+
 sealed class Preferences
 {
     public string Url = "", Model = "", Key = "", Language = "", Voice = "";
@@ -25,6 +67,115 @@ sealed class Preferences
     public bool ChooseFastModel, ReadStages, VoicePreview;
     public int Pace, CaptionTone, SpeechRate, SpeechVolume = 75;
     public List<Recipe> Recipes = new List<Recipe>();
+    // Keep the active connection in its original fields for existing installations.
+    // Only inactive saved choices are stored here. A temporary choice stays in memory.
+    public List<SavedModel> SavedModels = new List<SavedModel>();
+    public bool AskForKey;
+    public string ConnectionId = "";
+    // A task window can keep using its own profile when another window changes
+    // the launch default. Unrelated edits must keep the other window's default.
+    internal bool PinnedChoice;
+    internal void KeepCurrentChoice(Preferences current)
+    {
+        var stored = SavedDefault();
+        var candidate = SavedModel.From(current);
+        bool temporary = current.SessionSelection && !current.PinnedChoice;
+        var entry = Choices().FirstOrDefault(e => e.Same(candidate));
+        bool matches = entry != null && entry.Id == candidate.Id && entry.Key == candidate.Key &&
+            entry.Remember == candidate.Remember && entry.AskForKey == candidate.AskForKey;
+        if (!temporary && matches && stored != null && stored.Same(entry))
+        {
+            if (!Remember) Key = current.Key;
+            return;
+        }
+        var persisted = stored == null ? null : new Preferences();
+        if (persisted != null) stored.Apply(persisted);
+        if (temporary || matches) CopyConnection(current);
+        else ClearSelection();
+        PinnedChoice = matches && !temporary;
+        SessionSelection = !PinnedChoice;
+        OtherConnection = persisted;
+    }
+    internal bool ContainsSavedKey(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        bool Matches(string key) => !string.IsNullOrEmpty(key) && (text == key || key.Length >= 8 && text.Contains(key));
+        return Matches(Key) || Matches(OtherConnection?.Key) || SavedModels.Any(m => Matches(m.Key));
+    }
+    internal void RestoreStoredChoice()
+    {
+        if (!PinnedChoice && !(SessionSelection && !SaveModel)) return;
+        if (OtherConnection != null) CopyConnection(OtherConnection);
+        else ClearSelection();
+    }
+
+    internal const int ModelLimit = 48;
+    internal SavedModel SavedDefault()
+    {
+        var active = PinnedChoice ? OtherConnection : SaveModel ? this : SessionSelection ? OtherConnection : null;
+        if (active?.SaveModel != true || string.IsNullOrWhiteSpace(active.Url)) return null;
+        var model = SavedModel.From(active);
+        return model.WellFormed() ? model : null;
+    }
+    internal List<SavedModel> Choices()
+    {
+        var list = new List<SavedModel>();
+        var selected = SavedDefault();
+        if (selected != null) list.Add(selected);
+        foreach (var item in SavedModels)
+            if (!list.Any(existing => existing.Same(item))) list.Add(item.Copy());
+        return list;
+    }
+    internal void RememberChoice(Preferences previous)
+    {
+        PinnedChoice = false;
+        AskForKey = !Remember && !string.IsNullOrEmpty(Key);
+        var incoming = SavedModel.From(this);
+        var existing = previous.Choices().FirstOrDefault(incoming.Same);
+        ConnectionId = existing != null && !string.IsNullOrEmpty(existing.Id) &&
+            existing.Key == incoming.Key && existing.Remember == incoming.Remember && !incoming.AskForKey
+            ? existing.Id : Guid.NewGuid().ToString("N");
+        SavedModels = previous.Choices().Where(item => !incoming.Same(item)).ToList();
+        SessionSelection = !SaveModel;
+        OtherConnection = null;
+        if (SaveModel)
+        {
+            if (SavedModels.Count >= ModelLimit)
+                throw new InvalidOperationException("最多保存 48 个模型。请先移除一个不用的模型。");
+            return;
+        }
+        // Trying another model for this session must not replace the saved default.
+        // Reducing retention for the same profile removes that profile from disk.
+        var old = previous.SavedDefault();
+        if (old == null || old.Same(incoming)) return;
+        OtherConnection = new Preferences();
+        old.Apply(OtherConnection);
+        SavedModels.RemoveAll(item => old.Same(item));
+    }
+    internal void RemoveChoice(SavedModel item)
+    {
+        SavedModels.RemoveAll(other => item.Same(other));
+        if (PinnedChoice && item.Same(SavedModel.From(this)))
+        {
+            var keep = OtherConnection;
+            ClearSelection();
+            OtherConnection = keep;
+            return;
+        }
+        if (item.Same(SavedDefault()))
+        {
+            OtherConnection = null;
+            if (SaveModel && !PinnedChoice) ClearSelection();
+        }
+    }
+    internal void ClearSelection()
+    {
+        PinnedChoice = false;
+        ConnectionId = Url = Key = Model = FastModel = Mode = "";
+        Responses = Remember = ChooseFastModel = SaveModel = AskForKey = false;
+        SessionSelection = true;
+        OtherConnection = null;
+    }
     // The revision travels with the edited snapshot and is outside the persisted schema.
     internal string StoreRevision;
     // A session-only choice stays in this panel. If another instance saves a
@@ -33,12 +184,14 @@ sealed class Preferences
     internal Preferences OtherConnection;
     internal void CopyConnection(Preferences value)
     {
+        ConnectionId = value.ConnectionId;
         Url = value.Url;
         Key = value.Key;
         Model = value.Model;
         Responses = value.Responses;
         SaveModel = value.SaveModel;
         Remember = value.Remember;
+        AskForKey = value.AskForKey;
         Mode = value.Mode;
         ChooseFastModel = value.ChooseFastModel;
         FastModel = value.FastModel;
@@ -84,8 +237,12 @@ sealed class Preferences
         SpeechRate = SpeechRate,
         SpeechVolume = SpeechVolume,
         Recipes = Recipes?.ToList(),
+        SavedModels = SavedModels?.Select(item => item?.Copy()).ToList(),
+        AskForKey = AskForKey,
+        ConnectionId = ConnectionId,
+        PinnedChoice = PinnedChoice,
         SessionSelection = SessionSelection,
-        OtherConnection = OtherConnection,
+        OtherConnection = OtherConnection?.Copy(),
         StoreRevision = StoreRevision
     };
 }
@@ -152,7 +309,10 @@ sealed class LocalStore
                         p = selected.Value;
                         p.StoreRevision = Revision(selected.Blob);
                         if (main == null)
+                        {
                             p.SaveModel = false;
+                            p.SavedModels.Clear();
+                        }
                         ApplyRetention(p);
                     }
                 }
@@ -160,7 +320,7 @@ sealed class LocalStore
         catch (IOException) { failed = true; }
         catch (UnauthorizedAccessException) { failed = true; }
 
-        if (!p.SaveModel)
+        if (!p.SaveModel && p.SavedModels.Count == 0)
         {
             p.Url = Env("URL");
             p.Model = Env("MODEL");
@@ -175,7 +335,7 @@ sealed class LocalStore
         if (p == null)
             throw new ArgumentNullException(nameof(p));
         var copy = p.Copy();
-        if (p.SessionSelection && p.OtherConnection != null && !p.SaveModel) copy.CopyConnection(p.OtherConnection);
+        copy.RestoreStoredChoice();
         ApplyRetention(copy);
         byte[] blob = Encode(copy);
         string revision = Revision(blob);
@@ -206,9 +366,9 @@ sealed class LocalStore
     {
         if (!p.SaveModel)
         {
-            p.Url = p.Model = p.FastModel = p.Mode = "";
+            p.ConnectionId = p.Url = p.Model = p.FastModel = p.Mode = "";
             p.ChooseFastModel = false;
-            p.Responses = p.Remember = false;
+            p.Responses = p.Remember = p.AskForKey = false;
         }
         if (!p.Remember)
             p.Key = "";
@@ -216,7 +376,15 @@ sealed class LocalStore
 
     static void Validate(Preferences p)
     {
-        if (p?.Recipes == null)
+        if (p?.SavedModels == null || p.SavedModels.Count + (p.SaveModel ? 1 : 0) > Preferences.ModelLimit)
+            throw new InvalidDataException("本机模型列表无效。");
+        for (int i = 0; i < p.SavedModels.Count; ++i)
+        {
+            var entry = p.SavedModels[i];
+            if (entry == null || !entry.WellFormed() || p.SavedModels.Take(i).Any(entry.Same))
+                throw new InvalidDataException("本机模型记录无效。");
+        }
+        if (p.Recipes == null)
             throw new InvalidDataException("任务库格式无效。");
         if (!StreamingVoice.ValidRetention(p.VoiceWarmSeconds))
             throw new InvalidDataException("增强语音保温时间无效。");
@@ -307,11 +475,12 @@ sealed class LocalStore
             return;
         }
         var p = snapshot.Value;
-        if (!replace && !p.SaveModel && !p.Remember && !p.Responses &&
+        if (!replace && string.IsNullOrEmpty(p.ConnectionId) && p.SavedModels.Count == 0 && !p.AskForKey && !p.SaveModel && !p.Remember && !p.Responses &&
             string.IsNullOrEmpty(p.Url) && string.IsNullOrEmpty(p.Model) && string.IsNullOrEmpty(p.Key))
             return;
         // Backups preserve tasks and local preferences without retaining model credentials.
         p.SaveModel = false;
+        p.SavedModels.Clear();
         ApplyRetention(p);
         WriteAtomically(path, Encode(p));
     }

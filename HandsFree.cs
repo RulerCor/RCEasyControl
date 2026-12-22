@@ -492,7 +492,7 @@ sealed partial class PanelUI
         r.Deciding?.Cancel();
         r.Deciding = null;
         r.Tail = "";
-        if (words.Length > (typed ? 8000 : 1600) || !CompanionContext.PlainText(words, r.Model.Key))
+        if (words.Length > (typed ? 8000 : 1600) || prefs.ContainsSavedKey(words) || !CompanionContext.PlainText(words, r.Model.Key))
         {
             if (r.Holding && working) current?.Cancel();
             r.Release(false);

@@ -201,6 +201,11 @@ sealed partial class PanelUI
             Answer("已停止", "当前没有继续执行的操作。", false);
             return;
         }
+        if (!read && prefs.ContainsSavedKey(text))
+        {
+            Status("要求中含有已配置的密钥，请删去后再发送。", true);
+            return;
+        }
         if (!read && !ModelReady)
         {
             if (!practiceOnly && companion?.IsVisible == true) RevealPanel();

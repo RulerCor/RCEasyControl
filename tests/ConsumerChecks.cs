@@ -85,6 +85,8 @@ static class ConsumerChecks
     {
         [nameof(OnboardingAndProviderSettings)] = OnboardingAndProviderSettings,
         [nameof(RememberModelWithoutKey)] = RememberModelWithoutKey,
+        [nameof(SavedModelSwitching)] = SavedModelSwitching,
+        [nameof(SavedModelWindows)] = SavedModelWindows,
         [nameof(ProtocolMismatch)] = ProtocolMismatch,
         [nameof(MissingKeyFeedback)] = MissingKeyFeedback,
         [nameof(LateModelList)] = LateModelList,
@@ -288,6 +290,8 @@ static class ConsumerChecks
         Equal("ultrafast", body["service_tier"], "高价档请求字段");
         var reopened = await h.Open();
         Click(reopened, "ModelChoice");
+        CheckSavedModelRows(reopened, 1);
+        Click(reopened, "Accept");
         Equal("ultrafast", PresetId(Id<ComboBox>(reopened, "SpeedPreset").SelectedItem), "重开后的已保存费率");
         Equal(Key, Id<PasswordBox>(reopened, "ApiKey").Password, "明确加密保存后的密钥");
         h.ModelServer.Done(0);
@@ -315,6 +319,283 @@ static class ConsumerChecks
             "只记模型时，重开不得恢复进程内密钥。");
         h.ModelServer.Done(0);
     }
+    static async Task SavedModelSwitching(Harness h)
+    {
+        const string draft = "切换模型前保留的查询草稿。";
+        const string sol = "gpt-6.2-sol", astra = "gpt-6.3-astra";
+        const string flash = "deepseek-flash", pro = "deepseek-v4-pro";
+        var openAi = ModelCatalog.All.Single(p => p.Id == "openai");
+        var deepSeek = ModelCatalog.All.Single(p => p.Id == "deepseek");
+        int discoveryCalls = 0;
+
+        async Task<PanelUI> OpenPanel()
+        {
+            var opened = await h.Open();
+            opened.DiscoverModels = (options, token) =>
+            {
+                Interlocked.Increment(ref discoveryCalls);
+                return Task.FromResult(Array.Empty<string>());
+            };
+            return opened;
+        }
+
+        var panel = await OpenPanel();
+
+        async Task Reopen()
+        {
+            h.Close(panel);
+            panel = await OpenPanel();
+            Input(panel).Text = draft;
+        }
+
+        void OpenSaved(int count)
+        {
+            Click(panel, "ModelChoice");
+            CheckSavedModelRows(panel, count);
+        }
+
+        void EditSaved(int count)
+        {
+            OpenSaved(count);
+            Click(panel, "Accept");
+            Available(Id<ComboBox>(panel, "Provider"));
+        }
+
+        void DraftReturned()
+        {
+            Check(!Sheet(panel) && Input(panel).IsEnabled && Input(panel).Text == draft,
+                "完成模型操作后应关闭表单并返回原草稿。");
+            CheckModelTextPrivacy(panel);
+        }
+
+        void Save(int retention, string key)
+        {
+            var password = Id<PasswordBox>(panel, "ApiKey");
+            Available(password);
+            password.Password = key;
+            var retentionBox = Id<ComboBox>(panel, "Retention");
+            if (!retentionBox.IsVisible) Click(Id<Button>(panel, "SetupOptions"));
+            Available(retentionBox);
+            retentionBox.SelectedIndex = retention;
+            CheckModelTextPrivacy(panel);
+            Click(panel, "Accept");
+            DraftReturned();
+        }
+
+        void Speed(string mode)
+        {
+            var speed = Id<ComboBox>(panel, "SpeedPreset");
+            if (!speed.IsVisible) Click(Id<Button>(panel, "SetupOptions"));
+            SelectPreset(speed, mode);
+        }
+
+        void Stored(string endpoint, bool responses, string model, string mode, string key)
+        {
+            var saved = h.Store.Load(out bool failed);
+            Check(!failed && saved.SaveModel && saved.Url == endpoint && saved.Responses == responses &&
+                saved.Model == model && saved.Mode == mode, "已保存的当前服务、协议、模型或速度档有误。");
+            Check(saved.Remember == (key.Length > 0) && saved.Key == key, "已保存模型的密钥或保存方式有误。");
+            if (key.Length > 0)
+                Check(Named<Button>(panel, "ModelChoice").ToolTip is string hint && hint.Contains(model) &&
+                    (mode.Length == 0 || hint.Contains(ModelCatalog.ModeName(mode))), "工作区未切换至所选模型和速度档。");
+        }
+
+        void Choose(int index, ModelCatalog.Provider provider, string model, string key, string mode = "")
+        {
+            Click(Id<Button>(panel, "SavedModel" + index));
+            DraftReturned();
+            Stored(provider.Endpoint, provider.Responses, model, mode, key);
+        }
+
+        Click(panel, "Decline");
+        Input(panel).Text = draft;
+        Click(panel, "ModelChoice");
+        SelectProvider(panel, "openai");
+        SelectPreset(Id<ComboBox>(panel, "ModelPreset"), sol);
+        Speed("fast");
+        Save(2, Key);
+
+        EditSaved(1);
+        SelectPreset(Id<ComboBox>(panel, "ModelPreset"), astra);
+        Speed("");
+        Save(2, SeparateKey);
+
+        EditSaved(2);
+        SelectProvider(panel, "deepseek");
+        Check(Id<PasswordBox>(panel, "ApiKey").Password.Length == 0, "直接更换服务后必须清空密码框。");
+        SelectPreset(Id<ComboBox>(panel, "ModelPreset"), flash);
+        Speed("");
+        Save(2, Key);
+
+        OpenSaved(3);
+        Choose(2, openAi, sol, Key, "fast");
+        await Reopen();
+        DraftReturned();
+        Stored(openAi.Endpoint, openAi.Responses, sol, "fast", Key);
+        EditSaved(3);
+        Check(Id<PasswordBox>(panel, "ApiKey").Password == Key, "重开表单未恢复当前模型的密钥。");
+        Click(panel, "Decline");
+        OpenSaved(3);
+        Choose(0, openAi, sol, Key, "fast");
+
+        EditSaved(3);
+        Speed("ultrafast");
+        Save(2, SeparateKey);
+        OpenSaved(4);
+        Choose(1, openAi, sol, Key, "fast");
+
+        // Save the same provider, model and tier again from a different active tier.
+        EditSaved(4);
+        Speed("ultrafast");
+        Save(2, SeparateKey);
+        OpenSaved(4);
+        Click(Id<Button>(panel, "RemoveSavedModel1"));
+        CheckSavedModelRows(panel, 4);
+        Stored(openAi.Endpoint, openAi.Responses, sol, "ultrafast", SeparateKey);
+        Check(Input(panel).Text == draft, "首次点击移除时应保留原草稿。");
+        Click(Id<Button>(panel, "RemoveSavedModel1"));
+        if (Sheet(panel)) Click(panel, "Decline");
+        DraftReturned();
+
+        await Reopen();
+        OpenSaved(3);
+        Choose(0, openAi, sol, SeparateKey, "ultrafast");
+        OpenSaved(3);
+        Choose(1, deepSeek, flash, Key);
+        OpenSaved(3);
+        Choose(2, openAi, astra, SeparateKey);
+
+        // A saved loopback destination also detects direct HTTP calls during selection.
+        EditSaved(3);
+        FillLoopback(panel, h.ModelServer, responses: false);
+        Save(2, Key);
+        OpenSaved(4);
+        Choose(1, openAi, astra, SeparateKey);
+        OpenSaved(4);
+        Click(Id<Button>(panel, "SavedModel1"));
+        DraftReturned();
+        Stored(h.ModelServer.Base + "/v1/chat/completions", false, Model, "", Key);
+
+        OpenSaved(4);
+        Choose(2, deepSeek, flash, Key);
+        EditSaved(4);
+        SelectPreset(Id<ComboBox>(panel, "ModelPreset"), pro);
+        Speed("");
+        Save(1, SeparateKey);
+        Stored(deepSeek.Endpoint, deepSeek.Responses, pro, "", "");
+
+        await Reopen();
+        if (Sheet(panel)) Click(panel, "Decline");
+        OpenSaved(5);
+        Choose(1, deepSeek, flash, Key);
+        OpenSaved(5);
+        Click(Id<Button>(panel, "SavedModel1"));
+        Check(Sheet(panel) && Input(panel).Text == draft, "未保存密钥的云模型应保留表单和原草稿。");
+        var provider = Id<ComboBox>(panel, "Provider");
+        var modelPreset = Id<ComboBox>(panel, "ModelPreset");
+        Check((provider.SelectedItem as ModelCatalog.Provider)?.Id == deepSeek.Id &&
+            PresetId(modelPreset.SelectedItem) == pro, "等待填写密钥的表单未指向选中的已保存模型。");
+        var missingKey = Id<PasswordBox>(panel, "ApiKey");
+        Available(missingKey);
+        Check(missingKey.Password.Length == 0, "未保存密钥的云模型复用了其他条目的密钥。");
+        Available(Named<Button>(panel, "Decline"));
+        CheckModelTextPrivacy(panel);
+        Click(panel, "Decline");
+        DraftReturned();
+
+        await IdleDispatch();
+        Check(Volatile.Read(ref discoveryCalls) == 0, "打开或切换已保存模型时发起了模型发现请求。");
+        h.ModelServer.Done(0);
+    }
+
+    static async Task SavedModelWindows(Harness h)
+    {
+        string address = h.ModelServer.Base + "/v1/chat/completions";
+        var initial = new Preferences();
+        var first = new Preferences { Model = "model-one", Url = address, Key = Key, Remember = true, SaveModel = true };
+        first.RememberChoice(initial);
+        var second = first.Copy();
+        second.Model = "model-two";
+        second.Key = SeparateKey;
+        second.RememberChoice(first);
+        h.Store.Save(second);
+        var main = await h.Open();
+        var peer = await h.Open();
+        Preferences Current(PanelUI p) => (Preferences)typeof(PanelUI).GetField("prefs", Private).GetValue(p);
+        Input(main).Text = "面板甲保留的草稿";
+        Input(peer).Text = "面板乙保留的草稿";
+        Click(main, "ModelChoice");
+        Click(Id<Button>(main, "SavedModel1"));
+        Check(Current(main).Key == Key && Current(peer).Key == SeparateKey, "切换改变了另一个面板的模型。");
+        Click(peer, "ModelChoice");
+        CheckSavedModelRows(peer, 2);
+        Check(Current(peer).Model == "model-two" && Current(peer).Key == SeparateKey, "刷新已保存列表时串用了另一个面板的模型。");
+        Click(peer, "Decline");
+        int requests = 0;
+        main.TextDecision = (model, text, recent, working, token) =>
+        {
+            requests++;
+            throw new InvalidOperationException("密钥进入了模型请求。");
+        };
+        Input(main).Text = "不应提交 " + SeparateKey;
+        Check(Current(main).ContainsSavedKey(Input(main).Text), "未识别另一连接的密钥。");
+        Click(main, "Run");
+        await IdleDispatch();
+        Check(requests == 0 && Input(main).Text.EndsWith(SeparateKey), "旧连接的密钥被提交或被静默改写。");
+        Input(main).Text = "面板甲保留的草稿";
+        Click(main, "ModelChoice");
+        Click(Id<Button>(main, "RemoveSavedModel1"));
+        Click(Id<Button>(main, "RemoveSavedModel1"));
+        await IdleDispatch();
+        Check(Current(main).Key == Key && Current(peer).Key == "" && Current(peer).Model == "",
+            "删除后仍有并行窗口持有被移除项，或当前连接被错误清除。");
+        Check(Input(main).Text == "面板甲保留的草稿" && Input(peer).Text == "面板乙保留的草稿", "删除模型不应清空并行草稿。");
+        var persisted = h.Store.Load(out bool failed);
+        Check(!failed && persisted.Choices().Single().Key == Key, "删除没有清除保存的密钥。");
+        Click(peer, "ModelChoice");
+        CheckSavedModelRows(peer, 1);
+        Click(Id<Button>(peer, "SavedModel0"));
+        Check(Current(peer).Key == Key && Current(peer).Model == "model-one", "移除后应允许重新选择其他模型。");
+        h.ModelServer.Done(0);
+    }
+
+    static void CheckSavedModelRows(PanelUI panel, int count)
+    {
+        Check(Sheet(panel), "应能打开已保存的模型。");
+        Check(!Visuals(Named<StackPanel>(panel, "SheetBody")).OfType<PasswordBox>().Any(), "快速切换页不得装载密钥框。");
+        panel.W.UpdateLayout();
+        var ids = Visuals(Named<StackPanel>(panel, "SheetBody")).OfType<Button>().Where(b => b.IsVisible)
+            .Select(AutomationProperties.GetAutomationId).ToArray();
+        IEnumerable<string> IndexedButtons(string prefix) => ids.Where(id => !string.IsNullOrEmpty(id) &&
+            id.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(id.Substring(prefix.Length), out _));
+
+        var indexes = Enumerable.Range(0, count).Select(i => i.ToString(CultureInfo.InvariantCulture)).ToArray();
+        Check(IndexedButtons("SavedModel").SequenceEqual(indexes.Select(i => "SavedModel" + i)),
+            "已保存模型按钮的数量或顺序有误，预期 " + count.ToString(CultureInfo.InvariantCulture) + " 项。");
+        var removeButtons = IndexedButtons("RemoveSavedModel").ToArray();
+        Check(removeButtons.Length == count && indexes.All(i => removeButtons.Contains("RemoveSavedModel" + i)),
+            "移除按钮与已保存模型未一一对应。");
+        CheckModelTextPrivacy(panel);
+    }
+
+    static void CheckModelTextPrivacy(PanelUI panel)
+    {
+        void CheckText(string text) => Check(text == null || !text.Contains(Key) && !text.Contains(SeparateKey),
+            "模型设置在列表、普通文本或无障碍描述中显示了模拟密钥。");
+
+        panel.W.UpdateLayout();
+        foreach (var element in Visuals(panel.W).OfType<FrameworkElement>())
+        {
+            CheckText((element as TextBlock)?.Text);
+            CheckText((element as TextBox)?.Text);
+            CheckText((element as ContentControl)?.Content as string);
+            CheckText(element.ToolTip as string);
+            CheckText((element.ToolTip as ToolTip)?.Content as string);
+            CheckText(AutomationProperties.GetName(element));
+            CheckText(AutomationProperties.GetHelpText(element));
+        }
+    }
+
     static async Task ProtocolMismatch(Harness h)
     {
         var panel = await h.Open();
@@ -902,6 +1183,12 @@ static class ConsumerChecks
             panel.W.Show();
             await Wait(() => panel.W.IsLoaded, "ConsumerMode 主窗口未载入");
             return panel;
+        }
+
+        internal void Close(PanelUI panel)
+        {
+            panel.W.Close();
+            panels.Remove(panel);
         }
 
         internal async Task<PanelUI> OpenLoopback(bool responses)

@@ -46,7 +46,10 @@ sealed partial class PanelUI
         if (ConsumerMode)
         {
             // Session-only credentials follow an explicit new workspace, never a grant.
-            other.prefs = prefs.Copy();
+            if (other.prefs.StoreRevision == prefs.StoreRevision)
+                other.prefs = prefs.Copy();
+            else if (prefs.SaveModel || prefs.SessionSelection)
+                other.prefs.KeepCurrentChoice(prefs);
             other.UpdateModelFace();
         }
         // A new task never silently inherits a grant or permission to execute.

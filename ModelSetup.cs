@@ -24,6 +24,7 @@ sealed partial class PanelUI
     {
         get
         {
+            if (prefs.AskForKey && string.IsNullOrEmpty(prefs.Key)) return false;
             try { CheckModel(prefs.Options()); return true; }
             catch (InvalidOperationException) { return false; }
         }
@@ -41,12 +42,87 @@ sealed partial class PanelUI
         ModelCatalog.ApplyMode(new Dictionary<string, object>(), endpoint, options.Model, options.Mode,
             options.Responses || endpoint.AbsolutePath.TrimEnd('/').EndsWith("/responses", StringComparison.OrdinalIgnoreCase));
     }
+    static string SavedCaption(SavedModel item)
+    {
+        // Show the exact destination for custom routes, without credentials.
+        var provider = ModelCatalog.Identify(item.Url);
+        string model = item.EffectiveModel;
+        if (!Planner.IsModelId(model) || Planner.ContainsModelKey(model, item.Key))
+            return "请重新配置模型";
+        string service = provider.Name;
+        if (provider.Id == "custom" || provider.Id == "qwen" ||
+            !string.Equals(provider.Endpoint, item.Url, StringComparison.Ordinal))
+        {
+            try
+            {
+                var uri = Planner.Endpoint(new ModelOptions { Url = item.Url, Key = item.Key });
+                service = uri.Authority;
+                if (provider.Id != "qwen")
+                {
+                    var path = uri.AbsolutePath.TrimEnd('/');
+                    foreach (string route in new[] { "/chat/completions", "/responses" })
+                        if (path.EndsWith(route, StringComparison.Ordinal)) path = path.Substring(0, path.Length - route.Length);
+                    if (path != "/v1") service += path;
+                    service += item.Responses ? " · Responses" : " · Chat";
+                }
+            }
+            catch { return "请重新配置模型"; }
+        }
+        string mode = string.IsNullOrEmpty(item.Mode) ? "" : " · " + ModelCatalog.ModeName(item.Mode);
+        if (item.Mode == "fast" || item.Mode == "ultrafast") mode += "（加价）";
+        var label = ModelCatalog.ModelName(model);
+        if (label.StartsWith(service + " ", StringComparison.OrdinalIgnoreCase)) label = label.Substring(service.Length + 1);
+        return service + "   " + label + mode;
+    }
+    void ResetModelContext()
+    {
+        ClearCompanionContext();
+        ClearFollowup();
+        ForgetRunGrant();
+        EndReplySession();
+        ResetGuideBindings();
+        HideResult();
+    }
+    void RevokeRemovedModels(Preferences before, Preferences after)
+    {
+        var keep = after.Choices();
+        var removed = before.Choices().Where(a => !keep.Any(b => b.Same(a) &&
+            a.Id == b.Id && a.Key == b.Key && a.Remember == b.Remember)).ToList();
+        if (removed.Count == 0) return;
+        foreach (var panel in desks.ToArray())
+        {
+            if (panel == this || panel.store != store || !panel.ConsumerMode || panel.closingPanel) continue;
+            var active = SavedModel.From(panel.prefs);
+            if (!panel.prefs.SaveModel || !removed.Any(a => a.Same(active) && a.Id == active.Id)) continue;
+            panel.Stop("此模型已在另一个任务窗口移除或更换。");
+            panel.prefs.ClearSelection();
+            panel.RefreshPreferences();
+            panel.ResetModelContext();
+            panel.UpdateModelFace();
+            panel.RefreshCompanion();
+        }
+    }
     void OpenModelSetup() => ConfigureModel(false);
-    void ConfigureModel(bool first)
+    void ConfigureModel(bool first) => EditModel(first, null);
+    void EditModel(bool first, SavedModel fill, bool showForm = false)
     {
         if (!ConsumerMode || InSheet || working || recording != null || selecting) return;
+        if (room != null || liveCancel != null || flow != null || voiceCancel != null)
+        {
+            Status("请先结束对话或收音，再切换模型。");
+            return;
+        }
         RefreshPreferences();
-        var existing = prefs.Options();
+        var choices = prefs.Choices();
+        bool quick = !showForm && fill == null && choices.Count != 0 && (!first || !prefs.SaveModel);
+        var editing = prefs.Copy();
+        if (fill != null)
+        {
+            var saved = prefs.Choices().FirstOrDefault(m => m.Same(fill) && m.Id == fill.Id);
+            if (saved == null) { Status("此模型已更改，请重新选择。"); return; }
+            saved.Apply(editing);
+        }
+        var existing = editing.Options();
         var selected = string.IsNullOrWhiteSpace(existing.Url) ? ModelCatalog.All[0] : ModelCatalog.Identify(existing.Url);
         // A previously configured non-canonical route is never silently rewritten.
         if (selected.Id != "custom" && selected.Id != "qwen" && !string.IsNullOrWhiteSpace(existing.Url) &&
@@ -131,12 +207,11 @@ sealed partial class PanelUI
         void CloseWith(Preferences updated, string message)
         {
             // Choosing session-only should not create a preferences folder on first run.
-            if (updated.SaveModel || prefs.SaveModel) store.Save(updated);
+            if (updated.SaveModel || prefs.SaveModel || prefs.Choices().Count > 0) store.Save(updated);
+            var prior = prefs;
             prefs = updated;
-            ClearCompanionContext();
-            ClearFollowup();
-            ForgetRunGrant();
-            HideResult();
+            RevokeRemovedModels(prior, updated);
+            ResetModelContext();
             Dismiss();
             Status(message);
             UpdateModelFace();
@@ -169,6 +244,12 @@ sealed partial class PanelUI
         void Accept()
         {
             if (request != null || !open) return;
+            if (quick)
+            {
+                Dismiss();
+                EditModel(first, null, true);
+                return;
+            }
             try
             {
                 var next = prefs.Copy();
@@ -178,20 +259,31 @@ sealed partial class PanelUI
                 next.Responses = Service().Id == "custom" ? protocol.SelectedIndex == 1 : Service().Responses;
                 next.FastModel = "";
                 next.ChooseFastModel = false;
+                if (next.Model == existing.Model && next.Url == existing.Url && next.Responses == existing.Responses)
+                {
+                    next.Model = editing.Model;
+                    next.FastModel = editing.FastModel;
+                    next.ChooseFastModel = editing.ChooseFastModel;
+                }
                 next.Mode = SelectedMode();
                 next.SaveModel = remember.SelectedIndex >= 1;
                 next.Remember = remember.SelectedIndex == 2 && next.Key.Length > 0;
-                next.SessionSelection = !next.SaveModel;
-                if (next.SaveModel) next.OtherConnection = null;
+                if (editing.AskForKey && next.Url == existing.Url && next.Responses == existing.Responses &&
+                    next.Options().Model == existing.Model && next.Mode == existing.Mode)
+                    RequireSetting(next.Key.Length != 0, "请填写这个模型的 API 密钥。");
+                RequireSetting(!prefs.ContainsSavedKey(next.Options().Model) && !prefs.ContainsSavedKey(next.Url),
+                    "请将密钥只填在专用框里。");
                 CheckModel(next.Options());
+                next.RememberChoice(prefs);
                 CloseWith(next, next.Remember ? "模型和密钥已在本机加密保存。" :
                     next.SaveModel ? "已保存模型选择，密钥只在本次使用。" : "本次模型已选好。发送任务时才连接服务。");
             }
             catch (Exception e) { Warn(e is InvalidOperationException ? e.Message : "无法保存，请检查本机的配置目录。"); }
         }
-        BeginSheet(first ? "连接模型" : "模型与速度", first ? "完成设置" : "使用这个模型", Accept, Closed);
+        BeginSheet(quick ? "切换模型" : first ? "连接模型" : "模型与速度",
+            quick ? "添加或编辑模型" : first ? "完成设置" : "使用这个模型", Accept, Closed);
         B("Decline").Content = first ? "稍后设置" : "取消";
-        if (first)
+        if (first && !quick)
         {
             Get<Grid>("Shade").SetResourceReference(Panel.BackgroundProperty, "Paper");
             Get<DockPanel>("BottomLine").Visibility = Visibility.Hidden;
@@ -199,6 +291,114 @@ sealed partial class PanelUI
             var intro = Line("连接后，直接说话或打字就能开始。");
             intro.FontSize = 16;
             intro.Margin = new Thickness(0,0,0,7);
+        }
+        SavedModel active = prefs.SaveModel ? SavedModel.From(prefs) : null;
+        if (active != null) choices = choices.OrderByDescending(active.Same).ToList();
+        void PickSaved(SavedModel entry)
+        {
+            if (!open) return;
+            CancelRequest();
+            if (entry.Same(active) && entry.Id == active.Id && !prefs.PinnedChoice && ModelReady)
+            {
+                Dismiss();
+                if (W.IsActive) input.Focus();
+                return;
+            }
+            var next = prefs.Copy();
+            entry.Apply(next);
+            if (active != null && entry.Same(active) && entry.Id == active.Id && !entry.Remember)
+                next.Key = prefs.Key;
+            try
+            {
+                if (entry.AskForKey && string.IsNullOrEmpty(next.Key)) throw new InvalidOperationException();
+                CheckModel(next.Options());
+            }
+            catch (InvalidOperationException)
+            {
+                Dismiss();
+                EditModel(first, entry);
+                return;
+            }
+            try
+            {
+                next.RememberChoice(prefs);
+                CloseWith(next, "已切换到 " + SavedCaption(entry) + "。");
+            }
+            catch (InvalidOperationException e) { Warn(e.Message); }
+            catch { Warn("暂时无法切换，请重新打开模型设置后再试。"); }
+        }
+        Button pendingRemoval = null;
+        void RemoveSaved(SavedModel entry, Button button)
+        {
+            if (!open) return;
+            CancelRequest();
+            if (pendingRemoval != button)
+            {
+                if (pendingRemoval != null) pendingRemoval.Content = "×";
+                pendingRemoval = button;
+                button.Content = "移除";
+                button.ToolTip = "再点一次移除这个模型";
+                AutomationProperties.SetName(button, "确认移除 " + SavedCaption(entry));
+                return;
+            }
+            try
+            {
+                var next = prefs.Copy();
+                next.RemoveChoice(entry);
+                CloseWith(next, "已移除这个模型。");
+            }
+            catch (InvalidOperationException e) { Warn(e.Message); }
+            catch { Warn("暂时无法移除，请重新打开模型设置后再试。"); }
+        }
+        if (quick)
+        {
+            var list = new StackPanel();
+            var modelsView = new ScrollViewer
+            {
+                Content = list, MaxHeight = Math.Max(148, Math.Min(382, W.ActualHeight - 256)), VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(0,0,0,8)
+            };
+            Tag(modelsView, "SavedModels", "已保存的模型");
+            Body.Children.Add(modelsView);
+            int index = 0;
+            foreach (var entry in choices)
+            {
+                bool currentChoice = entry.Same(active);
+                string label = SavedCaption(entry);
+                if (!currentChoice && entry.AskForKey) label += " · 需密钥";
+                if (currentChoice) label = "✓  " + label;
+                var strip = new DockPanel { Margin = new Thickness(0,1,0,1) };
+                var remove = new Button
+                {
+                    Style = (Style)W.FindResource("Ghost"), Content = "×", ToolTip = "移除这个模型",
+                    MinWidth = 40, MinHeight = 40, Padding = new Thickness(9,4,9,4), FontSize = 16
+                };
+                Tag(remove, "RemoveSavedModel" + index, "移除 " + label);
+                DockPanel.SetDock(remove, Dock.Right);
+                remove.Click += (s, e) => RemoveSaved(entry, remove);
+                strip.Children.Add(remove);
+                var button = new Button
+                {
+                    Style = (Style)W.FindResource("Ghost"), ToolTip = label, MinHeight = 42,
+                    HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(12,5,12,5),
+                    Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 15,
+                        FontWeight = currentChoice ? FontWeights.SemiBold : FontWeights.Medium }
+                };
+                if (currentChoice)
+                {
+                    button.SetResourceReference(Control.ForegroundProperty, "Link");
+                    button.SetResourceReference(Control.BackgroundProperty, "Tint");
+                }
+                Tag(button, "SavedModel" + index++, label);
+                button.Click += (s, e) => PickSaved(entry);
+                strip.Children.Add(button);
+                list.Children.Add(strip);
+            }
+            warning = Line("");
+            warning.SetResourceReference(TextBlock.ForegroundProperty, "Error");
+            AutomationProperties.SetLiveSetting(warning, AutomationLiveSetting.Polite);
+            warning.Visibility = Visibility.Collapsed;
+            return;
         }
         FrameworkElement Pair(StackPanel parent, string label, FrameworkElement item)
         {
@@ -279,7 +479,7 @@ sealed partial class PanelUI
             Margin = new Thickness(0,4,0,4)
         };
         optionsPanel.Children.Add(retentionText);
-        if (!string.IsNullOrWhiteSpace(existing.Url)) optionsPanel.Children.Add(forget);
+        if (fill == null && !string.IsNullOrWhiteSpace(existing.Url)) optionsPanel.Children.Add(forget);
         // Keep the initial connection to the provider, model and required credentials.
         // A selected billing tier and an in-flight list request must always stay visible.
         void UpdateOptionalRows()
@@ -356,11 +556,11 @@ sealed partial class PanelUI
         {
             B("Accept").Content = remember.SelectedIndex == 2 ? "加密保存并继续" : first ? "完成设置" : "使用这个模型";
             retentionText.Text = remember.SelectedIndex == 2 ?
-                "只用当前 Windows 账户加密保存。更换设置时会保留两份加密备份。" :
+                "用当前 Windows 账户加密保存。不同模型和速度档可以分别切换。" :
                 remember.SelectedIndex == 0 ? "关闭应用后，本次密钥和模型选择会清除。" :
                 "下次打开时会记得模型，密钥只在这次使用。";
-            if (prefs.Remember && remember.SelectedIndex != 2)
-                retentionText.Text = "不再从当前设置载入旧密钥。两份加密备份可能仍包含旧设置。";
+            if (editing.Remember && remember.SelectedIndex != 2)
+                retentionText.Text = "此选择只影响当前模型和速度档，其他已保存模型的密钥会保留。";
             UpdateOptionsMenu(optionsPanel.Visibility == Visibility.Visible);
         }
         void OfferRetention(bool revealKey)
@@ -368,9 +568,9 @@ sealed partial class PanelUI
             var options = new List<string> { "仅本次使用", "记住模型，不保存密钥" };
             if (revealKey) options.Add("用 Windows 加密保存模型和密钥");
             remember.ItemsSource = options;
-            remember.SelectedIndex = initial && !prefs.SaveModel && (prefs.SessionSelection || !string.IsNullOrEmpty(existing.Url)) ? 0 :
-                revealKey && (initial && prefs.Remember || !prefs.SaveModel && !prefs.SessionSelection &&
-                string.IsNullOrEmpty(existing.Url) && Service().RequiresKey && Service().Id != "custom") ? 2 : 1;
+            bool configured = initial && !string.IsNullOrEmpty(existing.Url);
+            bool optIn = configured ? editing.Remember : Service().RequiresKey && Service().Id != "custom";
+            remember.SelectedIndex = configured && !editing.SaveModel ? 0 : revealKey && optIn ? 2 : 1;
             Retention();
         }
         void ShowRecipient()
@@ -413,7 +613,7 @@ sealed partial class PanelUI
             Show(regionRow, region);
             Show(addressRow, custom);
             Show(protocolRow, custom);
-            bool requiresSecret = item.RequiresKey || custom || initial && !string.IsNullOrEmpty(existing.Key);
+            bool requiresSecret = item.RequiresKey || custom || initial && (editing.AskForKey || !string.IsNullOrEmpty(existing.Key));
             Show(secret, requiresSecret);
             Show(keyToggle, !requiresSecret);
             if (initial && string.Equals(EndpointForMode(), existing.Url, StringComparison.Ordinal) && !string.IsNullOrEmpty(existing.Url))
@@ -471,7 +671,7 @@ sealed partial class PanelUI
         {
             if (!warned)
             {
-                Warn("会清除本次连接和当前保存的模型设置。早期的加密备份可能仍包含旧密钥。环境变量不会改动。");
+                Warn("断开本窗口的模型并移除对应的保存项。其他模型和环境变量会保留。");
                 warned = true;
                 forget.Content = "确认断开";
                 return;
@@ -479,9 +679,13 @@ sealed partial class PanelUI
             try
             {
                 var next = prefs.Copy();
-                next.Url = next.Model = next.FastModel = next.Key = next.Mode = "";
-                next.ChooseFastModel = next.Responses = next.Remember = next.SaveModel = false;
-                next.SessionSelection = true;
+                if (next.SaveModel) next.RemoveChoice(SavedModel.From(next));
+                else
+                {
+                    var saved = next.OtherConnection;
+                    next.ClearSelection();
+                    next.OtherConnection = saved;
+                }
                 CloseWith(next, "已断开模型。");
             }
             catch { Warn("暂时无法更新本机的设置。"); }
@@ -498,6 +702,7 @@ sealed partial class PanelUI
             try
             {
                 var options = new ModelOptions { Url = Endpoint(), Key = secret.Password.Trim() };
+                RequireSetting(!prefs.ContainsSavedKey(options.Url), "请将密钥只填在专用框里。");
                 var destination = Planner.Endpoint(options);
                 RequireSetting(!Service().RequiresKey || !string.IsNullOrEmpty(options.Key), "请先填写 API 密钥。");
                 targetText.Text = "正在从 " + destination.Authority + " 获取模型列表…";
@@ -535,6 +740,11 @@ sealed partial class PanelUI
             }
         };
         ChangeService();
-        providers.Focus();
+        if (fill != null && secret.IsVisible)
+        {
+            secret.Focus();
+            secret.BringIntoView();
+        }
+        else providers.Focus();
     }
 }

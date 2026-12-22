@@ -20,5 +20,5 @@ Get-FileHash -LiteralPath .\RCEasyControl-1.1.0-windows-x64-portable.zip -Algori
 
 - 便携版默认关闭自动检查。在 **设置 → 软件更新** 可点 **检查更新**，也可开启 **自动检查 GitHub 稳定版**。继续用便携版时，下载并校验新版 ZIP，退出旧版后完整解压到新目录。
 - **下载并打开安装包** 会核对安装包，再打开当前用户安装程序。以后可从开始菜单启动已安装的版本。 [安装与维护](https://github.com/RulerCor/RCEasyControl/blob/v1.1.0/setup/README.md)
-- 同一 Windows 账户下，安装版和便携版共用 `%LOCALAPPDATA%\RCEasyControl` 中的设置、任务和增强语音包。移动程序文件夹时，本机仍从这里读取。用 Windows 加密的密钥绑定当前账户。
+- 同一 Windows 账户下，安装版和便携版共用 `%LOCALAPPDATA%\RCEasyControl` 中的设置、任务和增强语音包。移动程序文件夹时，本机仍从这里读取。用 Windows 加密的密钥绑定当前账户。可从 **+ → 模型** 切换已保存的连接，点 **添加或编辑模型** 可以增加服务、模型和速度档。
 - 移动或删除解压目录前，请结束任务、收音和 MCP 共享，移除指向该副本的客户端连接，再退出 RCEasyControl。 [MCP 接入指南](https://github.com/RulerCor/RCEasyControl/blob/v1.1.0/docs/mcp.md)

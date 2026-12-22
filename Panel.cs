@@ -670,6 +670,11 @@ sealed partial class PanelUI
         var target = picker.SelectedItem as Target;
         string text = demo ? Demo.Script : (overrideText ?? input.Text).Trim();
         bool guidance = !demo && !read && (companionGuide ?? Guided);
+        if (ConsumerMode && !demo && !read && prefs.ContainsSavedKey(text))
+        {
+            Status("要求中含有已配置的密钥，请删去后再发送。", true);
+            return;
+        }
         if (ConsumerMode && !demo && !read && !ModelReady)
         {
             OpenModelSetup();

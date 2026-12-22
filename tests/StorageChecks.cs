@@ -32,7 +32,7 @@ static class StorageChecks
             Environment.SetEnvironmentVariable("RCEASYCONTROL_RESPONSES", "true");
 
             string scratch = Path.GetFullPath(args[1]);
-            Action<string>[] checks = { FirstUse, Recovery, Retention, Validation, Legacy, ReplaceFailure, ConcurrentSaves };
+            Action<string>[] checks = { FirstUse, Recovery, Retention, SavedConnections, Validation, Legacy, ReplaceFailure, ConcurrentSaves };
             foreach (var check in checks)
             {
                 string root = Path.Combine(scratch, "storage-checks-" + Guid.NewGuid().ToString("N"));
@@ -177,6 +177,95 @@ static class StorageChecks
             "Recovery revived retained model configuration or lost a local preference.");
     }
 
+    static void SavedConnections(string root)
+    {
+        var store = new LocalStore(root);
+        const string alpha = "https://one.example.invalid/v1/chat/completions";
+        const string beta = "https://two.example.invalid/v1/chat/completions";
+        const string firstKey = "fixture-alpha-model-key", secondKey = "fixture-beta-model-key";
+        File.WriteAllBytes(Primary(root), Protect("{\"Url\":\"" + alpha +
+            "\",\"Model\":\"legacy\",\"Key\":\"" + firstKey + "\",\"SaveModel\":true,\"Remember\":true}"));
+        var old = store.Load(out bool failed);
+        Require(!failed && old.Choices().Single().Key == firstKey, "Single-connection upgrade did not preserve the legacy active profile.");
+        Preferences Configure(Preferences before, string url, string name, string key, bool remember, bool save)
+        {
+            var after = before.Copy();
+            after.Url = url;
+            after.Model = name;
+            after.Key = key;
+            after.Remember = remember;
+            after.SaveModel = save;
+            after.RememberChoice(before);
+            return after;
+        }
+        var other = Configure(old, beta, "legacy", secondKey, true, true);
+        store.Save(other);
+        var entries = Read(store).Choices();
+        Require(entries.Count == 2 && entries[0].Key == secondKey && entries[1].Key == firstKey,
+            "Same model ID on two endpoints must keep independent credentials.");
+        var detached = other.Copy();
+        detached.SavedModels[0].Key = "unused";
+        Require(other.SavedModels[0].Key == firstKey, "Two panels shared a mutable model entry.");
+        foreach (var secret in new[] { firstKey, secondKey })
+            Require(!File.ReadAllBytes(Primary(root)).ContainsSequence(Encoding.UTF8.GetBytes(secret)),
+                "A saved credential is readable on disk.");
+        var secondPanel = Read(store);
+        secondPanel.KeepCurrentChoice(old);
+        Require(secondPanel.PinnedChoice && secondPanel.Url == alpha && secondPanel.Key == firstKey,
+            "A parallel task must keep its selected provider.");
+        secondPanel.ReduceMotion = true;
+        store.Save(secondPanel);
+        Require(Read(store).Url == beta && Read(store).Key == secondKey && Read(store).Choices().Count == 2,
+            "An unrelated write from another task changed the startup provider.");
+        var once = Configure(secondPanel, "https://session.example.invalid/v1", "temp", "fixture-temporary-key", false, false);
+        store.Save(once);
+        Require(once.SessionSelection && once.Key == "fixture-temporary-key" &&
+            Read(store).Url == beta && Read(store).Choices().Count == 2 &&
+            !Json.Dump(Decode(Primary(root))).Contains("fixture-temporary-key"), "Temporary settings escaped their session.");
+        once.RemoveChoice(once.Choices().Single(c => c.Url == alpha));
+        store.Save(once);
+        Require(once.Key == "fixture-temporary-key" && Read(store).Choices().Single().Key == secondKey,
+            "Deletion while using a session-only provider did not persist.");
+        var noKey = Configure(once, beta, "legacy", secondKey, false, true);
+        store.Save(noKey);
+        var requireKey = Read(store);
+        Require(requireKey.Choices().Single().AskForKey && requireKey.Key == "" &&
+            !Json.Dump(requireKey).Contains(secondKey), "The key was retained after opting out.");
+        var current = Configure(requireKey, alpha, "third", firstKey, true, true);
+        store.Save(current);
+        current.RemoveChoice(current.Choices().First());
+        store.Save(current);
+        var none = Read(store);
+        Require(!none.SaveModel && none.Key.Length == 0 && none.Choices().Single().Url == beta,
+            "Removing the current model must not silently enable another profile.");
+        CheckBackup(Newest(root), 0);
+        CheckBackup(Older(root), 0);
+        var invalid = none.Copy();
+        invalid.SavedModels[0].Key = "fixture-unexpected-key";
+        Reject<InvalidDataException>(() => store.Save(invalid));
+        invalid = none.Copy();
+        invalid.SavedModels.Add(invalid.SavedModels.Single().Copy());
+        Reject<InvalidDataException>(() => store.Save(invalid));
+        invalid = none.Copy();
+        invalid.SavedModels = null;
+        Reject<InvalidDataException>(() => store.Save(invalid));
+        invalid = none.Copy();
+        invalid.SavedModels.Add(null);
+        Reject<InvalidDataException>(() => store.Save(invalid));
+        var many = none;
+        for (int i = 1; i < Preferences.ModelLimit; i++)
+            many = Configure(many, alpha, "sample-" + i, firstKey, true, true);
+        store.Save(many);
+        Require(Read(store).Choices().Count == Preferences.ModelLimit, "Saved model capacity did not round-trip.");
+        Reject<InvalidOperationException>(() => Configure(many, alpha, "overflow", firstKey, true, true));
+        var last = Configure(many, alpha, many.Model, firstKey, true, true);
+        store.Save(last);
+        Require(Read(store).Choices().Count == Preferences.ModelLimit, "Re-saving the active model should not consume a slot.");
+        File.WriteAllBytes(Primary(root), new byte[] { 0 });
+        var fallback = Read(store);
+        Require(fallback.Choices().Count == 0 && fallback.Key == EnvironmentKey, "Backup recovery restored saved model data.");
+    }
+
     static bool ContainsSequence(this byte[] blob, byte[] text)
     {
         for (int i = 0; i <= blob.Length - text.Length; i++)
@@ -194,7 +283,8 @@ static class StorageChecks
     {
         var found = Decode(path);
         Require(found.Recipes.Count == count && !found.SaveModel && !found.Remember && !found.Responses &&
-            found.Model == "" && found.Url == "" && found.Key == "", "Backup retained model settings or lost tasks.");
+            found.Model == "" && found.Url == "" && found.Key == "" && found.ConnectionId == "" &&
+            found.SavedModels.Count == 0 && !found.AskForKey, "Backup retained model settings or lost tasks.");
     }
 
     static void Validation(string root)

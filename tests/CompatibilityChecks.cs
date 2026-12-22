@@ -213,9 +213,9 @@ static partial class CompatibilityChecks
 
             ActCase(sentinel, target, sessions.Strict, "富文本替换", target.Family == "Win32" ? "富文本编辑框" : "富文本",
                 null, "set", Field.Rich, 1, AfterText, target.Family == "Win32" ? "定向" : "无动作");
-            Rejection(sentinel, target, sessions.Strict, "后台拒绝展开组合框", "后台模式", 0,
+            Rejection(sentinel, target, sessions.Strict, "后台拒绝展开组合框", "已按仅后台要求暂停", 0,
                 frame => ExpansionStep(frame, "ComboBox", null, "展开"));
-            Rejection(sentinel, target, sessions.Strict, "后台拒绝收起树节点", "后台模式", 0,
+            Rejection(sentinel, target, sessions.Strict, "后台拒绝收起树节点", "已按仅后台要求暂停", 0,
                 frame => ExpansionStep(frame, "TreeItem", A, "收起"));
             ExpansionCase(sentinel, target, sessions.Compatible, "ComboBox", null, "展开", Field.Combo, 0, 10);
             ExpansionCase(sentinel, target, sessions.Compatible, "ComboBox", null, "收起", Field.Combo, 10, 0);
@@ -633,7 +633,7 @@ static partial class CompatibilityChecks
             var clock = Stopwatch.StartNew();
             Frame returned = null;
             string denial = result.Route == "无动作" ? "不匹配" :
-                session.Strict && !item.direct ? "后台模式" : null;
+                session.Strict && !item.direct ? "已按仅后台要求暂停" : null;
             Func<Frame> apply = () => session.Act(frame, step, null, false, review =>
             {
                 result.Approvals++;

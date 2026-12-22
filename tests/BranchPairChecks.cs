@@ -414,7 +414,7 @@ static class BranchPairChecks
             args["op"] = "select";
             var selected = Call("window_act", args, strict);
             if (strict)
-                Check(selected.Contains("后台模式"), "MCP 后台模式未拒绝树节点选择。");
+                Check(selected.Contains("已按仅后台要求暂停"), "MCP 后台模式未拒绝树节点选择。");
             else
             {
                 var after = Object(selected);

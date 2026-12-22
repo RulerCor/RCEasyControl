@@ -103,6 +103,7 @@ sealed partial class PanelUI
             try { return Endpoint(); }
             catch (InvalidOperationException) { return ""; }
         }
+        Action refreshListButton = null;
         void CancelRequest()
         {
             ++generation;
@@ -112,7 +113,7 @@ sealed partial class PanelUI
             reload.Content = "获取模型";
             models.IsEnabled = true;
 
-            if (open) B("Accept").IsEnabled = true;
+            if (open) { B("Accept").IsEnabled = true; refreshListButton?.Invoke(); }
         }
         void Closed()
         {
@@ -279,19 +280,31 @@ sealed partial class PanelUI
         };
         optionsPanel.Children.Add(retentionText);
         if (!string.IsNullOrWhiteSpace(existing.Url)) optionsPanel.Children.Add(forget);
+        // Keep the initial connection to the provider, model and required credentials.
+        // A selected billing tier and an in-flight list request must always stay visible.
+        void UpdateOptionalRows()
+        {
+            bool details = !first || optionsPanel.Visibility == Visibility.Visible;
+            Show(reload, Service().CanList && (details || request != null || Service().Models.Length == 0));
+            Show(modeRow, speed.Items.Count > 1 && (details || SelectedMode().Length > 0));
+        }
         void UpdateOptionsMenu(bool expanded)
         {
             Show(optionsPanel, expanded);
+            UpdateOptionalRows();
             string retention = remember.SelectedIndex == 2 ? "加密保存密钥" : remember.SelectedIndex == 0 ? "仅本次" : "仅记住模型";
-            optionsButton.Content = (expanded ? "▾" : "▸") + "  保存选项 · " + retention;
-            Tag(optionsButton, "SetupOptions", (expanded ? "收起保存选项，" : "展开保存选项，") + retention);
+            var title = first ? "更多选项" : "保存选项";
+            optionsButton.Content = (expanded ? "▾" : "▸") + "  " + title + (first && remember.SelectedIndex == 2 ? "" : " · " + retention);
+            Tag(optionsButton, "SetupOptions", (expanded ? "收起" : "展开") + title + "，" + retention);
+            optionsButton.ToolTip = first ? "获取服务端模型、选择可用的速度和保存方式" : "选择保存方式";
         }
         optionsButton.Click += (s, e) =>
         {
             bool expanded = optionsPanel.Visibility != Visibility.Visible;
             UpdateOptionsMenu(expanded);
-            if (expanded) optionsPanel.BringIntoView();
+            if (expanded) (first && modeRow.IsVisible ? modeRow : optionsPanel).BringIntoView();
         };
+        refreshListButton = UpdateOptionalRows;
         UpdateOptionsMenu(false);
         warning = Line("");
         warning.SetResourceReference(TextBlock.ForegroundProperty, "Error");
@@ -325,7 +338,7 @@ sealed partial class PanelUI
             var modes = ModelCatalog.Modes(EndpointForMode(), SelectedModel());
             speed.ItemsSource = modes.Select(m => new Preset { Id = m, Label = ModelCatalog.ModeName(m) }).ToArray();
             speed.SelectedIndex = Math.Max(0, Array.IndexOf(modes, preferred));
-            Show(modeRow, modes.Length > 1);
+            UpdateOptionalRows();
             SpeedHint();
         }
         void Rebuild(string[] choices, string model, string mode)
@@ -403,7 +416,6 @@ sealed partial class PanelUI
             bool requiresSecret = item.RequiresKey || custom || initial && !string.IsNullOrEmpty(existing.Key);
             Show(secret, requiresSecret);
             Show(keyToggle, !requiresSecret);
-            Show(reload, item.CanList);
             if (initial && string.Equals(EndpointForMode(), existing.Url, StringComparison.Ordinal) && !string.IsNullOrEmpty(existing.Url))
                 secret.Password = existing.Key ?? "";
             ShowRecipient();
@@ -445,7 +457,7 @@ sealed partial class PanelUI
         };
         models.SelectionChanged += (s, e) => { if (!changing) RefreshSpeed(); };
         customModel.TextChanged += (s, e) => { if (!changing) RefreshSpeed(); };
-        speed.SelectionChanged += (s, e) => { if (!changing) SpeedHint(); };
+        speed.SelectionChanged += (s, e) => { if (!changing) { UpdateOptionalRows(); SpeedHint(); } };
         remember.SelectionChanged += (s, e) => Retention();
         keyToggle.Click += (s, e) =>
         {
@@ -517,6 +529,7 @@ sealed partial class PanelUI
                     B("Accept").IsEnabled = true;
                     models.IsEnabled = true;
                     reload.Content = "获取模型";
+                    UpdateOptionalRows();
                     ShowRecipient();
                 }
             }

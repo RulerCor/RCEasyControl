@@ -282,7 +282,7 @@ internal static class FollowPointChecks
     {
         rig.Mode("Guide");
         await rig.Locate();
-        await rig.Refuse(Follow, "后台模式已停止");
+        await rig.Refuse(Follow, "已按仅后台要求暂停");
 
         using var form = new Forms.Form { Text = "定向消息练习", Width = 290, Height = 210, ShowInTaskbar = false };
         Forms.Button NewButton() => new Forms.Button { Text = "查询", FlatStyle = Forms.FlatStyle.System, Width = 100, Top = 38, Left = 24 };
@@ -452,10 +452,10 @@ internal static class FollowPointChecks
         var box = rig.Primary.AddSwitch(DarkMode);
         rig.Mode("Guide");
         await LocateWpfSwitch(rig);
-        await rig.Refuse("帮我打开它", "后台模式已停止");
+        await rig.Refuse("帮我打开它", "已按仅后台要求暂停");
         rig.Compatible();
         await LocateWpfSwitch(rig);
-        await rig.Refuse("帮我打开它", "「自动」或「前台」");
+        await rig.Refuse("帮我打开它", "需要切到前台后单独确认");
         Require(box.IsChecked == false, "缺少合适的前台协作路线时仍切换。");
     }
 

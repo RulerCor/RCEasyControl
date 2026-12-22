@@ -216,7 +216,7 @@ static class SelectionChecks
                 var answer = Tool(child, 2, "window_act", args, strict);
                 if (strict)
                 {
-                    Check(answer.Contains("后台模式"), "MCP 未拒绝后台选择");
+                    Check(answer.Contains("已按仅后台要求暂停"), "MCP 未拒绝后台选择");
                     var again = Parse(Tool(child, 3, "window_observe", new Map()));
                     Check((string)McpRow(again, Initial + " [已选]")["name"] == Initial + " [已选]", "严格 MCP 更改了选择");
                 }

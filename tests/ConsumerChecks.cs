@@ -195,6 +195,23 @@ static class ConsumerChecks
         Check(Id<ComboBox>(panel, "Retention").SelectedIndex == 2 && Equals(Named<Button>(panel,"Accept").Content,"加密保存并继续"),
             "首次使用有密钥的预设时应在主操作上说明加密保存。");
         Available(Id<Button>(panel, "UseMcp"));
+        var optional = Id<Button>(panel, "SetupOptions");
+        Check(!Id<ComboBox>(panel,"SpeedPreset").IsVisible && !Id<Button>(panel,"Discover").IsVisible &&
+            !Id<ComboBox>(panel,"Retention").IsVisible, "带预设的首次连接应收起速度、获取和保存设置。");
+        Click(optional);
+        Available(Id<ComboBox>(panel,"SpeedPreset"));
+        Available(Id<Button>(panel,"Discover"));
+        Available(Id<ComboBox>(panel,"Retention"));
+        SelectPreset(Id<ComboBox>(panel,"SpeedPreset"),"ultrafast");
+        Click(optional);
+        Available(Id<ComboBox>(panel,"SpeedPreset"));
+        Check(FeeVisible(panel) && !Id<Button>(panel,"Discover").IsVisible, "折叠后收费档仍须可见。");
+        SelectPreset(Id<ComboBox>(panel,"SpeedPreset"),"");
+        Check(!Id<ComboBox>(panel,"SpeedPreset").IsVisible && !FeeVisible(panel), "返回服务默认档后收起速度。");
+        SelectProvider(panel,"ollama");
+        Available(Id<Button>(panel,"Discover"));
+        SelectProvider(panel,"openai");
+        Check(!Id<Button>(panel,"Discover").IsVisible, "重选服务后仍按目录可用性展示。");
         Check(!Named<Grid>(panel, "Workspace").IsEnabled && !Named<Grid>(panel, "Workspace").IsVisible,
             "首次引导应隔离后台工作区。");
         Click(panel, "Decline");
@@ -255,6 +272,7 @@ static class ConsumerChecks
         Click(panel, "Run");
         SelectProvider(panel, "openai");
         SelectPreset(Id<ComboBox>(panel, "ModelPreset"), "gpt-6.2-sol");
+        if (!Id<ComboBox>(panel, "SpeedPreset").IsVisible) Click(Id<Button>(panel, "SetupOptions"));
         SelectPreset(Id<ComboBox>(panel, "SpeedPreset"), "ultrafast");
         Id<PasswordBox>(panel, "ApiKey").Password = Key;
         Id<ComboBox>(panel, "Retention").SelectedIndex = 2;
@@ -280,6 +298,7 @@ static class ConsumerChecks
         var panel = await h.Open();
         SelectProvider(panel, "openai");
         SelectPreset(Id<ComboBox>(panel, "ModelPreset"), "gpt-6.2-sol");
+        if (!Id<ComboBox>(panel, "SpeedPreset").IsVisible) Click(Id<Button>(panel, "SetupOptions"));
         SelectPreset(Id<ComboBox>(panel, "SpeedPreset"), "ultrafast");
         Id<PasswordBox>(panel, "ApiKey").Password = Key;
         Id<ComboBox>(panel, "Retention").SelectedIndex = 1;
@@ -290,6 +309,8 @@ static class ConsumerChecks
         var reopened = await h.Open();
         Equal("gpt-6.2-sol", PresetId(Id<ComboBox>(reopened, "ModelPreset").SelectedItem), "重开后的已保存模型");
         Equal("ultrafast", PresetId(Id<ComboBox>(reopened, "SpeedPreset").SelectedItem), "重开后的已保存费率");
+        Available(Id<ComboBox>(reopened, "SpeedPreset"));
+        Check(FeeVisible(reopened), "重新连接时不能收起已选的收费提示。");
         Check(Id<PasswordBox>(reopened, "ApiKey").Password.Length == 0,
             "只记模型时，重开不得恢复进程内密钥。");
         h.ModelServer.Done(0);
@@ -315,6 +336,7 @@ static class ConsumerChecks
         var panel = await h.Open();
         SelectProvider(panel, "openai");
         SelectPreset(Id<ComboBox>(panel, "ModelPreset"), "gpt-6.2-sol");
+        if (!Id<ComboBox>(panel, "SpeedPreset").IsVisible) Click(Id<Button>(panel, "SetupOptions"));
         SelectPreset(Id<ComboBox>(panel, "SpeedPreset"), "ultrafast");
         Click(panel, "Accept");
         var notice = Visuals(Named<StackPanel>(panel, "SheetBody")).OfType<TextBlock>()

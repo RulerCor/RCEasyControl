@@ -240,7 +240,7 @@ static class RadioChecks
         Check(!item.direct && (!accessible || item.op == "select"), "Unexpected route for " + name);
         bool asked = false;
         Reject(() => Act(session, frame, new Step { op = "select", id = item.id }, _ => { asked = true; return true; }),
-            item.op == "select" ? "后台模式" : "不匹配");
+            item.op == "select" ? "已按仅后台要求暂停" : "不匹配");
         Check(!asked, "Unavailable strict action reached confirmation for " + name);
     }
 

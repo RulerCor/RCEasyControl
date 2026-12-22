@@ -283,7 +283,7 @@ sealed partial class PanelUI
             case Pulse.Stage.Composing: title = "正在转写"; copy = "正在本机把语音转成文字。"; break;
             case Pulse.Stage.Thinking: title = "正在理解你的要求"; copy = "正在等待模型回复。"; break;
             case Pulse.Stage.Waiting: title = "需要你确认"; copy = "先检查本次操作的范围。"; break;
-            case Pulse.Stage.Reading: title = "正在查看窗口"; copy = "只读取你选择的窗口。"; break;
+            case Pulse.Stage.Reading: title = "正在查看窗口"; copy = "只读取已确认的窗口。"; break;
             case Pulse.Stage.Acting: title = Guided ? "正在找位置" : "正在操作"; copy = "连按两次 Esc 可以随时停止。"; break;
             case Pulse.Stage.Success: title = "已完成"; copy = "可以继续说，也可以开始新任务。"; break;
             case Pulse.Stage.Paused: title = "已暂停"; copy = "可以修改要求再继续。"; break;
@@ -291,7 +291,7 @@ sealed partial class PanelUI
             default:
                 title = followArmed ? "接下来呢？" : "想让我做什么？";
                 copy = !string.IsNullOrWhiteSpace(input.Text) ? "按 Enter 开始，按住 F8 补充文字。" :
-                    picker.SelectedItem == null ? "选一个窗口，按住 F8 说话，或直接打字。" :
+                    picker.SelectedItem == null ? "说出应用名，或直接在当前应用里开始。" :
                     Guided ? "只告诉你怎么做，操作由你完成。" : "按住 F8 说话，或输入要求后按 Enter。";
                 break;
         }

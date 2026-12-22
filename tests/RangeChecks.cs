@@ -110,7 +110,7 @@ static class RangeChecks
                 var frame = Read(strict);
                 var step = Build(Find(frame, name), "60");
                 bool asked = false;
-                Reject(() => Act(strict, frame, step, _ => { asked = true; return Task.FromResult(true); }), "后台模式");
+                Reject(() => Act(strict, frame, step, _ => { asked = true; return Task.FromResult(true); }), "已按仅后台要求暂停");
                 Check(!asked, "strict mode reached confirmation for " + op);
                 Reject(() => Desktop.Apply(frame.View, step, NoCancel, strict: true), "定向消息");
                 f.Unchanged(start);

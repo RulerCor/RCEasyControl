@@ -185,7 +185,7 @@ static partial class CompatibilityChecks
                 {
                     approvals++;
                     return Task.FromResult(true);
-                }, None).GetAwaiter().GetResult(), "后台模式");
+                }, None).GetAwaiter().GetResult(), "已按仅后台要求暂停");
                 Check(approvals == 0, "后台拒绝进入了确认");
                 CheckUnchanged();
                 return "确认前拒绝";

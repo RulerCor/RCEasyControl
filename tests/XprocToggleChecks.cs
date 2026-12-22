@@ -246,11 +246,11 @@ internal static class XprocToggleChecks
         switch (test.Name)
         {
             case "background_session":
-                await Reject(act, "后台模式已停止").ConfigureAwait(false);
+                await Reject(act, "已按仅后台要求暂停").ConfigureAwait(false);
                 e.Diagnostic = "session_rejected_background";
                 return;
             case "compatible_session":
-                await Reject(act, "辅助功能复选框需要在「自动」或「前台」").ConfigureAwait(false);
+                await Reject(act, "这个复选框需要切到前台后单独确认").ConfigureAwait(false);
                 e.Diagnostic = "session_rejected_compatible";
                 return;
             case "approval_declined":

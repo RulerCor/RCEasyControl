@@ -248,7 +248,7 @@ static partial class WebMatrixChecks
             Thread.Sleep(350);
             var after = browser.Read();
             Observe(row, before, after, null, returned);
-            Check(before.SameAs(after) && row.Reviews == 0 && returned == null && !direct && Is(failure, "后台模式已停止"),
+            Check(before.SameAs(after) && row.Reviews == 0 && returned == null && !direct && Is(failure, "已按仅后台要求暂停"),
                 "严格后台没有在确认和派发前拒绝 UIA 动作。");
             row.Outcome = "后台策略拒绝，页面状态及事件未变化";
             return;

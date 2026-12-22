@@ -20,7 +20,7 @@ sealed partial class PanelUI
         BeginSheet("Codex 接入", "完成", Dismiss);
         Visible("Decline", false);
         // Opening a sheet never runs the CLI. Only an explicit check reveals an action.
-        Line("MCP 客户端可以请求访问一个窗口。每次共享都需要你选窗并授权，实际操作仍需确认。无需配置任务模型。");
+        Line("共享时会优先显示当前窗口。请核对后允许共享，实际操作另行确认。使用 MCP 无需在这里配置模型。");
         var row = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
         var check = new Button { Name = "LinkCheck", Content = "检查接入状态", Margin = new Thickness(0, 0, 8, 6) };
         var change = new Button { Name = "LinkChange", Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 6) };

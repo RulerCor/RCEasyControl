@@ -784,7 +784,10 @@ static class AutoFlowChecks
                 }
                 status.Text = "已模拟发送 " + (++clicks);
             };
-            var panel = new StackPanel { Margin = new Thickness(18) };
+            // HwndSource constructor sizes are device pixels. Let WPF fit the tree and its
+            // non-client chrome at the current monitor DPI so UIA sees the entire row.
+            uia.SizeToContent = SizeToContent.WidthAndHeight;
+            var panel = new StackPanel { Margin = new Thickness(18), Width = 320, MinHeight = 156 };
             panel.Children.Add(input);
             panel.Children.Add(send);
             panel.Children.Add(status);

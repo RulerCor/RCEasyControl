@@ -408,7 +408,9 @@ static class SpeechAimChecks
             Text = "语音定位夹具";
             ShowInTaskbar = false;
             StartPosition = Forms.FormStartPosition.Manual;
-            Bounds = new System.Drawing.Rectangle(30, 36, 282, 150);
+            // Keep the button row inside the client area even when DPI enlarges the title bar.
+            Location = new System.Drawing.Point(30, 36);
+            ClientSize = new System.Drawing.Size(282, 132);
             Controls.AddRange(new Forms.Control[] { Destination, Query, Other });
             Query.Click += (_, __) => Clicks++;
             Other.Click += (_, __) => Clicks++;

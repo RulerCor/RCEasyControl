@@ -584,12 +584,21 @@ sealed partial class Session
                 attempted = true;
             }
         }
+        void PrepareWpfToggle()
+        {
+            // This check may reject the foreground lease. No action has been sent yet.
+            op.Check();
+            VerifyLease();
+            op.Check();
+        }
         try
         {
             await Task.Run(() =>
             {
                 if (point != null)
                     PilotPointer.Apply(v, point, ct, BeforeDispatch, Pace == ActionPace.Fast ? 5 : Pace == ActionPace.Deliberate ? 24 : 12);
+                else if (checkAfter.HasValue && i.wpfCheckBox)
+                    Desktop.Apply(v, step, ct, Strict, PrepareWpfToggle, verifyObservation, BeforeDispatch);
                 else
                     Desktop.Apply(v, step, ct, Strict, BeforeDispatch, verifyObservation);
             }, ct).ConfigureAwait(false);

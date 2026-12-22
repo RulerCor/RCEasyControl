@@ -35,7 +35,8 @@ static partial class LocalBench
             if (status != 0 || paths.Length == 0)
             {
                 uint? primary = EnumFrequency(null, out string enumStatus);
-                Row(csv, "primary_fallback", usedFlags, status, null, enumStatus, primary);
+                Row(csv, "primary_fallback", usedFlags, status, null, enumStatus, primary,
+                    null, null, null, null, null, null, null);
                 Console.WriteLine("活动显示路径不可用（状态 {0}）。默认源的当前模式 {1} Hz。", status, primary?.ToString(Invariant) ?? "未知");
                 return 2;
             }

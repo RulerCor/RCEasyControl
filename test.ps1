@@ -81,6 +81,11 @@ Invoke-CheckGroup 'FollowWpfSwitchChecks' {
     Build-Check 'PrivateRun'
     & (Join-Path $scratch 'PrivateRun.exe') (Join-Path $scratch 'FollowPointChecks.exe') --wpf
 }
+Invoke-CheckGroup 'XprocToggleChecks' {
+    Build-Check 'XprocToggleChecks'
+    Build-Check 'PrivateRun'
+    & (Join-Path $scratch 'PrivateRun.exe') (Join-Path $scratch 'XprocToggleChecks.exe')
+}
 Invoke-CheckGroup 'PrivacyPerfChecks' {
     Build-Check 'PrivateRun'
     Build-Check 'PrivacyPerfChecks'

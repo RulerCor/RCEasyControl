@@ -1556,7 +1556,7 @@ static class Desktop
     }
 
     public static void Apply(View v, Step s, CancellationToken cancel, bool strict = false, Action beforeDispatch = null,
-        Func<View, Item> verifyObservation = null)
+        Func<View, Item> verifyObservation = null, Action commitWpfToggle = null)
     {
         cancel.ThrowIfCancellationRequested();
         var original = Resolve(v, s, false);
@@ -1585,6 +1585,7 @@ static class Desktop
         Require(SameItem(original, live) && (!expansion || live.expansion == original.expansion) &&
             (!verifyLocation || live.bounds == original.bounds && live.nativeName == original.nativeName), Changed);
         bool wpfSwitch = verifyLocation && s.op == "toggle" && original.wpfCheckBox;
+        Require(commitWpfToggle == null || wpfSwitch, Changed);
         if (wpfSwitch)
             Require(live.wpfCheckBox && live.checkState.HasValue && live.checkState == original.checkState, Changed);
         bool direct = live.IsDirect(s.op);
@@ -1661,10 +1662,14 @@ static class Desktop
                     break;
                 case "toggle":
                     var toggle = (TogglePattern)node.GetCurrentPattern(TogglePattern.Pattern);
+                    Native.BeforeControlDispatch(cancel, beforeDispatch);
                     if (wpfSwitch)
+                    {
+                        // Checking foreground ownership can take time. Read the state again after that check.
                         Require(Equals(node.GetCurrentPropertyValue(TogglePattern.ToggleStateProperty, true),
                             live.checkState == true ? ToggleState.On : ToggleState.Off), Changed);
-                    Native.BeforeControlDispatch(cancel, beforeDispatch);
+                        Native.BeforeControlDispatch(cancel, commitWpfToggle);
+                    }
                     toggle.Toggle();
                     break;
                 default:

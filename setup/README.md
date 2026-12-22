@@ -32,9 +32,9 @@
 ### 安装、维护和卸载
 
 - 程序安装到 `%LOCALAPPDATA%\Programs\RCEasyControl`，并创建开始菜单快捷方式。桌面快捷方式在首次安装时默认关闭，更新和修复时默认沿用现有选择。
-- 关闭应用后运行新版本安装包进行更新，或运行同版本安装包进行修复。应用文件以所运行的包为准，有插件的包会安装或补齐插件，标准包会移除安装清单中登记的旧插件。
+- 退出已安装的应用，并让 MCP 客户端结束使用该副本的会话，再运行新版本安装包进行更新，或运行同版本安装包进行修复。旧版安装包会拒绝覆盖新版。应用文件以所运行的包为准，有插件的包会安装或补齐插件，标准包会移除安装清单中登记的旧插件。
 - 版本更新保留一个上一版快照。使用发行安装包中的「回滚」或 `--rollback` 可交换当前版和上一版，同时保留桌面快捷方式选择。
-- 从 Windows「已安装的应用」或 `RCEasyControl-Uninstall.exe` 卸载。卸载会清理受管程序文件、快捷方式、卸载项和回滚快照，保留用户设置及其他用户文件。
+- 从 Windows「已安装的应用」或 `RCEasyControl-Uninstall.exe` 卸载。卸载会清理受管程序文件、快捷方式、卸载项和回滚快照。保留 `%LOCALAPPDATA%\RCEasyControl` 下的用户设置、已保存任务和已安装的增强语音包。使用 Codex 登记时，请先停止活动共享，再从「接入 Codex」移除此副本的登记。
 - 安装器按清单中的 SHA-256 核对受管文件。文件被替换，或带插件的包遇到未经登记的同名插件时，相应操作会报告冲突。标准包会保留不在当前版和目标版清单中的同名插件。
 - 安装事务、恢复记录和回滚快照支持超过 259 个字符的路径。为给 .NET Framework 启动时查找 `.config` 文件留出空间，已安装卸载器的完整路径最多为 252 个字符。所需的快捷方式路径最多为 259 个字符。路径超限时，安装器会指出相应路径并要求缩短目录。
 
@@ -87,9 +87,9 @@ If the build directory is deeply nested, pass a shorter local path to `-WorkDire
 ### Install, maintain, and uninstall
 
 - Setup installs to `%LOCALAPPDATA%\Programs\RCEasyControl` and adds a Start menu shortcut. The desktop shortcut is off by default for a fresh install. Updates and repairs keep the existing choice by default.
-- Close the application before running a newer package to update it or a package of the same version to repair it. A package with the graphics plugin installs or restores it. A standard package removes an earlier plugin recorded in the installation manifest.
+- Exit the installed app and end any MCP client session using that copy before running a newer package to update it or a package of the same version to repair it. Setup rejects an older package when a newer version is installed. A package with the graphics plugin installs or restores it. A standard package removes an earlier plugin recorded in the installation manifest.
 - A version update keeps one previous-version snapshot. Choose rollback in the release installer or pass `--rollback` to swap the current and previous versions while keeping your desktop shortcut choice.
-- Uninstall through Windows Installed apps or `RCEasyControl-Uninstall.exe`. Setup removes managed application files, shortcuts, the uninstall entry, and the rollback snapshot. It keeps user settings and other user files.
+- Uninstall through Windows Installed apps or `RCEasyControl-Uninstall.exe`. Setup removes managed application files, shortcuts, the uninstall entry, and the rollback snapshot. It retains settings, saved tasks and any installed enhanced voice pack under `%LOCALAPPDATA%\RCEasyControl`. If you registered this copy in Codex, stop any active share and remove its registration from **接入 Codex** before uninstalling.
 - Setup checks managed files against the SHA-256 hashes in its manifest. It reports a conflict when a managed file has been replaced or a package with the plugin encounters an unrecorded file of the same name. A standard package leaves a same-name plugin alone when neither the current nor the target manifest records it.
 - Transaction files and rollback snapshots can use paths longer than 259 characters. The installed uninstaller's full path can be up to 252 characters, leaving room for the .NET Framework startup lookup of the `.config` file. Required shortcut paths can be up to 259 characters. Setup reports the affected path when it exceeds either limit.
 

@@ -188,7 +188,7 @@ namespace Setup
                     status.Current == null ? "安装" : status.Current == Installer.Version ? "修复" : "更新";
                 rollback.Visibility = action == ActionKind.Install && status.Previous != null ? Visibility.Visible : Visibility.Collapsed;
                 rollback.Content = "回滚至 " + status.Previous;
-                feedback.Text = action == ActionKind.Uninstall ? "卸载会保留你的用户设置。" : "";
+                feedback.Text = action == ActionKind.Uninstall ? "卸载会保留用户设置、已保存的任务和已安装的增强语音包。" : "";
             };
             refresh();
             rollback.Click += (sender, args) => { action = ActionKind.Rollback; refresh(); };
@@ -213,7 +213,7 @@ namespace Setup
                 {
                     await Task.Run(() => installer.Run(operation, createDesktop, null)).ConfigureAwait(false);
                     success = true;
-                    message = operation == ActionKind.Uninstall ? "已卸载。用户设置已保留。" :
+                    message = operation == ActionKind.Uninstall ? "已卸载。用户设置、已保存的任务和已安装的增强语音包已保留。" :
                         operation == ActionKind.Rollback ? "已恢复到 " + status.Previous + "。" :
                         "RCEasyControl " + Installer.Version + " 已就绪。可以从开始菜单打开。";
                 }

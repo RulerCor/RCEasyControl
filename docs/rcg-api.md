@@ -13,7 +13,7 @@ $trustedSha256 = Read-Host '输入可信发行清单上的 SHA-256'
 .\examples\test-rcg.ps1 -GraphicsDll .\bin\RCEasyControl.Graphics.dll -ExpectedSha256 $trustedSha256
 ```
 
-实际采集示例只读取自己创建的非激活、置底测试窗口。基础检查需要 V2 查询、拥有型读取和关闭入口。裁切、单窗关闭、Pair、取消和 V1 兼容检查按各自的能力位及导出启用，跳过项会打印说明。系统可能无法为隔离桌面提供正确尺寸，读取可能返回 `0x8000000B`。允许在交互会话创建测试窗口时，可显式加 `-CurrentDesktop`。该模式只需 C++ 工具链；两种模式均使用程序绘制的测试图案。
+实际采集示例只读取自己创建的非激活、置底测试窗口。基础检查需要 V2 查询、拥有型读取和关闭入口。裁切和单窗关闭按能力位启用，Pair 还要求相应导出。同帧取消检查还要求 `RcgCancel`。V1 兼容检查要求两个 V1 入口，跳过项会打印说明。系统可能无法为隔离桌面提供正确尺寸，读取可能返回 `0x8000000B`。允许在交互会话创建测试窗口时，可显式加 `-CurrentDesktop`。该模式只需 C++ 工具链；两种模式均使用程序绘制的测试图案。
 
 ```powershell
 .\examples\test-rcg.ps1 -BuildOnly
@@ -96,13 +96,13 @@ Watch 在调用线程上阻塞执行。每次发布与下游消费均检查当�
 
 ### 带行距的持续观察
 
-`RcgWatchPlaneV2` 直接交付本次映射的指针和行距。宿主逐行读入自己的缓冲区，省去中间的紧密排布。核对尺寸和行距后，使用 `(height - 1) * pitch + width * 4` 作为可读跨度。不要读取每行末尾的填充，也不要把指针带出回调。最后一行之后没有可用字节的保证。长时间识别、编码或网络发送请交给单独的工作线程，限制待处理帧数并丢弃过期帧。
+`RcgWatchPlaneV2` 交付借用的像素指针及实际字节行距。宿主可按行距直接逐行复制到自己的缓冲区。核对尺寸和行距后，使用 `(height - 1) * pitch + width * 4` 作为可读跨度。不要读取每行末尾的填充，也不要把指针带出回调。最后一行之后没有可用字节的保证。长时间识别、编码或网络发送请交给单独的工作线程，限制待处理帧数并丢弃过期帧。
 
 RCEasyControl 会同时检查能力位和入口。旧的两参数观察回调与新的三参数回调不能互换。即使采用三参数签名，观察仍按 `S_FALSE` 结束。Visit 和 Pair 遇到同一返回值时会拒绝结果。驱动可能为同一尺寸返回不同的行距，每次都要核对。
 
 ### Watch / WatchBox 调用时序示例
 
-两种入口均接收 33–2000 毫秒的最小间隔和 1–600000 毫秒的持续时长。实际帧率受应用重绘、系统调度、回调耗时和时间上限影响。即使没有新帧，空平面回调也要执行授权和隐私检查。以下伪代码中的发布、撤销和队列属于宿主逻辑。先在 WinRT MTA 工作线程上为这个目标执行整窗 Watch，取得框选所需的完整预览基准，再开始下一次观察。
+这两种入口及 `RcgWatchPlaneV2` 均接收 33–2000 毫秒的最小间隔和 1–600000 毫秒的持续时长。示例中的 `event` 为手动重置事件，在该授权的调用退出前保持有效。实际帧率受应用重绘、系统调度、回调耗时和时间上限影响。即使没有新帧，空平面回调也要执行授权和隐私检查。以下伪代码中的发布、撤销和队列属于宿主逻辑。先在 WinRT MTA 工作线程上为这个目标执行整窗 Watch，取得框选所需的完整预览基准，再开始下一次观察。
 
 ```text
 request = { frame: { bytes: sizeof(RcgRequest), flags: RcFrameBurst,
@@ -161,7 +161,7 @@ hr = RcgWatchBoxV2(&request, &box, 100, 2000, previewCallback, context)
 
 卸载模块
   关闭模块所有入口 → 撤销各目标并置位事件
-  → 等 Read、Visit、Pair、Watch、WatchBox 和已开始的按窗 Close 返回
+  → 等 Read、Visit、Pair、Watch、WatchBox、WatchPlane 和已开始的按窗 Close 返回
   → 释放调用用完的事件 → RcgCloseV2(NULL)
   → 若有 RcgShutdownV2 则调用并等待返回 → FreeLibrary
 ```
@@ -182,4 +182,4 @@ RCG 遵循 Windows 的会话、权限和受保护内容限制。最小化、隐�
 
 ## English quick start
 
-Build with `./examples/test-rcg.ps1 -BuildOnly` or run the isolated in-memory checks with `-Offline`. For capture, supply the x64 graphics DLL and its independently trusted `-ExpectedSha256`. Enable features using both the V2 capability bits and the required exports. Read V1/V2 transfers tightly packed BGRA8 pixels only on `S_OK`. Release those pixels once with `CoTaskMemFree`. Visit/Pair borrow rows with an explicit pitch and accept a plane only on callback `S_OK`. Commit Pair as a group after successful return and final host checks. Watch/WatchBox borrow tightly packed rows for the callback, use null planes for privacy checks, and use callback `S_FALSE` for a normal stop. WatchPlane uses the observation contract with an explicit byte pitch. A null box requests a full preview. Validate non-null rows on every callback. Initialize WinRT on capture and cleanup threads, cancel and drain all work including per-window closes, and wait for final cleanup before unloading.
+In PowerShell 7, build with `./examples/test-rcg.ps1 -BuildOnly` or run the isolated in-memory checks with `-Offline`. For capture, supply the x64 graphics DLL and its independently trusted `-ExpectedSha256`. Enable features using both the V2 capability bits and the required exports. Read V1/V2 transfers tightly packed BGRA8 pixels only on `S_OK`. Release those pixels once with `CoTaskMemFree`. Visit/Pair borrow rows with an explicit pitch and accept a plane only on callback `S_OK`. Commit Pair as a group after successful return and final host checks. Watch/WatchBox borrow tightly packed rows for the callback, use null planes for privacy checks, and use callback `S_FALSE` for a normal stop. WatchPlane uses the observation contract with an explicit byte pitch. A null box requests a full preview. Validate non-null rows on every callback. Initialize WinRT on capture and cleanup threads, cancel and drain all work including per-window closes, and wait for final cleanup before unloading.

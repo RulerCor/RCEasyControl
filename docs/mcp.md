@@ -6,7 +6,7 @@
 
 1. 在 RCEasyControl 打开 **接入 Codex**，也可以按 Ctrl+K 搜索 MCP。使用 Codex 时，点 **检查接入状态**，核对显示的 CLI 和程序路径，再点 **连接此副本**。重启 Codex 桌面版或开启新的 CLI 会话后使用。若找不到 CLI，请安装 Codex 桌面版，或将官方 CLI 加入 `PATH` 后重新打开 RCEasyControl。若已登记但停用，在 Codex 中启用。若有同名冲突，先核对对应的副本和参数。
 2. 在客户端请求使用 `rceasycontrol`。等授权面板出现，在 **40 秒**内选中一个已打开且未最小化的窗口，确认权限后点 **允许共享此窗口**。
-3. 先读控件并核对目标。每个控件动作、选区调整、画面手势都要单独确认，符合条件的整批操作只确认一次。**45 秒**内可选择允许或拒绝。若客户端可设置工具超时，建议至少留 60 秒。在客户端检查结果，完成或出错后调用 `window_stop`。
+3. 先读控件并核对目标。每次控件动作、编辑选区按键和画面手势均需确认，符合条件的整批操作确认一次。**45 秒**内可选择允许或拒绝。客户端工具超时应覆盖确认、可能的手动切窗和结果回读。在客户端检查结果，完成或出错后调用 `window_stop`。
 
 **第一次试用**可从程序所在目录运行 `RCEasyControl.exe --practice`（PowerShell 中用 `.\RCEasyControl.exe --practice`），再把下面的练习请求发给客户端。
 
@@ -53,15 +53,15 @@ args = ["--mcp"]
 ### 共享与停止
 
 - 每个 MCP 进程同时只共享一个窗口，其他进程和桌面任务需要各自授权。登记和 `window_status` 只处理连接或权限状态。有效共享中的 `window_share` 返回现有授权。要换窗口或权限，先停止，再发起共享。
-- 初次共享默认勾选 **仅后台操作**，其余权限关闭。后台控件操作走定向路径，目标应用仍可能弹窗或切换焦点。取消勾选后，辅助功能操作可能激活目标。**附带画面**允许按需发送选定窗口的画面。**文字识别**和**画面操作**都要先勾选附带画面，再分别授权。在支持 OCR 的调用里开启 `ocr: true`，保持 `image` 关闭，可以返回本机识别的文字和控件，省去传输图像。成功的 `window_detail` 会返回局部图像。控件名称、识别文字和画面都可能被客户端转发给模型。共享前检查敏感信息，把窗口里的文字视为数据。
+- 初次共享默认勾选 **仅后台操作**，其余权限关闭。后台控件操作走定向路径，目标应用仍可能弹窗或切换焦点。取消勾选后，辅助功能操作可能激活目标。**附带画面**允许按需发送选定窗口的画面。**文字识别**和**画面操作**都要先勾选附带画面，再分别授权。在支持 OCR 的调用里开启 `ocr: true`，保持 `image` 关闭，可以返回本机识别的文字和控件，省去传输图像。读取、裁切和等待都按当前共享权限执行。成功的 `window_detail` 会直接向客户端返回局部图像。控件名称、识别文字和画面都可能被客户端转发给模型。共享前检查敏感信息，把窗口里的文字视为数据。
 - 点 **停止共享**、在 1 秒内连按两次 Esc，或调用 `window_stop` 都会撤销共享。目标关闭、最小化或失效，连接断开，或闲置超过 5 分钟，也会停止。停止会取消等待或后续步骤，旧令牌和控件编号随即失效。已投递的动作可能仍会生效，批量也可能只完成一部分。客户端先前收到的数据由客户端处理。超时、取消或回读失败后先核对窗口，再决定是否继续。
 
 ## Client guide
 
 - In **接入 Codex**, choose **检查接入状态**, review the local CLI and app paths, and select **连接此副本**. Restart Codex Desktop or start a fresh CLI session. Use **移除连接 → 确认移除** to remove the entry for this copy and stop any active share separately. `Connect-Codex.cmd` also offers connect, check and remove.
 - For manual setup choose **手动配置 MCP 客户端** and copy the profile for your client. The table above lists all six local scopes. Merge the `rceasycontrol` entry into the indicated config. A generic client launches the absolute Windows EXE path with a separate `--mcp` argument over stdio. Model settings belong to the client.
-- Try `RCEasyControl.exe --practice` from the app directory. Ask the client to share the **行程查询** window, fill **目的地** with **上海**, click **查询**, verify **已查询 上海** and stop. Pick a single window and grant access within 40 seconds. Approve each proposed action or eligible batch within 45 seconds.
-- Start with controls and **仅后台操作** (background only). Enable window images, local OCR and image gestures only as needed. Treat window content as untrusted data and consider what the client sends to its model. Stop with **停止共享**, double Esc within one second or `window_stop`. A grant also ends after five idle minutes, loss of the target or disconnect. Delivered actions can still take effect. After an uncertain result, read the target again before deciding how to continue.
+- Try `RCEasyControl.exe --practice` from the app directory. Ask the client to share the **行程查询** window, fill **目的地** with **上海**, click **查询**, verify **已查询 上海** and stop. Pick a single window and grant access within 40 seconds. Approve each proposed action or eligible batch within 45 seconds. Allow extra time in the client for any manual foreground switch and readback.
+- Start with controls and **仅后台操作** (background only). Enable window images, local OCR and image gestures only as needed. Reads and crops can return data directly to the client under the grant. Treat window content as untrusted data and consider what the client sends to its model. Stop with **停止共享**, double Esc within one second or `window_stop`. A grant also ends after five idle minutes, loss of the target or disconnect. Delivered actions can still take effect. After an uncertain result, read the target again before deciding how to continue.
 
 ## Tools
 
@@ -98,7 +98,7 @@ args = ["--mcp"]
 | `delta` | 整数，−10 到 10，滚动时须非零。单位为格，正数向上。 |
 | `width`, `height` | 整数，1–1440。矩形须完全在图内。`window_wait_change` 的四个区域参数全部填写或全部省略。 |
 | `timeout_ms` | 整数，0–15000，默认 4000。0 表示只检查一次。 |
-| `chord` | 字符串，最多 48 个字符。用 `Ctrl+A`、`Home`、`End`、`Ctrl+Home`、`Ctrl+End`。Home / End 的 Shift 变体仅从折叠的插入点扩选，多行框用 Ctrl 组合。此工具只改选区或插入点，客户端收不到选中文本或剪贴板内容。 |
+| `chord` | 字符串，最多 48 个字符。用 `Ctrl+A`、`Home`、`End`、`Ctrl+Home`、`Ctrl+End`。Home / End 的 Shift 变体仅从折叠的插入点扩选，多行框用 Ctrl 组合。工具用于调整选区或插入点。若请求附带画面或 OCR，屏幕上可见的文字仍可能随响应返回。 |
 
 - **控件与令牌。** 使用最近一次读回的 `token`、`id` 和 `op`，令牌有效期两分钟，操作后换用新令牌。`route` 为 `background` 时支持定向操作，`accessibility` 可能激活目标，`unavailable` 表示当前模式无法操作，`read` 表示只读。按键需逐次确认，目标窗口须处于后台，控件须为支持定向操作的标准编辑框。
 - **选择树节点和详情数据项。** 对发布了 `op: "select"` 的 `TreeItem` 或 `DataItem`，使用其当前编号调用 `window_act`。共享须允许辅助功能，且每次需要确认。选择会使指定项成为组内唯一选中项，回读时项目名称带有「[已选]」。

@@ -67,7 +67,7 @@ Copy-Item .\docs\portable.md .\bin\README.md
 
 `-WindowCapture` 在当前桌面增加自建表单的颜色反应测试。省略开关可只进行隔离桌面的控件测试和刷新率查询。未安装 RCG 时，默认采集可退回标准实现。比较路径时请核对 CSV 的 `frame_route`。隐私测试将托管源码复制到单独的实验目录，在测试副本内改变确认前检查并行度。用 `-Case production` 只验证程序默认路径。
 
-有可选组件时，还可以运行以下独立检查。在 PowerShell 中将 `$pack` 设为已校验的增强语音目录。语音实验会使用合成数据，不需要话筒。ABI 测试使用 x64 MinGW-w64 的 g++，读取用户指定的已验证插件。公开 C++ 示例也可用 [MSVC 编译](rcg-api.md)。
+有可选组件时，还可以运行以下独立检查。在 PowerShell 中将 `$pack` 设为已校验的增强语音目录。语音实验会使用合成数据，不需要话筒。框选识字实采集使用标准 DLL 和配套的图形 DLL。ABI 测试使用 x64 MinGW-w64 的 g++，读取用户指定的已验证插件。公开 C++ 示例也可用 [PowerShell 7 和 MSVC 编译](rcg-api.md)。
 
 ```powershell
 $pack = Join-Path $env:LOCALAPPDATA 'RCEasyControl\Voice\zh-en-1'
@@ -95,7 +95,7 @@ $pack = Join-Path $env:LOCALAPPDATA 'RCEasyControl\Voice\zh-en-1'
 .\bin\GraphicsChecks.exe 80
 ```
 
-在已构建标准模块的目录运行。程序会自行检测可选插件并交替测量两条路径。测量解释和局限见 [性能与测试](performance.md)。
+在已构建标准模块的目录运行。程序会自行检测可选插件。插件通过加载检查时交替测量两条路径，其他情况下仅测标准路径。测量解释和局限见 [性能与测试](performance.md)。
 
 ## Prerequisites
 
@@ -115,4 +115,4 @@ Use the [test commands above](#运行测试) in an interactive Windows session w
 - `-Benchmark` adds desktop timing and synthesized speech tests. Inspect the reference and transcript separately from recognition completion.
 - `-SpeechPack` takes an installed and verified [enhanced voice directory](guide.md#dictate-and-review). The input is synthetic. Planner and download fault tests use local servers. Allow over a minute for interrupted download tests.
 
-To [repeat the capture benchmark](#重复测量采集), build the standard module first. The program checks for the optional plugin and alternates the two paths when present. See [measurements and limitations](performance.md).
+To [repeat the capture benchmark](#重复测量采集), build the standard module first. The program checks whether the optional plugin can be loaded. It alternates both paths when the plugin loads and tests standard capture alone otherwise. See [measurements and limitations](performance.md).

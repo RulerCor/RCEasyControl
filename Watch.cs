@@ -29,7 +29,7 @@ sealed partial class PanelUI
     }
     async Task Watch()
     {
-        if (working || mcp || voiceCancel != null || InSheet)
+        if (working || mcp || voiceCancel != null || flow != null || liveCancel != null || InSheet)
             return;
         var target = picker.SelectedItem as Target;
         if (target == null)
@@ -37,6 +37,8 @@ sealed partial class PanelUI
             Status("请选择目标窗口。", true);
             return;
         }
+        ClearDrawing();
+        observing = true;
         long id = ++revision;
         var c = current = new CancellationTokenSource();
         var ct = c.Token;
@@ -46,10 +48,17 @@ sealed partial class PanelUI
         var scope = task = CreateScope(target, false);
         Status("持续观察中，仅读取本地窗口。");
         var clock = Stopwatch.StartNew();
+        using var activity = Ledger.Shared.BeginTask(ActivityJournal.TaskKind.Watch);
         int count = 0, changes = 0, unchanged = 0;
         ulong previous = 0;
         try
         {
+            if (scope.Picture && !scope.Ocr && GraphicsBridge.CanWatch)
+            {
+                await LiveWatch(id, scope, activity, ct);
+                activity.Complete(true);
+                return;
+            }
             while (clock.Elapsed < TimeSpan.FromMinutes(10))
             {
                 ct.ThrowIfCancellationRequested();
@@ -63,6 +72,8 @@ sealed partial class PanelUI
                 ct.ThrowIfCancellationRequested();
                 var hash = await Task.Run(() => Sample(f.View.image), ct);
                 ct.ThrowIfCancellationRequested();
+                if (id != revision || !scope.Active)
+                    throw new OperationCanceledException(scope.Token);
                 count++;
                 bool changed = f.Added + f.Removed > 0 || hash != previous;
                 previous = hash;
@@ -81,19 +92,63 @@ sealed partial class PanelUI
                 await Task.Delay((int)Math.Max(180, goal - t.ElapsedMilliseconds), ct);
             }
             Status("本次观察已满 10 分钟。");
+            activity.Complete(true);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { if (id == revision) { Status(ex.Message, true); Note(ex.Message); } }
         finally
         {
+            scope.End();
             if (id == revision)
             {
-                scope.End();
+                observing = false;
                 task = null;
                 current = null;
                 Busy(false);
             }
             c.Dispose();
         }
+    }
+
+    async Task LiveWatch(long id, Session scope, ActivityJournal.TaskRun activity, CancellationToken ct)
+    {
+        int count = 0, changes = 0;
+        Frame previous = null;
+        var clock = Stopwatch.StartNew();
+        // The dispatcher only sees the latest verified local preview. Back pressure
+        // is intentional. The capture pool drops frames when presentation is slow.
+        await scope.Stream(1440, prefs.Pace == 2 ? 34 : prefs.Pace == 1 ? 250 : 100, 600000, f =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var v = f.View;
+            activity.RecordPhase(ActivityJournal.PhaseKind.Graphics, TimeSpan.FromTicks(v.copyUs * 10L), true);
+            bool changed = previous == null || f.Added + f.Removed > 0;
+            if (!changed)
+            {
+                var a = previous.View.image;
+                var b = v.image;
+                changed = a.PixelWidth != b.PixelWidth || a.PixelHeight != b.PixelHeight ||
+                    VisualDelta.Compare(a, b, cancel: ct).Changed;
+            }
+            count++;
+            if (changed)
+            {
+                if (previous != null)
+                    changes++;
+                previous = f;
+            }
+            return W.Dispatcher.Invoke(() =>
+            {
+                if (id != revision || !scope.Active || ct.IsCancellationRequested || W.WindowState == WindowState.Minimized)
+                    return false;
+                if (changed)
+                    Present(f);
+                Status("RCG 实时观察    " + count + " 帧   ·   " + changes + " 次变化    仅本机");
+                return true;
+            });
+        }, ct);
+        ct.ThrowIfCancellationRequested();
+        if (revision == id)
+            Status(clock.Elapsed >= TimeSpan.FromMinutes(9.99) ? "实时观察已满 10 分钟。" : "已结束实时观察。");
     }
 }

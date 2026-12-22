@@ -1,14 +1,17 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
-using System.Windows.Media;
 
 sealed partial class PanelUI
 {
     internal Func<CancellationToken, Task<CodexLink.Result>> CheckConnection = CodexLink.CheckAsync;
     internal Func<CodexLink.Result, bool, CancellationToken, Task<CodexLink.Result>> ChangeConnection = CodexLink.ChangeAsync;
+    internal Action<string> CopyMcpText = Clipboard.SetText;
 
     void ConnectionPanel()
     {
@@ -17,7 +20,7 @@ sealed partial class PanelUI
         BeginSheet("Codex 接入", "完成", Dismiss);
         Visible("Decline", false);
         // Opening a sheet never runs the CLI. Only an explicit check reveals an action.
-        Line("连接后，Codex 可以请求访问一个窗口。每次共享都需要你选窗，实际操作仍需确认。无需配置任务模型。");
+        Line("MCP 客户端可以请求访问一个窗口。每次共享都需要你选窗并授权，实际操作仍需确认。无需配置任务模型。");
         var row = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
         var check = new Button { Name = "LinkCheck", Content = "检查接入状态", Margin = new Thickness(0, 0, 8, 6) };
         var change = new Button { Name = "LinkChange", Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 6) };
@@ -41,15 +44,7 @@ sealed partial class PanelUI
             Visibility = Visibility.Collapsed
         };
         Body.Children.Add(card);
-        {
-            Line("其他 MCP 客户端", true);
-            Line("使用标准输入输出启动此程序，单独添加参数 --mcp。");
-            string exe = System.Reflection.Assembly.GetExecutingAssembly().Location;
-            var executable = new TextBox { Text = exe, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 8) };
-            AutomationPropertiesShim(executable, "MCP 启动程序路径");
-            executable.GotKeyboardFocus += (s, e) => executable.SelectAll();
-            Body.Children.Add(executable);
-        }
+        var profiles = AddMcpProfiles();
         CodexLink.Result current = null;
         CancellationTokenSource pending = null;
         bool dismissed = false, removing = false, changing = false;
@@ -71,7 +66,8 @@ sealed partial class PanelUI
             detail.Text = info;
             path.Text = string.IsNullOrEmpty(cli) ? "" : "Codex CLI   " + cli;
             path.Visibility = path.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-            card.BringIntoView();
+            if (!profiles.IsKeyboardFocusWithin)
+                card.BringIntoView();
         }
         void Show(CodexLink.Result result, bool submitted = false)
         {
@@ -173,5 +169,130 @@ sealed partial class PanelUI
         check.Click += async (_, __) => await RequestLink(false);
         change.Click += async (_, __) => await RequestLink(true);
         check.Focus();
+    }
+
+    StackPanel AddMcpProfiles()
+    {
+        Line("手动配置 MCP 客户端", true);
+        var section = new StackPanel();
+        Body.Children.Add(section);
+        var clients = new ComboBox
+        {
+            Name = "McpProfileClient",
+            SelectedValuePath = nameof(ComboBoxItem.Tag),
+            MinHeight = 39,
+            Margin = new Thickness(0, 3, 0, 8)
+        };
+        foreach (var option in McpProfiles.Options)
+            clients.Items.Add(new ComboBoxItem { Content = option.DisplayName, Tag = option.ClientId });
+        AutomationPropertiesShim(clients, "MCP 客户端");
+        section.Children.Add(clients);
+        var help = new TextBlock { Name = "McpProfileHelp", TextWrapping = TextWrapping.Wrap, LineHeight = 24 };
+        section.Children.Add(help);
+
+        var details = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        section.Children.Add(details);
+        var fields = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
+        fields.Children.Add(new TextBlock { Text = "程序路径", FontWeight = FontWeights.SemiBold });
+        var command = ProfileTextBox("McpProfileCommand", "MCP 启动程序路径");
+        fields.Children.Add(command);
+        var arguments = new TextBlock { Name = "McpProfileArguments", Margin = new Thickness(0, 4, 0, 0) };
+        fields.Children.Add(arguments);
+        details.Children.Add(fields);
+
+        var snippet = ProfileTextBox("McpProfileSnippet", "MCP 配置片段");
+        details.Children.Add(snippet);
+        var buttons = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var copySnippet = new Button { Name = "McpProfileCopy", Margin = new Thickness(0, 0, 8, 6) };
+        var copyCommand = new Button { Name = "McpProfileCopyCommand", Content = "复制程序路径", Margin = new Thickness(0, 0, 0, 6) };
+        buttons.Children.Add(copySnippet);
+        buttons.Children.Add(copyCommand);
+        details.Children.Add(buttons);
+        var status = new TextBlock { Name = "McpProfileStatus", TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        details.Children.Add(status);
+
+        string executable = System.Reflection.Assembly.GetExecutingAssembly().Location;
+        McpProfiles.Profile profile = null;
+        void UpdateProfile()
+        {
+            profile = null;
+            status.Text = string.Empty;
+            details.Visibility = Visibility.Collapsed;
+            command.Clear();
+            arguments.Text = string.Empty;
+            snippet.Clear();
+            copySnippet.IsEnabled = copyCommand.IsEnabled = false;
+            if (!((clients.SelectedItem as ComboBoxItem)?.Tag is McpProfiles.Client client))
+            {
+                help.Text = "请选择要手动配置的 MCP 客户端。";
+                return;
+            }
+            bool generic = client == McpProfiles.Client.Generic;
+            try
+            {
+                profile = McpProfiles.Create(client, executable);
+            }
+            catch (ArgumentException)
+            {
+                help.Text = generic
+                    ? "当前程序路径无法生成配置。请从本机磁盘上的应用副本打开。"
+                    : "当前程序路径无法用于此客户端。请尝试选择通用 MCP，或从不含变量式字符的本地安装路径打开。";
+                return;
+            }
+
+            help.Text = client == McpProfiles.Client.CodexCli
+                ? "可在上方检查同一条 rceasycontrol 登记。" + profile.Instructions
+                : profile.Instructions;
+            fields.Visibility = copyCommand.Visibility = generic ? Visibility.Visible : Visibility.Collapsed;
+            if (generic)
+            {
+                command.Text = profile.Command;
+                arguments.Text = "参数  " + string.Join(" ", profile.Arguments);
+            }
+            snippet.Text = profile.Snippet;
+            AutomationPropertiesShim(snippet, generic ? "PowerShell 启动命令" : "MCP 配置片段");
+            copySnippet.Content = generic ? "复制启动命令" : "复制配置";
+            copySnippet.IsEnabled = true;
+            copyCommand.IsEnabled = generic;
+            details.Visibility = Visibility.Visible;
+        }
+
+        void Copy(string value, string confirmation)
+        {
+            if (string.IsNullOrEmpty(value))
+                return;
+            try
+            {
+                CopyMcpText(value);
+                status.Text = confirmation;
+            }
+            catch (ExternalException)
+            {
+                status.Text = "暂时无法访问剪贴板。请重试，或选中文本后按 Ctrl+C。";
+            }
+            UIElementAutomationPeer.CreatePeerForElement(status)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        }
+
+        clients.SelectionChanged += (s, e) => UpdateProfile();
+        copySnippet.Click += (s, e) => Copy(profile?.Snippet, "已复制。");
+        copyCommand.Click += (s, e) => Copy(copyCommand.IsEnabled ? profile?.Command : null, "已复制程序路径。");
+        clients.SelectedValue = McpProfiles.Client.Generic;
+        return section;
+    }
+
+    static TextBox ProfileTextBox(string name, string label)
+    {
+        var box = new TextBox
+        {
+            Name = name,
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalContentAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        AutomationPropertiesShim(box, label);
+        return box;
     }
 }

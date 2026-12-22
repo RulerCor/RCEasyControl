@@ -31,27 +31,90 @@ function Invoke-CheckGroup([string]$Name, [scriptblock]$Block) {
 }
 function Build-Check([string]$Name) {
     $sources = @("tests/$Name.cs")
+    if ($name -eq 'SpeechAimChecks') { $sources += 'tests/CaptureLifetimeChecks.cs' }
+    if ($Name -in 'VisionChecks','WatchBoxChecks') { $sources += 'tests/GraphicsChecks.cs' }
+    if ($Name -eq 'LivePanelChecks') { $sources += 'tests/LiveCalloutChecks.cs' }
+    if ($Name -eq 'LivePicturesChecks') { $sources += @('tests/LivePicturesWindow.cs','tests/RealtimeChecks.cs') }
+    if ($Name -eq 'VoiceWarmthChecks') { $sources += @('tests/StreamingChecks.cs','tests/VoiceChecks.cs') }
+    if ($Name -in 'LiveSessionChecks','LivePanelChecks','LivePictureFollowChecks','LessonChannelChecks','LessonPanelChecks') { $sources += 'tests/RealtimeChecks.cs' }
     if ($Name -in 'SpeechBench','StreamingChecks') { $sources += 'tests/VoiceChecks.cs' }
-    if ($Name -in 'WorkspaceChecks','WorkflowChecks','CodexPanelChecks') { $sources += 'tests/DictationChecks.cs' }
+    if ($Name -in 'WorkspaceChecks','WorkflowChecks','CodexPanelChecks','SpeechChoiceChecks','WordReviewChecks') { $sources += 'tests/DictationChecks.cs' }
     & .\build.ps1 -ManagedOnly -TestMain $Name -TestSources $sources -OutDir $scratch
     Copy-Item -LiteralPath (Join-Path $bin 'RCEasyControl.Capture.dll') -Destination $scratch -Force
     $plugin = Join-Path $bin 'RCEasyControl.Graphics.dll'
     if (Test-Path -LiteralPath $plugin) { Copy-Item -LiteralPath $plugin -Destination $scratch -Force }
 }
 & .\build.ps1 -ManagedOnly:$ManagedOnly
-foreach ($name in 'PlannerChecks','StorageChecks','VoiceChecks','VoicePackChecks','VoiceSourcesChecks','SapiCommandsChecks','SpokenChecks','DictationChecks','CodexPanelChecks','WorkspaceChecks','WorkflowChecks','OcrChecks','DesktopChecks','PointerChecks','RunbookChecks','GrantChecks','RangeChecks','RadioChecks','ParallelChecks','BackgroundChecks','CapturePolicyChecks','GraphicsChecks') {
+foreach ($name in 'PlannerChecks','StorageChecks','VoiceChecks','VoicePackChecks','VoiceSourcesChecks','SapiCommandsChecks','SpokenChecks','DictationChecks','CodexPanelChecks','WorkspaceChecks','WorkflowChecks','OcrChecks','DesktopChecks','PointerChecks','RunbookChecks','GrantChecks','RangeChecks','RadioChecks','ParallelChecks','BackgroundChecks','CapturePolicyChecks','GraphicsChecks','VisionChecks','NarratorChecks','JournalChecks','VisualDeltaChecks','LeaseChecks','KeyChecks','GuideChecks','LocalGuideChecks','TrayChecks','ProfileChecks','LeadChecks','LiveMicChecks','RealtimeChecks','LiveSessionChecks','ConnectPanelChecks','LatencyChecks','LivePanelChecks','CompanionChecks','LivePictureFollowChecks','GuidePanelChecks','ContextSpeechChecks','SpeechChoiceChecks','McpManualChecks','CompanionContextChecks','AutoFlowChecks','SpeechCorpusChecks','LivePicturesChecks','CompactRawChecks','LessonChannelChecks','SpeechDisambiguationChecks','LessonPanelChecks','WatchBoxChecks','WordReviewChecks','ExpansionPanelChecks','BranchPairChecks','VisualPointerChecks','SpeechAimChecks','FollowPointChecks','FollowSwitchChecks') {
     Invoke-CheckGroup $name {
         Build-Check $name
         $exe = Join-Path $scratch "$name.exe"
         if ($name -in 'RunbookChecks','StorageChecks') { & $exe --store-root $scratch }
-        elseif ($name -in 'RangeChecks','RadioChecks','WorkflowChecks') {
+        elseif ($name -in 'RangeChecks','RadioChecks','WorkflowChecks','LeaseChecks','KeyChecks','GuideChecks','ConnectPanelChecks','LatencyChecks','LivePanelChecks','CompanionChecks','GuidePanelChecks','CompanionContextChecks','AutoFlowChecks','LessonPanelChecks','ExpansionPanelChecks','BranchPairChecks','VisualPointerChecks','SpeechAimChecks','FollowPointChecks','FollowSwitchChecks') {
             Build-Check 'PrivateRun'
             & (Join-Path $scratch 'PrivateRun.exe') $exe
+        }
+        elseif ($name -in 'LivePicturesChecks','WatchBoxChecks') { & $exe --input-desktop }
+        elseif ($name -eq 'CompactRawChecks') { & $exe pixels }
+        elseif ($name -eq 'SpeechCorpusChecks') { & $exe --verify }
+        elseif ($name -eq 'McpManualChecks') {
+            Build-Check 'PrivateRun'
+            & (Join-Path $scratch 'PrivateRun.exe') $exe ('"' + (Resolve-Path -LiteralPath docs/mcp.md).Path + '"')
+        }
+        elseif ($name -in 'SpeechChoiceChecks','WordReviewChecks') {
+            Build-Check 'PrivateRun'
+            & (Join-Path $scratch 'PrivateRun.exe') $exe ('"' + $scratch + '"')
+        }
+        elseif ($name -eq 'LiveSessionChecks') {
+            & $exe
+            if($LASTEXITCODE){throw 'Live loopback regression failed'}
+            Build-Check 'PrivateRun'
+            & (Join-Path $scratch 'PrivateRun.exe') $exe --desktop
         }
         elseif ($name -eq 'BackgroundChecks') { & $exe --require-capture }
         elseif ($name -in 'GrantChecks','DictationChecks','CodexPanelChecks','WorkspaceChecks') { & $exe $scratch }
         else { & $exe }
     }
+}
+Invoke-CheckGroup 'PrivacyPerfChecks' {
+    Build-Check 'PrivateRun'
+    Build-Check 'PrivacyPerfChecks'
+    & (Join-Path $scratch 'PrivateRun.exe') (Join-Path $scratch 'PrivacyPerfChecks.exe') 'production 120'
+}
+Invoke-CheckGroup 'FormPrivacyChecks' {
+    $plain = Join-Path $scratch 'controls-only'
+    & .\build.ps1 -ManagedOnly -TestMain FormPrivacyChecks -TestSources tests/FormPrivacyChecks.cs -OutDir $plain
+    Build-Check 'PrivateRun'
+    & (Join-Path $scratch 'PrivateRun.exe') (Join-Path $plain 'FormPrivacyChecks.exe')
+}
+Invoke-CheckGroup 'PickedSurfaceChecks' {
+    $checks = Join-Path $scratch 'picked-surface'
+    $prior = $env:CL
+    try {
+        $env:CL = "$prior /DRCE_PICKED_CHECKS=1".Trim()
+        & .\build.ps1 -OutDir $checks -TestMain PickedSurfaceChecks -TestSources tests/PickedSurfaceChecks.cs
+        & (Join-Path $checks 'PickedSurfaceChecks.exe')
+    } finally { $env:CL = $prior }
+}
+Invoke-CheckGroup 'CaptureLifetimeChecks' {
+    $offline = Join-Path $scratch 'capture-lifetime'
+    & .\build.ps1 -ManagedOnly -TestMain CaptureLifetimeChecks -TestSources tests/CaptureLifetimeChecks.cs -OutDir $offline
+    & .\build.ps1 -ManagedOnly -TestMain PrivateRun -TestSources tests/PrivateRun.cs -OutDir $scratch
+    & (Join-Path $scratch 'PrivateRun.exe') (Join-Path $offline 'CaptureLifetimeChecks.exe')
+}
+Invoke-CheckGroup 'CaptureStressLifeChecks' {
+    $offline = Join-Path $scratch 'capture-stress-life'
+    & .\build.ps1 -ManagedOnly -TestMain CaptureStressLifeChecks -TestSources @('tests/CaptureStressLifeChecks.cs', 'tests/CaptureLifetimeChecks.cs') -OutDir $offline
+    & .\build.ps1 -ManagedOnly -TestMain PrivateRun -TestSources tests/PrivateRun.cs -OutDir $scratch
+    foreach ($mode in 'offline', '--watch', '--read', '--close', '--idle') {
+        & (Join-Path $scratch 'PrivateRun.exe') (Join-Path $offline 'CaptureStressLifeChecks.exe') $mode
+        if ($LASTEXITCODE -ne 0) { throw "CaptureStressLifeChecks $mode returned $LASTEXITCODE" }
+    }
+}
+Invoke-CheckGroup 'VoiceFlowChecks' {
+    Build-Check 'VoiceFlowChecks'
+    if($SpeechPack){ & (Join-Path $scratch 'VoiceFlowChecks.exe') (Resolve-Path -LiteralPath $SpeechPack).Path }
+    else { & (Join-Path $scratch 'VoiceFlowChecks.exe') }
 }
 Invoke-CheckGroup 'TargetSignalsChecks' {
     Build-Check 'TargetSignalsChecks'
@@ -59,6 +122,12 @@ Invoke-CheckGroup 'TargetSignalsChecks' {
     & (Join-Path $scratch 'PrivateRun.exe') (Join-Path $scratch 'TargetSignalsChecks.exe')
 }
 if ($SpeechPack) {
+    Invoke-CheckGroup 'VoiceWarmthChecks' {
+        Build-Check 'VoiceWarmthChecks'
+        Build-Check 'PrivateRun'
+        $testFolders = '"{0}" "{1}"' -f (Resolve-Path -LiteralPath $SpeechPack).Path, $scratch
+        & (Join-Path $scratch 'PrivateRun.exe') (Join-Path $scratch 'VoiceWarmthChecks.exe') $testFolders
+    }
     Invoke-CheckGroup 'StreamingChecks' {
         Build-Check 'StreamingChecks'
         & (Join-Path $scratch 'StreamingChecks.exe') (Resolve-Path -LiteralPath $SpeechPack).Path
@@ -67,8 +136,12 @@ if ($SpeechPack) {
 Invoke-CheckGroup 'MCP' {
     Build-Check 'McpHarness'
     Build-Check 'DeltaChecks'
+    Build-Check 'McpPictureChecks'
     $delta = Join-Path $scratch 'DeltaChecks.exe'
-    & node tests/mcp-checks.cjs (Join-Path $scratch 'McpHarness.exe') --ocr --require-batch "--delta-exe=$delta"
+    $image = Join-Path $scratch 'McpPictureChecks.exe'
+    & $image --codec
+    if ($LASTEXITCODE) { throw 'Image encoding test failed' }
+    & node tests/mcp-checks.cjs (Join-Path $scratch 'McpHarness.exe') --ocr --require-batch "--delta-exe=$delta" "--image-exe=$image" --image-edge
 }
 Invoke-CheckGroup 'Integration' {
     Build-Check 'Integration'

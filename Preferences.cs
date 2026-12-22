@@ -18,10 +18,22 @@ sealed class Preferences
     public string Url = "", Model = "", Key = "", Language = "", Voice = "";
     public bool Responses, Remember, ReduceMotion, SaveModel, OneReview = true;
     public int Rounds = 12;
+    public string Directions = "", FastModel = "", Speaker = "", PanelKey = "";
+    public bool QuickCompanion;
+    public int VoiceWarmSeconds = StreamingVoice.DefaultRetentionSeconds;
+    public bool ChooseFastModel, ReadStages, VoicePreview;
+    public int Pace, CaptionTone, SpeechRate, SpeechVolume = 75;
     public List<Recipe> Recipes = new List<Recipe>();
     // The revision travels with the edited snapshot and is outside the persisted schema.
     internal string StoreRevision;
-    public ModelOptions Options() => new ModelOptions { Url = Url, Model = Model, Key = Key, Responses = Responses };
+    public ModelOptions Options() => new ModelOptions
+    {
+        Url = Url,
+        Model = ChooseFastModel && !string.IsNullOrWhiteSpace(FastModel) ? FastModel : Model,
+        Key = Key,
+        Responses = Responses,
+        Directions = Directions
+    };
     public Preferences Copy() => new Preferences
     {
         Url = Url,
@@ -33,8 +45,21 @@ sealed class Preferences
         ReduceMotion = ReduceMotion,
         Language = Language,
         Voice = Voice,
+        VoiceWarmSeconds = VoiceWarmSeconds,
         OneReview = OneReview,
         Rounds = Rounds,
+        Directions = Directions,
+        FastModel = FastModel,
+        ChooseFastModel = ChooseFastModel,
+        Speaker = Speaker,
+        ReadStages = ReadStages,
+        VoicePreview = VoicePreview,
+        PanelKey = PanelKey,
+        QuickCompanion = QuickCompanion,
+        Pace = Pace,
+        CaptionTone = CaptionTone,
+        SpeechRate = SpeechRate,
+        SpeechVolume = SpeechVolume,
         Recipes = Recipes?.ToList(),
         StoreRevision = StoreRevision
     };
@@ -155,7 +180,8 @@ sealed class LocalStore
     {
         if (!p.SaveModel)
         {
-            p.Url = p.Model = "";
+            p.Url = p.Model = p.FastModel = "";
+            p.ChooseFastModel = false;
             p.Responses = p.Remember = false;
         }
         if (!p.Remember)
@@ -166,6 +192,13 @@ sealed class LocalStore
     {
         if (p?.Recipes == null)
             throw new InvalidDataException("任务库格式无效。");
+        if (!StreamingVoice.ValidRetention(p.VoiceWarmSeconds))
+            throw new InvalidDataException("增强语音保温时间无效。");
+        if (p.Pace < 0 || p.Pace > 2 || p.CaptionTone < 0 || p.CaptionTone > 3 ||
+            p.SpeechRate < -10 || p.SpeechRate > 10 || p.SpeechVolume < 0 || p.SpeechVolume > 100 ||
+            (p.Directions?.Length ?? 0) > 1600 || (p.FastModel?.Length ?? 0) > 180 ||
+            (p.Speaker?.Length ?? 0) > 256 || (p.PanelKey?.Length ?? 0) > 80)
+            throw new InvalidDataException("协作偏好格式无效。");
         if (p.Recipes.Count > MaxRecipes)
             throw new InvalidDataException("最多保存 40 项任务。");
         foreach (var recipe in p.Recipes)

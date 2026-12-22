@@ -14,12 +14,12 @@ using F = System.Windows.Forms;
 // verifiable colour in its centre. Timings include both privacy checks and JPEG.
 static class GraphicsChecks
 {
-    const int UpdateTest = 0x81a2;
+    internal const int UpdateTest = 0x81a2;
     static readonly CancellationToken None = CancellationToken.None;
     [DllImport("user32")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, int msg, IntPtr wp, IntPtr lp, uint flags, int timeout, out IntPtr reply);
-    static Color Chip(int id) => Color.FromArgb((id * 53 + 137) % 239 + 8, (id * 97 + 113) % 239 + 8, (id * 131 + 13) % 239 + 8);
-    sealed class Fixture : F.Form
+    internal static Color Chip(int id) => Color.FromArgb((id * 53 + 137) % 239 + 8, (id * 97 + 113) % 239 + 8, (id * 131 + 13) % 239 + 8);
+    internal sealed class Fixture : F.Form
     {
         int id;
         public Fixture(int w, int h)
@@ -60,8 +60,14 @@ static class GraphicsChecks
                     g.FillRectangle(b, 30 + i * 4, h - 112, 1 + (i / 32), 80);
             }
         }
+        [DllImport("user32")] static extern bool SetWindowDisplayAffinity(IntPtr window, uint affinity);
         protected override void WndProc(ref F.Message m)
         {
+            if (m.Msg == UpdateTest + 1)
+            {
+                m.Result = SetWindowDisplayAffinity(Handle, (uint)m.WParam.ToInt32()) ? new IntPtr(1) : IntPtr.Zero;
+                return;
+            }
             if (m.Msg == UpdateTest)
             {
                 id = m.WParam.ToInt32();
@@ -79,7 +85,7 @@ static class GraphicsChecks
     }
     static double Ms(long ticks) => 1000.0 * ticks / Stopwatch.Frequency;
     static double P(List<double> data, double p) => data.OrderBy(x => x).ElementAt(Math.Max(0, (int)Math.Ceiling(p * data.Count) - 1));
-    static void Validate(BitmapSource image, int id)
+    internal static void Validate(BitmapSource image, int id)
     {
         int midX = image.PixelWidth / 2, midY = image.PixelHeight / 2;
         var pixels = new byte[4];
@@ -107,6 +113,7 @@ static class GraphicsChecks
                 Thread.Sleep(240);
                 int id = 0;
                 Environment.SetEnvironmentVariable("RCEASYCONTROL_CAPTURE", "auto");
+                using var grant = GraphicsBridge.Lifetime.Retain(target.H);
                 var modes = GraphicsBridge.Enabled ? new[] { "standard", "auto" } : new[] { "standard" };
                 var all = modes.ToDictionary(m => m, m => new List<double>());
                 var jpeg = modes.ToDictionary(m => m, m => new List<double>());
@@ -173,7 +180,7 @@ static class GraphicsChecks
             }
             finally
             {
-                GraphicsBridge.Reset(IntPtr.Zero);
+                // Closing the last lease releases this fixture without touching other windows.
                 child.Refresh();
                 if (!child.HasExited)
                 {

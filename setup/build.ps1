@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$Payload,
     [Parameter(Mandatory)][string]$OutFile,
-    [string]$Version = '1.0.0',
+    [string]$Version = '1.1.0',
     [string]$WorkDirectory
 )
 
@@ -40,7 +40,7 @@ $scratchParent = Get-LocalPath $WorkDirectory
 $scratch = [IO.Path]::Combine($scratchParent, '.rceb-' + [Guid]::NewGuid().ToString('N'))
 
 $required = @('RCEasyControl.exe', 'RCEasyControl.Capture.dll')
-$files = $required + @('RCEasyControl.Graphics.dll', 'README.md', 'Connect-Codex.cmd')
+$files = $required + @('RCEasyControl.Graphics.dll', 'README.md', 'Connect-Codex.cmd', 'THIRD-PARTY-NOTICES.txt')
 $included = foreach ($name in $files) {
     $candidate = Get-LocalPath (Join-Path $payloadPath $name)
     if ([IO.File]::Exists($candidate)) {

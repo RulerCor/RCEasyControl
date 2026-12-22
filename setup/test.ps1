@@ -126,6 +126,7 @@ $secondGraphics = Join-Path $secondGraphicsPayload $graphicsName
 $secondGraphicsHash = (Get-FileHash -LiteralPath $secondGraphics).Hash
 [IO.File]::WriteAllText((Join-Path $firstPayload 'README.md'), 'RCEasyControl release fixture 1.0.0')
 [IO.File]::WriteAllText((Join-Path $secondPayload 'README.md'), 'RCEasyControl release fixture 1.0.1')
+[IO.File]::WriteAllText((Join-Path $secondPayload 'THIRD-PARTY-NOTICES.txt'), 'License fixture')
 [IO.File]::WriteAllText((Join-Path $firstPayload 'Connect-Codex.cmd'), '@rem RCEasyControl fixture')
 [IO.File]::WriteAllText((Join-Path $firstPayload 'ignore.bin'), 'Unlisted fixture')
 [IO.File]::WriteAllText((Join-Path $firstPayload 'RCEasyControl.Graphics.pdb'), 'Unlisted graphics companion fixture')
@@ -140,7 +141,7 @@ $secondWithGraphics = Join-Path $work 'RCEasyControl-Setup-1.0.1-graphics-x64.ex
 & $build -Payload $secondGraphicsPayload -OutFile $secondWithGraphics -Version 1.0.1 -WorkDirectory $work | Out-Null
 Assert-Resources $first @('RCEasyControl.exe', $captureName, $graphicsName, 'README.md', 'Connect-Codex.cmd')
 Assert-Resources $standard @('RCEasyControl.exe', $captureName)
-Assert-Resources $second @('RCEasyControl.exe', $captureName, 'README.md')
+Assert-Resources $second @('RCEasyControl.exe', $captureName, 'README.md', 'THIRD-PARTY-NOTICES.txt')
 Assert-Resources $secondWithGraphics @('RCEasyControl.exe', $captureName, $graphicsName)
 $bytes = [IO.File]::ReadAllBytes($first)
 $pe = [BitConverter]::ToInt32($bytes, 60)
@@ -207,6 +208,7 @@ Invoke-Isolated $second $sandbox '' 0 'Update while preserving desktop choice'
 Assert-AppVersion $sandbox '1.0.1'
 Assert-Graphics $sandbox
 Assert (!(Test-Path -LiteralPath (Join-Path $app 'Connect-Codex.cmd'))) 'Stale optional file survived the update.'
+Assert ([IO.File]::ReadAllText((Join-Path $app 'THIRD-PARTY-NOTICES.txt')) -ceq 'License fixture') 'The update lost the third-party notice.'
 Assert (Test-Path -LiteralPath $desktop) 'Update changed desktop choice.'
 Invoke-Isolated $first $sandbox '' 4 'Reject accidental downgrade'
 Invoke-Isolated $second $sandbox '--no-desktop' 0 'Same-version repair without desktop shortcut'
@@ -221,6 +223,7 @@ Invoke-Isolated $second $sandbox '--rollback' 0 'Rollback to previous version'
 Assert-AppVersion $sandbox '1.0.0'
 Assert-Graphics $sandbox $graphicsHash
 Assert (Test-Path -LiteralPath (Join-Path $app 'Connect-Codex.cmd')) 'Rollback did not restore the optional file.'
+Assert (!(Test-Path -LiteralPath (Join-Path $app 'THIRD-PARTY-NOTICES.txt'))) 'Rollback kept a notice from a different build.'
 Assert (!(Test-Path -LiteralPath $desktop)) 'Rollback changed desktop choice.'
 Invoke-Isolated $second $sandbox '--rollback' 0 'Swap back to version 1.0.1'
 Assert-AppVersion $sandbox '1.0.1'

@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -25,7 +26,17 @@ static class PilotPointer
     const int CaptureTimeoutMs = 4500, ActionTimeoutMs = 6000;
     static readonly IntPtr PhysicalDpi = new IntPtr(-4);
     static readonly ConditionalWeakTable<View, Observation> Observations = new ConditionalWeakTable<View, Observation>();
-    static int applying, capturing;
+    static readonly HashSet<IntPtr> applying = new HashSet<IntPtr>(), capturing = new HashSet<IntPtr>();
+    static bool Enter(HashSet<IntPtr> slots, IntPtr hwnd)
+    {
+        lock (slots)
+            return hwnd != IntPtr.Zero && slots.Count < 6 && slots.Add(hwnd);
+    }
+    static void Leave(HashSet<IntPtr> slots, IntPtr hwnd)
+    {
+        lock (slots)
+            slots.Remove(hwnd);
+    }
 
     // Anchor the actual image to its desktop, geometry and DPI before showing it.
     // A view that cannot be safely bound remains useful for reading.
@@ -70,17 +81,19 @@ static class PilotPointer
         catch (Exception e) { throw new PointerFailure("无法验证图片坐标操作。", e); }
     }
 
-    public static void Apply(View v, PointAction action, CancellationToken ct)
+    public static void Apply(View v, PointAction action, CancellationToken ct, Action beforeDispatch = null, int dragDelay = 12)
     {
         RequireWorker();
-        Require(Interlocked.CompareExchange(ref applying, 1, 0) == 0, "已有图片坐标操作正在执行。");
+        Require(dragDelay >= 4 && dragDelay <= 32, "拖动间隔无效。");
+        var key = v?.target?.H ?? IntPtr.Zero;
+        Require(Enter(applying, key), "该窗口已有画面操作，或并行任务已满。");
         try
         {
             var clock = Stopwatch.StartNew();
             CheckStop(ct, clock);
             using (new DpiScope(PhysicalDpi))
             {
-                var request = new Request(v, action);
+                var request = new Request(v, action) { BeforeDispatch = beforeDispatch };
                 var path = RoutePath(request);
                 lock (request.Observation)
                 {
@@ -88,9 +101,10 @@ static class PilotPointer
                     if (validated != null)
                         validated.Check(request, path);
                 }
-                var fresh = Recapture(request, ct, clock);
+                var area = RecheckArea(request.Picture, request.Pixels);
+                var fresh = Recapture(request, area, ct, clock);
                 CheckAge(request.ObservedAt);
-                MatchPixels(request.Picture, fresh, request.Pixels);
+                MatchPixels(request.Picture, fresh, request.Pixels, area);
                 CheckDesktop();
                 CheckProcess(request.Target);
 
@@ -131,7 +145,7 @@ static class PilotPointer
                         SendAction(request, receiver, click == 0 ? ButtonDown : DoubleClick, LeftButton, last, ct, clock, ref release);
                         for (int i = 1; i < path.Length; i++)
                         {
-                            if (ct.WaitHandle.WaitOne(12))
+                            if (ct.WaitHandle.WaitOne(dragDelay))
                                 CheckStop(ct, clock);
                             var move = VerifyRoute(request, path, i, receiver);
                             last = move.Client;
@@ -158,7 +172,7 @@ static class PilotPointer
         }
         catch (PointerFailure) { throw; }
         catch (Exception e) { throw new PointerFailure("图片坐标操作失败，结果可能不完整。请重新观察。", e); }
-        finally { Volatile.Write(ref applying, 0); }
+        finally { Leave(applying, key); }
     }
 
     sealed class PointerFailure : InvalidOperationException
@@ -232,11 +246,12 @@ static class PilotPointer
 
     sealed class Request
     {
+        public Action BeforeDispatch;
         public readonly Observation Observation;
         public readonly Target Target;
         public readonly Placement Position;
         public readonly DateTime ObservedAt;
-        public readonly BitmapSource Picture;
+        public readonly ExactPixels Picture;
         public readonly string Op;
         public readonly int Delta;
         public readonly Pixel[] Pixels;
@@ -284,10 +299,19 @@ static class PilotPointer
         }
     }
 
-    static BitmapSource Unscaled(BitmapSource image, Box frame, out double scaleX, out double scaleY)
+    static ExactPixels Unscaled(BitmapSource image, Box frame, out double scaleX, out double scaleY)
     {
         scaleX = scaleY = 1;
         BitmapSource source = image;
+        if (GraphicsBridge.TryOriginal(image, out var paired))
+        {
+            Require(paired.PixelWidth == frame.Width &&
+                paired.PixelHeight == frame.Height && image.PixelWidth <= paired.PixelWidth && image.PixelHeight <= paired.PixelHeight,
+                "原始画面与窗口边界不一致，请重新观察。");
+            scaleX = image.PixelWidth / (double)paired.PixelWidth;
+            scaleY = image.PixelHeight / (double)paired.PixelHeight;
+            return paired;
+        }
         var transformed = image as TransformedBitmap;
         if (transformed != null)
         {
@@ -302,10 +326,10 @@ static class PilotPointer
         Require(source != null && source.Format == PixelFormats.Bgra32 && source.PixelWidth == frame.Width &&
             source.PixelHeight == frame.Height && Math.Abs(source.PixelWidth * scaleX - image.PixelWidth) <= 1 &&
             Math.Abs(source.PixelHeight * scaleY - image.PixelHeight) <= 1, "WGC 像素尺寸与 DWM 可见边框不一致，请重新观察。");
-        return source;
+        return new ExactPixels(source);
     }
 
-    static Pixel ToPixel(BitmapSource shown, BitmapSource source, double sx, double sy, int x, int y)
+    static Pixel ToPixel(BitmapSource shown, ExactPixels source, double sx, double sy, int x, int y)
     {
         Require(x >= 0 && y >= 0 && x < shown.PixelWidth && y < shown.PixelHeight, "坐标超出截图范围。");
         var pixel = new Pixel((int)((x + 0.5) / sx), (int)((y + 0.5) / sy));
@@ -313,10 +337,26 @@ static class PilotPointer
         return pixel;
     }
 
-    static BitmapSource Recapture(Request request, CancellationToken ct, Stopwatch clock)
+    const int CheckRadius = 12;
+    static Int32Rect RecheckArea(ExactPixels source, Pixel[] points)
+    {
+        int left = source.PixelWidth, top = source.PixelHeight, right = 0, bottom = 0;
+        foreach (var p in points)
+        {
+            left = Math.Min(left, Math.Max(0, p.X - CheckRadius));
+            top = Math.Min(top, Math.Max(0, p.Y - CheckRadius));
+            right = Math.Max(right, Math.Min(source.PixelWidth, p.X + CheckRadius + 1));
+            bottom = Math.Max(bottom, Math.Min(source.PixelHeight, p.Y + CheckRadius + 1));
+        }
+        Require(right > left && bottom > top, "无法复核操作区域，请重新读取。");
+        return new Int32Rect(left, top, right - left, bottom - top);
+    }
+
+    static BitmapSource Recapture(Request request, Int32Rect area, CancellationToken ct, Stopwatch clock)
     {
         var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        if (Interlocked.CompareExchange(ref capturing, 1, 0) != 0)
+        var key = request.Target.H;
+        if (!Enter(capturing, key))
         {
             stop.Dispose();
             throw new PointerFailure("上一次窗口复检仍在结束，请稍后重新观察。");
@@ -332,13 +372,15 @@ static class PilotPointer
                     CheckProcess(request.Target);
                     Require(request.Position.Same(ReadPlacement(request.Target, IntPtr.Zero)), "窗口在截图复检前已改变。");
                     // Recheck privacy before collecting another frame. The image stays in this process.
-                    var fresh = Desktop.Scan(request.Target, true, stop.Token);
+                    var fresh = Desktop.Scan(request.Target, true, stop.Token, true, false, 1440,
+                        area, request.Picture.PixelWidth, request.Picture.PixelHeight);
                     Require(request.Position.Same(ReadPlacement(request.Target, IntPtr.Zero)), "窗口在截图复检时已改变。");
-                    double sx, sy;
-                    return Unscaled(fresh.image, request.Position.Frame, out sx, out sy);
+                    Require(fresh.image.Format == PixelFormats.Bgra32 && fresh.image.PixelWidth == area.Width &&
+                        fresh.image.PixelHeight == area.Height && fresh.crop == area, "操作区域尺寸已改变，请重新读取。");
+                    return fresh.image;
                 }
             }
-            finally { Volatile.Write(ref capturing, 0); }
+            finally { Leave(capturing, key); }
         });
         try
         {
@@ -366,9 +408,9 @@ static class PilotPointer
         }
     }
 
-    static void MatchPixels(BitmapSource original, BitmapSource fresh, Pixel[] points)
+    static void MatchPixels(ExactPixels original, BitmapSource fresh, Pixel[] points, Int32Rect area)
     {
-        const int radius = 12;
+        const int radius = CheckRadius;
         byte[] before = new byte[(radius * 2 + 1) * (radius * 2 + 1) * 4];
         byte[] after = new byte[before.Length];
         foreach (var point in points)
@@ -379,7 +421,7 @@ static class PilotPointer
             var patch = new Int32Rect(left, top, width, height);
             int stride = width * 4;
             original.CopyPixels(patch, before, stride, 0);
-            fresh.CopyPixels(patch, after, stride, 0);
+            fresh.CopyPixels(new Int32Rect(left - area.X, top - area.Y, width, height), after, stride, 0);
             int center = (point.Y - top) * stride + (point.X - left) * 4;
             Require(before[center + 3] >= 240 && after[center + 3] >= 240, "动作落在透明或受保护的画面区域。");
             bool hasColor = false;
@@ -544,6 +586,7 @@ static class PilotPointer
             CheckStop(ct, clock);
             int timeout = Math.Min(MessageTimeoutMs, Remaining(clock));
             Require(timeout > 0, "图片坐标操作超时，请重新观察。");
+            request.BeforeDispatch?.Invoke();
             Volatile.Write(ref request.Observation.Used, true);
             attempted = true;
             Send(receiver, message, flags, parameter, timeout);

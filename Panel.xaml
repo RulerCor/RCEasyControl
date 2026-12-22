@@ -172,7 +172,7 @@
        <Grid Name="Options">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <StackPanel>
-         <DockPanel><Button Name="Watch" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Content="持续观察"/><Button Name="Refresh" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Content="刷新"/><TextBlock Style="{StaticResource Header}" Text="目标窗口"/></DockPanel>
+         <DockPanel><Button Name="Lesson" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Content="桌面讲解" ToolTip="用 Windows 选择窗口或显示器，先在本机预览"/><Button Name="Watch" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Content="持续观察"/><Button Name="Refresh" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Content="刷新"/><TextBlock Style="{StaticResource Header}" Text="目标窗口"/></DockPanel>
          <Grid Margin="0,8,1,0">
           <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <Button Name="TargetDrag" Grid.Column="1" Background="{DynamicResource Paper}" Width="44" Height="44" Margin="6,0,0,0" Padding="0" Cursor="Cross" AutomationProperties.Name="拖动到窗口进行选择" ToolTip="按住并拖到目标窗口，松开后选中。也可以按 Ctrl + L 打开窗口列表。">
@@ -187,7 +187,13 @@
           </ComboBox>
           <TextBlock Name="Prompt" VerticalAlignment="Center" Margin="14,0,32,0" IsHitTestVisible="False" Text="选择已打开的窗口" TextTrimming="CharacterEllipsis"/>
          </Grid>
-         <CheckBox Name="Strict" IsChecked="True" Margin="0,12,0,0" Content="仅后台操作" ToolTip="不自动切换到前台。需要辅助功能操作时暂停。"/>
+         <UniformGrid Name="Modes" Rows="1" Margin="0,10,0,6">
+          <RadioButton Name="Silent" GroupName="Route" Style="{StaticResource Pill}" IsChecked="True" Content="后台" ToolTip="只用定向操作，不移动系统鼠标"/>
+          <RadioButton Name="Automatic" GroupName="Route" Style="{StaticResource Pill}" Content="自动" ToolTip="优先后台。需要焦点时先征得你同意"/>
+          <RadioButton Name="Together" GroupName="Route" Style="{StaticResource Pill}" Content="前台" ToolTip="你手动切到目标后再开始，动鼠标或打字即可接管"/>
+          <RadioButton Name="Guide" GroupName="Route" Style="{StaticResource Pill}" Content="引导" ToolTip="只告诉你怎么做，原窗口不执行操作"/>
+         </UniformGrid>
+         <CheckBox Name="Strict" IsChecked="True" Visibility="Collapsed" Margin="0,12,0,0" Content="仅后台操作" ToolTip="不自动切换到前台。需要辅助功能操作时暂停。"/>
          <WrapPanel Margin="0,0,0,8">
           <CheckBox Name="Picture" Content="附带画面" Margin="0,0,14,0"/>
           <CheckBox Name="Ocr" Content="文字识别" Margin="0,0,14,0" IsEnabled="False"/>
@@ -198,7 +204,8 @@
         <StackPanel Grid.Row="1" Name="TaskHead" Margin="0,16,0,8">
          <Border Height="1" Background="{DynamicResource Line}" Margin="0,0,0,12"/>
          <DockPanel>
-          <Button Name="Mic" DockPanel.Dock="Right" Background="{DynamicResource Paper}" Padding="10,6" Content="听写  F8" AutomationProperties.Name="语音听写，按住 F8 说话"/>
+          <Button Name="Companion" DockPanel.Dock="Right" Background="{DynamicResource Ink}" Foreground="{DynamicResource Surface}" Padding="9,6" Content="协作  F9" AutomationProperties.Name="打开协作浮窗，F9" ToolTip="在目标窗口旁说话、打字或修改方向"/>
+          <Button Name="Mic" DockPanel.Dock="Right" Background="{DynamicResource Paper}" Padding="8,6" Margin="0,0,4,0" Content="听写  F8" AutomationProperties.Name="语音听写，按住 F8 说话"/>
           <StackPanel Orientation="Horizontal">
            <RadioButton GroupName="Engine" Name="Local" Style="{StaticResource Pill}" IsChecked="True" Content="本地指令"/>
            <RadioButton GroupName="Engine" Name="Model" Style="{StaticResource Pill}" Content="模型任务"/>
@@ -272,7 +279,7 @@
         </StackPanel>
        </Grid>
        <Grid Name="Display" Visibility="Collapsed" Margin="12">
-        <Image Name="Preview" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+        <Image Name="Preview" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" ToolTip="右击打开画面工具，按住 Shift 拖动查看局部细节。"/>
         <Canvas Name="Overlay" ClipToBounds="True" IsHitTestVisible="False"/>
         <TextBlock Name="NoImage" Style="{StaticResource Header}" Text="本次仅读取控件" HorizontalAlignment="Center" Visibility="Collapsed"/>
        </Grid>
@@ -280,6 +287,7 @@
      </Border>
      <DockPanel Grid.Row="1" Name="Details" Visibility="Collapsed" Margin="0,12,0,0">
       <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+       <Button Name="Actions" Style="{StaticResource Ghost}" Content="工具" DockPanel.Dock="Right" ToolTip="放大局部、等待变化、指引、朗读与标注"/>
        <Button Name="AddAction" Style="{StaticResource Ghost}" Content="插入指令" DockPanel.Dock="Right"/>
        <Button Name="CopyText" Style="{StaticResource Ghost}" Content="复制" DockPanel.Dock="Right" Visibility="Collapsed"/>
        <StackPanel Orientation="Horizontal">
@@ -315,6 +323,7 @@
    </Grid>
    <Border Grid.Row="2" Background="{DynamicResource Ink}" Padding="22,0">
     <DockPanel>
+     <Button Name="Diagnostics" DockPanel.Dock="Right" Background="{DynamicResource Ink}" Foreground="{DynamicResource Surface}" Padding="12,6" Margin="8,0,-10,0" Content="耗时 ↗" ToolTip="查看本次运行与历史统计"/>
      <TextBlock Name="Detail" DockPanel.Dock="Right" Foreground="{DynamicResource Surface}" VerticalAlignment="Center" Margin="12,0,0,0" Text="双击 Esc 停止"/>
      <Border Width="9" Height="9" Name="SignalLight" Background="#A1E3BB" Margin="0,0,12,0" VerticalAlignment="Center"/>
      <TextBlock Name="State" Foreground="{DynamicResource Surface}" Text="就绪" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>

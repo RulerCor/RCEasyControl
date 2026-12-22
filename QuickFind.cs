@@ -62,6 +62,13 @@ sealed partial class PanelUI
         Tool("查看本地指令", "", "语法 示例 帮助 快捷键 help syntax", Syntax);
         Tool("打开任务库", "", "保存 任务 模板 library recipes", () => Library());
         Tool("切换紧凑模式", "", "小窗 compact", () => SetCompact(!compact));
+        Tool("协作浮窗", "F9", "改口 连续对话 语音 任务 实时 live", ToggleCompanion);
+        Tool("桌面讲解", "只读", "显示器 屏幕 实时 选择 局部 讲解 教学 screen guide", OpenLesson);
+        Tool("查看耗时", "P50 · P95", "延迟 图形 RCG 性能 统计 latency", Diagnostics);
+        Tool("指给我看", "引导", "标记 指针 位置 画笔 guide", () => R("Guide").IsChecked = true);
+        Tool("朗读所选文字", "本机", "语音 播报 读出 speak", () => _ = SpeakSelection());
+        Tool("停止朗读", "本机", "打断 stop voice", () => _ = speaker.StopAsync());
+        Tool("清除标记", "", "清空便签 清除引导 clear", ClearMarks);
         foreach (var task in prefs.Recipes)
         {
             var item = task;

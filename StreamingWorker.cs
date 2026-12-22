@@ -9,7 +9,9 @@ internal static class StreamingWorker
 {
     internal const int Signature = 0x52435631;
     internal const int FrameBytes = 5120; // 160 ms, 16 kHz, signed mono PCM
-    internal const int Begin = -1, Discard = -2, End = 0;
+    internal const int Begin = -1, Discard = -2, BeginContinuous = -3, End = 0;
+    private const int QuietSamplesForPhrase = 17600; // 1.1 秒，按实际送入的 PCM 计数。
+    private const int QuietRms = 192;
     private const string Library = "sherpa-onnx-c-api.dll";
 
     // Layout of the pinned x64 C ABI. No native header or SDK is required to build the app.
@@ -68,6 +70,9 @@ internal static class StreamingWorker
     private static extern int SherpaOnnxOnlineStreamIsEndpoint(IntPtr recognizer, IntPtr stream);
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void SherpaOnnxOnlineStreamReset(IntPtr recognizer, IntPtr stream);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     private static extern void SherpaOnnxDecodeOnlineStream(IntPtr recognizer, IntPtr stream);
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
@@ -79,7 +84,7 @@ internal static class StreamingWorker
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     private static extern void SherpaOnnxOnlineStreamInputFinished(IntPtr stream);
 
-    private static IntPtr Load(string root)
+    private static IntPtr Load(string root, int inferenceThreads)
     {
         if (IntPtr.Size != 8 || Marshal.SizeOf<OnlineModel>() != 144 || Marshal.SizeOf<OnlineConfig>() != 280)
             throw new InvalidOperationException();
@@ -108,7 +113,10 @@ internal static class StreamingWorker
                     decoder = Str(Path.Combine(root, "decoder.onnx")),
                     joiner = Str(Path.Combine(root, "joiner.int8.onnx")),
                     tokens = Str(Path.Combine(root, "tokens.txt")),
-                    threads = 1,
+                    // Verified model metadata is fixed by the pack manifest. Supplying
+                    // the exact type avoids a second model load for format discovery.
+                    modelType = Str("zipformer2"),
+                    threads = inferenceThreads,
                     provider = Str("cpu")
                 },
                 method = Str("greedy_search"),
@@ -149,8 +157,12 @@ internal static class StreamingWorker
         finally { SherpaOnnxDestroyOnlineRecognizerResult(result); }
     }
 
-    internal static int Run(string root)
+    internal static int Run(string root) => Run(root, 1);
+
+    internal static int Run(string root, int inferenceThreads)
     {
+        if (inferenceThreads < 1 || inferenceThreads > 3)
+            return 2;
         try
         {
             using (var input = new BinaryReader(Console.OpenStandardInput()))
@@ -160,9 +172,10 @@ internal static class StreamingWorker
                     return 2;
                 using (VoicePack.Verify(root))
                 {
-                    var engine = Load(root);
+                    var engine = Load(root, inferenceThreads);
                     IntPtr stream = IntPtr.Zero;
-                    int total = 0;
+                    int total = 0, quiet = 0;
+                    bool continuous = false;
                     var samples = new float[FrameBytes / 2];
                     try
                     {
@@ -171,18 +184,19 @@ internal static class StreamingWorker
                         while (true)
                         {
                             int n = input.ReadInt32();
-                            if (n == Begin || n == Discard)
+                            if (n == Begin || n == BeginContinuous || n == Discard)
                             {
                                 if (stream != IntPtr.Zero)
                                     SherpaOnnxDestroyOnlineStream(stream);
                                 stream = IntPtr.Zero;
-                                if (n == Begin)
+                                continuous = n == BeginContinuous;
+                                if (n != Discard)
                                 {
                                     stream = SherpaOnnxCreateOnlineStream(engine);
                                     if (stream == IntPtr.Zero)
                                         return 3;
                                 }
-                                total = 0;
+                                total = quiet = 0;
                                 continue;
                             }
                             if (stream == IntPtr.Zero || n < 0 || n > FrameBytes || (n & 1) != 0 ||
@@ -195,14 +209,33 @@ internal static class StreamingWorker
                                 byte[] bytes = input.ReadBytes(n);
                                 if (bytes.Length != n)
                                     return 2;
+                                long energy = 0;
                                 for (int j = 0; j < n; j += 2)
-                                    samples[j / 2] = (short)(bytes[j] | (bytes[j + 1] << 8)) / 32768f;
+                                {
+                                    int sample = (short)(bytes[j] | (bytes[j + 1] << 8));
+                                    samples[j / 2] = sample / 32768f;
+                                    if (continuous)
+                                        energy += sample * sample;
+                                }
+                                if (continuous)
+                                    quiet = energy <= (long)QuietRms * QuietRms * (n / 2) ? quiet + n / 2 : 0;
                                 SherpaOnnxOnlineStreamAcceptWaveform(stream, 16000, samples, n / 2);
                             }
                             while (SherpaOnnxIsOnlineStreamReady(engine, stream) == 1)
                                 SherpaOnnxDecodeOnlineStream(engine, stream);
-                            output.Write(SherpaOnnxOnlineStreamIsEndpoint(engine, stream) == 1);
-                            output.Write(Result(engine, stream));
+                            bool endpoint = SherpaOnnxOnlineStreamIsEndpoint(engine, stream) == 1;
+                            bool readText = !continuous || n == End || endpoint || quiet >= QuietSamplesForPhrase;
+                            string text = readText ? Result(engine, stream) : "";
+                            if (continuous && quiet >= QuietSamplesForPhrase && text.Length != 0)
+                                endpoint = true;
+                            if (continuous && n != End && endpoint)
+                            {
+                                // 保留已进入特征管线的样本，只重置当前句的解码状态。
+                                SherpaOnnxOnlineStreamReset(engine, stream);
+                                quiet = 0;
+                            }
+                            output.Write(endpoint);
+                            output.Write(text);
                             output.Flush();
                             if (n == End)
                             {

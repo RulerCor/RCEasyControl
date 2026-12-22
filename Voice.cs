@@ -57,6 +57,10 @@ public sealed class PilotVoice : IDisposable
     /// Hints are preferred phrases for selecting among recognition alternatives.
     /// </summary>
     public Task<string> ListenAsync(string language, CancellationToken ct, bool hold, Action<string> partial, string[] hints)
+        => ListenAsync(language, ct, hold, partial, hints, null);
+
+    internal Task<string> ListenAsync(string language, CancellationToken ct, bool hold, Action<string> partial,
+        string[] hints, FinalEvidence evidence)
     {
         lock (gate)
         {
@@ -67,13 +71,13 @@ public sealed class PilotVoice : IDisposable
             if (active != null)
                 return Task.FromException<string>(new InvalidOperationException("上一次听写仍在运行或正在释放麦克风。"));
 
-            var supplied = (hints ?? Array.Empty<string>()).Take(256).ToArray();
+            var supplied = (evidence == null ? hints ?? Array.Empty<string>() : Array.Empty<string>()).Take(256).ToArray();
             var controls = supplied.Where(SapiCommands.IsContextHint).Take(SapiCommands.MaxControls).ToArray();
             var phrases = supplied.Where(text => !SapiCommands.IsContextHint(text) && !string.IsNullOrWhiteSpace(text) && text.Length <= 120)
                 .Select(HintKey).Where(text => text.Length != 0).Distinct(StringComparer.OrdinalIgnoreCase).Take(64).ToArray();
             var request = new Request(hold ? holdLimit : limit, ct, hold);
             active = request;
-            _ = Task.Run(() => ListenOnWorkerAsync(request, language, hold, partial, phrases, controls));
+            _ = Task.Run(() => ListenOnWorkerAsync(request, language, hold, partial, phrases, controls, evidence));
             return request.Result.Task;
         }
     }
@@ -94,7 +98,15 @@ public sealed class PilotVoice : IDisposable
         }
     }
 
-    private async Task ListenOnWorkerAsync(Request request, string language, bool hold, Action<string> partial, string[] hints, string[] controls)
+    // The UI can release its process-wide input slot after recognition has disposed the device.
+    internal Task WaitForReleaseAsync()
+    {
+        lock (gate)
+            return active?.Released.Task ?? Task.CompletedTask;
+    }
+
+    private async Task ListenOnWorkerAsync(Request request, string language, bool hold, Action<string> partial,
+        string[] hints, string[] controls, FinalEvidence evidence)
     {
         var completion = default(Recognition);
         try
@@ -103,6 +115,8 @@ public sealed class PilotVoice : IDisposable
             {
                 using (var session = open(language))
                 {
+                    if (session is IFinalEvidenceSource detailed)
+                        detailed.Evidence = evidence;
                     if (session is WindowsRecognition windows)
                     {
                         if (controls.Length != 0)
@@ -128,7 +142,11 @@ public sealed class PilotVoice : IDisposable
             else
                 request.Result.TrySetException(completion.Error);
         }
-        request.Dispose();
+        try
+        {
+            request.Dispose();
+        }
+        finally { request.Released.TrySetResult(true); }
     }
 
     private static async Task<Recognition> CaptureAsync(Request request, IRecognitionSession session,
@@ -195,6 +213,8 @@ public sealed class PilotVoice : IDisposable
             new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource<bool> Finish =
             new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource<bool> Released =
+            new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Timer timer;
         private readonly CancellationTokenRegistration cancellation;
 
@@ -258,6 +278,73 @@ public sealed class PilotVoice : IDisposable
         void Finish();
         void Cancel();
     }
+
+    internal interface IFinalEvidenceSource
+    {
+        FinalEvidence Evidence
+        {
+            set;
+        }
+    }
+
+    // Each request owns its evidence. Alternates from different finalized segments never mix.
+    internal sealed class FinalEvidence
+    {
+        private const float ConfidenceMargin = 0.10f;
+        private string primary;
+        private string[] alternatives;
+        private bool multipleOrRejected;
+
+        internal bool Unusable => multipleOrRejected;
+        internal void Reject() => multipleOrRejected = true;
+
+        internal void Record(string text, float confidence, Func<IEnumerable<(string Text, float Confidence)>> getAlternates)
+        {
+            text = text.Trim();
+            if (text.Length == 0 || multipleOrRejected)
+                return;
+            if (primary != null)
+            {
+                Reject();
+                return;
+            }
+            primary = text;
+            try
+            {
+                alternatives = getAlternates().Where(item => Math.Abs(item.Confidence - confidence) <= ConfidenceMargin)
+                    .Select(item => item.Text.Trim())
+                    .Where(words => words.Length > 0 && !string.Equals(words, primary, StringComparison.Ordinal))
+                    .Distinct(StringComparer.Ordinal).Take(6).ToArray();
+                if (alternatives.Length > 5)
+                    Reject();
+            }
+            catch (Exception error) when (IsSpeechUnavailable(error) || error is InvalidOperationException)
+            {
+                Reject();
+            }
+        }
+
+        internal bool TryGetSingle(string words, out IReadOnlyList<string> closeAlternatives)
+        {
+            bool single = !multipleOrRejected && primary != null && string.Equals(primary, words, StringComparison.Ordinal);
+            closeAlternatives = single ? alternatives ?? Array.Empty<string>() : Array.Empty<string>();
+            return single;
+        }
+    }
+
+    internal interface IContinuousRecognitionSession : IDisposable
+    {
+        InputMeter Meter
+        {
+            set;
+        }
+        bool StartContinuous(Action<string> segment, Func<bool> canStart, Action<Exception> completed);
+        void Finish();
+        Task StopContinuousAsync();
+    }
+
+    internal static IContinuousRecognitionSession OpenContinuous(string language) =>
+        (IContinuousRecognitionSession)OpenDefault(language);
 
     // Keep the optional speech assembly behind non-inlined calls so a load failure is catchable.
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -329,13 +416,17 @@ public sealed class PilotVoice : IDisposable
         }
     }
 
-    internal sealed class WindowsRecognition : IRecognitionSession
+    internal sealed class WindowsRecognition : IRecognitionSession, IContinuousRecognitionSession, IFinalEvidenceSource
     {
         private static readonly char[] DictationFormatting = { '\t', '\r', '\n' };
         private readonly SpeechRecognitionEngine engine;
         internal InputMeter Meter
         {
             get; set;
+        }
+        InputMeter IContinuousRecognitionSession.Meter
+        {
+            set => Meter = value;
         }
         private bool hasLevelHandler;
         private void OnLevel(object sender, AudioLevelUpdatedEventArgs args) => Meter?.Report(args.AudioLevel);
@@ -344,10 +435,16 @@ public sealed class PilotVoice : IDisposable
         private readonly StringBuilder transcript = new StringBuilder();
         private HoldAudioInput holdInput;
         private Action<string> partial;
+        private Action<string> segment;
         private Action<string, Exception> completed;
         private string lastPreview = string.Empty;
         private string[] hints;
         private SapiCommands context;
+        private FinalEvidence evidence;
+        FinalEvidence IFinalEvidenceSource.Evidence
+        {
+            set => evidence = value;
+        }
         private Task<string> review;
         private bool skipReview;
         private volatile bool recognitionEnded;
@@ -412,7 +509,7 @@ public sealed class PilotVoice : IDisposable
             engine.SpeechRecognized += OnRecognized;
             if (partial != null)
                 engine.SpeechHypothesized += OnHypothesized;
-            if (partial != null || context != null)
+            if (partial != null || context != null || evidence != null)
                 engine.SpeechRecognitionRejected += OnRejected;
             try
             {
@@ -423,7 +520,7 @@ public sealed class PilotVoice : IDisposable
                     engine.EndSilenceTimeout = TimeSpan.FromMilliseconds(450);
                     engine.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(800);
                 }
-                if (hints.Length != 0 || context != null)
+                if (hints.Length != 0 || context != null || evidence != null)
                     engine.MaxAlternates = 5;
                 if (!canStart())
                     return false;
@@ -461,6 +558,12 @@ public sealed class PilotVoice : IDisposable
             }
         }
 
+        public bool StartContinuous(Action<string> onSegment, Func<bool> canStart, Action<Exception> onCompleted)
+        {
+            segment = onSegment;
+            return Start(true, null, Array.Empty<string>(), canStart, (_, error) => onCompleted(error));
+        }
+
         internal void UseContext(string[] controls)
         {
             if (engine.RecognizerInfo.Culture.Name == "zh-CN")
@@ -472,8 +575,13 @@ public sealed class PilotVoice : IDisposable
             recognitionEnded = true;
             // SAPI can flag a graceful stop as Cancelled and still supply a final result.
             var error = args.Error;
+            if (segment != null)
+            {
+                completed(null, error == null ? null : AudioError(error));
+                return;
+            }
             if (error == null && transcript.Length == 0 && args.Result != null)
-                transcript.Append(ChooseText(args.Result));
+                transcript.Append(FinalText(args.Result));
             string text = error == null ? transcript.ToString() : null;
             if (error == null && !skipReview && review != null)
                 _ = CompleteReviewAsync(text, review);
@@ -491,7 +599,13 @@ public sealed class PilotVoice : IDisposable
 
         private void OnRecognized(object sender, SpeechRecognizedEventArgs args)
         {
-            string text = ChooseText(args.Result).Trim();
+            if (segment != null)
+            {
+                // 直接使用停顿后确认的原文，口令分类不受目标提示和候选改写影响。
+                segment(FinalText(args.Result));
+                return;
+            }
+            string text = FinalText(args.Result).Trim();
             if (text.Length == 0)
                 return;
 
@@ -517,6 +631,7 @@ public sealed class PilotVoice : IDisposable
 
         private void OnRejected(object sender, SpeechRecognitionRejectedEventArgs args)
         {
+            evidence?.Reject();
             skipReview = true;
             if (partial != null)
                 Publish(transcript.ToString());
@@ -528,6 +643,15 @@ public sealed class PilotVoice : IDisposable
                 return;
             lastPreview = text;
             partial(text);
+        }
+
+        private string FinalText(RecognitionResult result)
+        {
+            if (evidence == null)
+                return ChooseText(result);
+            string text = SpokenText(result);
+            evidence.Record(text, result.Confidence, () => Alternatives(result));
+            return text;
         }
 
         private string ChooseText(RecognitionResult result)
@@ -637,6 +761,12 @@ public sealed class PilotVoice : IDisposable
             holdInput?.Abort();
             if (!recognitionEnded)
                 engine.RecognizeAsyncCancel();
+        }
+
+        public Task StopContinuousAsync()
+        {
+            Cancel();
+            return Task.CompletedTask;
         }
 
         public void Dispose()

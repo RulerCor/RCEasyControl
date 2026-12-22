@@ -107,10 +107,38 @@ static class BackgroundChecks
         }
     }
 
+    // Other applications can own a topmost surface in one corner. Try another
+    // position only before the first check. During the benchmark any external
+    // interference still invalidates the trial.
+    static FixtureProcess StartUnobscured(Process parent)
+    {
+        foreach (var location in Corners())
+        {
+            var attempt = new FixtureProcess(parent, location);
+            try
+            {
+                Require(DwmFlush() == 0, "DWM could not synchronize fixture startup.");
+                attempt.VerifyCover(Coverage.Open);
+                return attempt;
+            }
+            catch (DesktopInterference)
+            {
+                attempt.Dispose();
+                Console.WriteLine("Fixture corner unavailable before start. Trying another location.");
+            }
+            catch
+            {
+                attempt.Dispose();
+                throw;
+            }
+        }
+        throw new DesktopInterference("No unobscured test corner clear of the cursor.");
+    }
+
     static byte[] Run(bool requireCapture, bool keepPng)
     {
         using (var self = Process.GetCurrentProcess())
-        using (var fixture = new FixtureProcess(self, Corner()))
+        using (var fixture = StartUnobscured(self))
         using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
         {
             var desktop = fixture.Monitor;
@@ -763,7 +791,7 @@ static class BackgroundChecks
         }
     }
 
-    static Point Corner()
+    static IEnumerable<Point> Corners()
     {
         var work = Forms.Screen.PrimaryScreen.WorkingArea;
         const int inset = 12;
@@ -776,10 +804,9 @@ static class BackgroundChecks
             {
                 var rect = new Rectangle(x, y, Width, Height);
                 if (!Rectangle.Inflate(rect, inset, inset).Contains(cursor))
-                    return rect.Location;
+                    yield return rect.Location;
             }
         }
-        throw new DesktopInterference("No fixture corner clear of the cursor.");
     }
 
     static Point Center(Rectangle r) => new Point(r.Left + r.Width / 2, r.Top + r.Height / 2);

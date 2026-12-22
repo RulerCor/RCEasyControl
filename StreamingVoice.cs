@@ -5,72 +5,93 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
+internal enum VoiceModelState
+{
+    Cold, Warming, Ready, Failed, Installing
+}
+
 // Shared by local task panels. One live dictation uses the recognizer at a time.
 // Collect PCM independently of model loading, so cold starts do not trim the first words.
-internal sealed class StreamingVoice : PilotVoice.IRecognitionSession
+internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoice.IContinuousRecognitionSession
 {
     internal PilotVoice.InputMeter Meter
     {
         get; set;
     }
+    PilotVoice.InputMeter PilotVoice.IContinuousRecognitionSession.Meter
+    {
+        set => Meter = value;
+    }
     internal const string Language = "中英混合 · 本机增强";
+    internal const int DefaultRetentionSeconds = 60;
     private const string EngineError = "增强语音未能正常运行。请检查语音包，或在设置中改用 Windows 听写。";
     private readonly object gate = new object();
     private readonly Func<PilotVoice.HoldAudioInput> open;
     private readonly CancellationTokenSource stop = new CancellationTokenSource();
     private PilotVoice.HoldAudioInput input;
-    private bool started, finished;
+    private Task run;
+    private bool started, finished, disposed;
 
     internal StreamingVoice(Func<PilotVoice.HoldAudioInput> openInput)
     {
         open = openInput;
     }
-    private static readonly object warmGate = new object();
-    private static Task warm;
-    internal static bool Ready => Pool.Ready;
-    internal static Task WarmAsync()
-    {
-        lock (warmGate)
-        {
-            if (warm == null || warm.IsCompleted)
-                warm = Task.Run(() => Pool.Use(worker => { }, CancellationToken.None));
-            return warm;
-        }
-    }
-    internal static Task ReleaseForInstallAsync(CancellationToken token) =>
-        Task.Run(() => Pool.Drain(token), token);
-    internal static void Release() => Pool.Release();
+    internal static bool ValidRetention(int seconds) => seconds == 0 || seconds == 15 || seconds == 60 || seconds == 300;
+    internal static VoiceModelState ModelState => Pool.State;
+    internal static bool Ready => ModelState == VoiceModelState.Ready;
+    internal static event Action ModelStateChanged;
+    internal static Task WarmAsync() => Pool.WarmAsync();
+    internal static void SetRetention(int seconds) => Pool.SetRetention(seconds);
+    internal static Task<IDisposable> HoldForInstallAsync(CancellationToken token) => Pool.HoldForInstallAsync(token);
+    internal static void Release() => _ = Pool.ReleaseAsync();
+    internal static Task ReleaseAsync() => Pool.ReleaseAsync();
+    internal static void Shutdown() => Pool.Shutdown();
 
-    public bool Start(bool hold, Action<string> partial, string[] hints, Func<bool> canStart, Action<string, Exception> completed)
+    public bool Start(bool hold, Action<string> partial, string[] hints, Func<bool> canStart,
+        Action<string, Exception> completed) => StartCore(hold, partial, null, canStart, completed);
+
+    public bool StartContinuous(Action<string> segment, Func<bool> canStart, Action<Exception> completed) =>
+        StartCore(true, null, segment, canStart, (_, error) => completed(error));
+
+    private bool StartCore(bool hold, Action<string> partial, Action<string> segment, Func<bool> canStart,
+        Action<string, Exception> completed)
     {
         if (!canStart())
             return false;
         lock (gate)
         {
-            if (started)
+            if (started || disposed)
                 throw new InvalidOperationException(EngineError);
+            if (stop.IsCancellationRequested || !canStart())
+                return false;
+            int generation = Pool.Reserve(this);
             try
             {
                 input = open();
                 input.Meter = Meter;
-                if (!canStart())
-                {
-                    input.Dispose();
-                    input = null;
+                if (!canStart() || !Pool.IsCurrent(generation))
                     return false;
-                }
                 input.Start();
                 started = true;
+                run = RunAsync(hold, partial, segment, completed, generation);
+                return true;
             }
             catch (Exception e)
             {
-                input?.Dispose();
-                input = null;
                 throw PilotVoice.AudioError(e);
             }
+            finally
+            {
+                if (!started)
+                {
+                    try
+                    {
+                        input?.Dispose();
+                    }
+                    finally { input = null; Pool.Unreserve(this); }
+                }
+            }
         }
-        _ = RunAsync(hold, partial, completed);
-        return true;
     }
 
     // Feed at least one second of quiet context after the last audible sample.
@@ -100,7 +121,8 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession
     }
 
     // At most 128 s of PCM, including the release tail. Each block is at most 5120 bytes.
-    private async Task RunAsync(bool hold, Action<string> partial, Action<string, Exception> completed)
+    private async Task RunAsync(bool hold, Action<string> partial, Action<string> segment,
+        Action<string, Exception> completed, int generation)
     {
         Exception failure = null;
         string final = "";
@@ -132,15 +154,24 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             try
             {
-                await Task.Run(() => Pool.Use(worker =>
+                await Task.Run(() => Pool.Use(generation, worker =>
                 {
-                    worker.Begin();
+                    worker.Begin(segment != null);
                     string last = "";
                     foreach (var block in queue.GetConsumingEnumerable(token))
                     {
                         token.ThrowIfCancellationRequested();
                         bool endpoint;
                         string next = worker.Push(block, out endpoint);
+                        token.ThrowIfCancellationRequested();
+                        if (!Pool.IsCurrent(generation))
+                            throw new OperationCanceledException();
+                        if (segment != null)
+                        {
+                            if (endpoint && next.Length != 0)
+                                segment(next);
+                            continue;
+                        }
                         if (next != last)
                         {
                             last = next;
@@ -152,7 +183,12 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession
                     token.ThrowIfCancellationRequested();
                     bool ignored;
                     final = worker.Push(Array.Empty<byte>(), out ignored);
-                }, token)).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    if (!Pool.IsCurrent(generation))
+                        throw new OperationCanceledException();
+                    if (segment != null && final.Length != 0)
+                        segment(final);
+                }, token, segment != null)).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { }
             catch (Exception) { failure = new InvalidOperationException(EngineError); }
@@ -161,7 +197,11 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession
                 lock (gate)
                 {
                     finished = true;
-                    input?.Abort();
+                    try
+                    {
+                        input?.Abort();
+                    }
+                    catch (Exception error) { failure = PilotVoice.AudioError(error); }
                 }
                 try
                 {
@@ -177,10 +217,13 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession
                     }
                     catch (Exception error) { failure = PilotVoice.AudioError(error); }
                     input = null;
+                    stop.Dispose();
+                    Pool.Unreserve(this);
                 }
             }
         }
-        completed(token.IsCancellationRequested ? "" : final, failure);
+        bool cancelled = token.IsCancellationRequested || !Pool.IsCurrent(generation);
+        completed(cancelled ? "" : final, cancelled ? null : failure);
     }
 
     public void Finish()
@@ -197,18 +240,40 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession
     {
         lock (gate)
         {
-            input?.Abort();
+            if (started && input == null)
+                return;
+            if (disposed && !started)
+                return;
+            try
+            {
+                input?.Abort();
+            }
+            finally { stop.Cancel(); }
         }
-        stop.Cancel();
+    }
+
+    public Task StopContinuousAsync()
+    {
+        Cancel();
+        lock (gate)
+            return run ?? Task.CompletedTask;
     }
     public void Dispose()
     {
         lock (gate)
         {
-            if (input != null)
+            if (disposed)
+                return;
+            disposed = true;
+            if (!started)
+                stop.Dispose();
+            else if (input != null)
             {
-                input.Abort();
-                stop.Cancel();
+                try
+                {
+                    input.Abort();
+                }
+                finally { stop.Cancel(); }
             }
         }
     }
@@ -216,84 +281,318 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession
     private static class Pool
     {
         private static readonly object sync = new object();
+        private static readonly SemaphoreSlim serial = new SemaphoreSlim(1, 1);
         private static Worker shared;
+        private static StreamingVoice listener;
+        private static Task warm;
+        private static int generation, workerGeneration, warmGeneration;
+        private static int retentionSeconds = DefaultRetentionSeconds;
+        private static bool installing, shuttingDown;
+        private static long idleSince;
+        private static VoiceModelState state;
         private static readonly Timer idle = new Timer(_ => Expire(), null, Timeout.Infinite, Timeout.Infinite);
-        private static long expires;
-        private const int RetentionMs = 60000;
-        internal static volatile bool Ready;
-        internal static void Drain(CancellationToken token)
+
+        static Pool() => AppDomain.CurrentDomain.ProcessExit += (s, e) => Shutdown();
+
+        internal static VoiceModelState State
         {
-            while (!Monitor.TryEnter(sync, 125))
-                token.ThrowIfCancellationRequested();
+            get
+            {
+                lock (sync)
+                    return state == VoiceModelState.Ready && shared?.Alive != true ? VoiceModelState.Cold : state;
+            }
+        }
+
+        internal static int Reserve(StreamingVoice owner)
+        {
+            lock (sync)
+            {
+                if (installing || shuttingDown)
+                    throw new InvalidOperationException("增强语音正在更新或退出，请稍后再试。");
+                if (listener != null)
+                    throw new InvalidOperationException("另一个会话正在听写或释放麦克风。");
+                listener = owner;
+                return generation;
+            }
+        }
+
+        internal static void Unreserve(StreamingVoice owner)
+        {
+            lock (sync)
+                if (listener == owner)
+                    listener = null;
+        }
+
+        internal static bool IsCurrent(int expected)
+        {
+            lock (sync)
+                return Available(expected);
+        }
+
+        private static bool Available(int expected) => expected == generation && !installing && !shuttingDown;
+
+        private static void SetState(VoiceModelState next)
+        {
+            if (state == next)
+                return;
+            state = next;
+            var notify = ModelStateChanged;
+            if (notify != null)
+                ThreadPool.QueueUserWorkItem(_ => notify());
+        }
+
+        internal static Task WarmAsync()
+        {
+            lock (sync)
+            {
+                if (installing || shuttingDown || retentionSeconds == 0 || (state == VoiceModelState.Ready && shared?.Alive == true))
+                    return Task.CompletedTask;
+                if (warmGeneration == generation && warm?.IsCompleted == false)
+                    return warm;
+                if (listener != null)
+                    return Task.CompletedTask;
+                int expected = warmGeneration = generation;
+                SetState(VoiceModelState.Warming);
+                return warm = Task.Run(() => Use(expected, null, CancellationToken.None));
+            }
+        }
+
+        internal static void SetRetention(int seconds)
+        {
+            if (!ValidRetention(seconds))
+                throw new ArgumentOutOfRangeException(nameof(seconds));
+            lock (sync)
+            {
+                if (retentionSeconds == seconds)
+                    return;
+                retentionSeconds = seconds;
+                if (seconds == 0 && listener == null && state == VoiceModelState.Warming)
+                {
+                    Invalidate(VoiceModelState.Cold);
+                    _ = DrainAsync();
+                }
+                else if (idleSince != 0)
+                    ScheduleExpiry();
+            }
+        }
+
+        internal static async Task<IDisposable> HoldForInstallAsync(CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            lock (sync)
+            {
+                if (installing || shuttingDown || listener != null)
+                    throw new InvalidOperationException("请结束听写，再导入语音包。");
+                installing = true;
+                Invalidate(VoiceModelState.Installing);
+            }
+            var lease = new InstallLease();
             try
             {
+                await DrainAsync(token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
-                Clear();
+                return lease;
             }
-            finally { Monitor.Exit(sync); }
+            catch
+            {
+                lease.Dispose();
+                throw;
+            }
         }
+
+        private sealed class InstallLease : IDisposable
+        {
+            private bool disposed;
+            public void Dispose()
+            {
+                lock (sync)
+                {
+                    if (disposed)
+                        return;
+                    disposed = true;
+                    installing = false;
+                    SetState(VoiceModelState.Cold);
+                }
+            }
+        }
+
+        internal static Task ReleaseAsync()
+        {
+            StreamingVoice stop;
+            lock (sync)
+            {
+                Invalidate(installing ? VoiceModelState.Installing : VoiceModelState.Cold);
+                stop = listener;
+            }
+            var drain = DrainAsync();
+            return stop == null ? drain : Task.WhenAll(drain, Task.Run(() => stop.Cancel()));
+        }
+
+        internal static void Shutdown()
+        {
+            lock (sync)
+            {
+                shuttingDown = true;
+                Invalidate(VoiceModelState.Cold);
+            }
+        }
+
+        // The serial holder owns pipe I/O and process disposal. Invalidation only interrupts
+        // the subprocess and changes its generation, so a late completion cannot rearm it.
+        private static void Invalidate(VoiceModelState next)
+        {
+            generation++;
+            StopExpiry();
+            shared?.Interrupt();
+            SetState(next);
+        }
+
+        private static Task DrainAsync(CancellationToken token = default) => Task.Run(async () =>
+        {
+            await serial.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                RemoveStaleWorker();
+            }
+            finally { serial.Release(); }
+        });
+
+        private static void RemoveStaleWorker()
+        {
+            Worker old;
+            lock (sync)
+            {
+                if (shared == null || (Available(workerGeneration) && shared.Alive))
+                    return;
+                old = shared;
+                shared = null;
+            }
+            old.Dispose();
+        }
+
+        private static void StopExpiry()
+        {
+            idleSince = 0;
+            idle.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+
+        private static int RemainingMs()
+        {
+            double elapsed = (Stopwatch.GetTimestamp() - idleSince) * 1000.0 / Stopwatch.Frequency;
+            return Math.Max(0, (int)Math.Ceiling(retentionSeconds * 1000 - elapsed));
+        }
+
+        private static void ScheduleExpiry() => idle.Change(RemainingMs(), Timeout.Infinite);
 
         private static void Expire()
         {
-            lock (sync)
+            if (!serial.Wait(0))
             {
-                if (shared != null && Stopwatch.GetTimestamp() >= expires)
-                    Clear();
-            }
-        }
-        private static void Clear()
-        {
-            idle.Change(Timeout.Infinite, Timeout.Infinite);
-            Ready = false;
-            shared?.Dispose();
-            shared = null;
-        }
-        internal static void Release()
-        {
-            if (!Monitor.TryEnter(sync))
+                lock (sync)
+                    if (idleSince != 0)
+                        idle.Change(Math.Max(100, RemainingMs()), Timeout.Infinite);
                 return;
+            }
             try
             {
-                Clear();
-            }
-            finally { Monitor.Exit(sync); }
-        }
-        internal static void Use(Action<Worker> callback, CancellationToken token)
-        {
-            lock (sync)
-            {
-                token.ThrowIfCancellationRequested();
-                idle.Change(Timeout.Infinite, Timeout.Infinite);
-                try
+                Worker old;
+                lock (sync)
                 {
-                    if (shared == null || !shared.Alive)
+                    if (idleSince == 0)
+                        return;
+                    if (RemainingMs() != 0)
                     {
-                        Clear();
-                        shared = new Worker();
+                        ScheduleExpiry();
+                        return;
                     }
-                    if (!shared.Ready)
-                        shared.Connect();
-                    Ready = true;
+                    StopExpiry();
+                    old = shared;
+                    shared = null;
+                    SetState(VoiceModelState.Cold);
+                }
+                old?.Dispose();
+            }
+            finally { serial.Release(); }
+        }
+
+        internal static void Use(int expected, Action<Worker> callback, CancellationToken token, bool interruptOnCancel = false)
+        {
+            serial.Wait(token);
+            Worker worker = null;
+            bool reusable = false, failed = false;
+            try
+            {
+                RemoveStaleWorker();
+                lock (sync)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!Available(expected))
+                        throw new OperationCanceledException();
+                    StopExpiry();
+                    if (shared == null)
+                    {
+                        SetState(VoiceModelState.Warming);
+                        shared = new Worker();
+                        workerGeneration = expected;
+                    }
+                    worker = shared;
+                }
+                using (interruptOnCancel ? token.Register(worker.Interrupt) : default)
+                {
+                    if (!worker.Ready)
+                        using (interruptOnCancel ? default : token.Register(worker.Interrupt))
+                            worker.Connect();
+                    lock (sync)
+                    {
+                        if (!Available(expected))
+                            throw new OperationCanceledException();
+                        SetState(VoiceModelState.Ready);
+                    }
                     try
                     {
                         token.ThrowIfCancellationRequested();
-                        callback(shared);
+                        callback?.Invoke(worker);
                     }
-                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    catch (OperationCanceledException) when (!interruptOnCancel && token.IsCancellationRequested)
                     {
-                        // The audio source is already stopped. Clear this stream while
-                        // keeping the verified model resident for an immediate retry.
-                        shared.Discard();
+                        // 在帧之间取消时，清掉旧语句并复用已加载的模型。
+                        worker.Discard();
                     }
-                    expires = Stopwatch.GetTimestamp() + Stopwatch.Frequency * RetentionMs / 1000;
-                    idle.Change(RetentionMs, Timeout.Infinite);
+                    if (interruptOnCancel)
+                        token.ThrowIfCancellationRequested();
                 }
-                catch
+                reusable = worker.Alive;
+            }
+            catch (Exception)
+            {
+                if (token.IsCancellationRequested || !IsCurrent(expected))
+                    throw new OperationCanceledException();
+                failed = true;
+                throw;
+            }
+            finally
+            {
+                try
                 {
-                    Clear();
-                    token.ThrowIfCancellationRequested();
-                    throw;
+                    lock (sync)
+                    {
+                        if (Available(expected) && (worker != null || failed))
+                        {
+                            if (reusable && retentionSeconds != 0)
+                            {
+                                idleSince = Stopwatch.GetTimestamp();
+                                ScheduleExpiry();
+                                worker = null;
+                            }
+                            else
+                                SetState(failed ? VoiceModelState.Failed : VoiceModelState.Cold);
+                        }
+                        if (worker != null)
+                            shared = null;
+                    }
+                    worker?.Dispose();
                 }
+                finally { serial.Release(); }
             }
         }
     }
@@ -304,11 +603,20 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession
         private readonly BinaryReader reader;
         private readonly BinaryWriter writer;
         private readonly Timer deadline;
+        private readonly object processGate = new object();
+        private long deadlineAt;
         internal bool Ready
         {
             get; private set;
         }
-        internal bool Alive => !child.HasExited;
+        internal bool Alive
+        {
+            get
+            {
+                lock (processGate)
+                    return !child.HasExited;
+            }
+        }
 
         internal Worker()
         {
@@ -330,54 +638,85 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession
                 child.BeginErrorReadLine();
                 writer = new BinaryWriter(child.StandardInput.BaseStream);
                 reader = new BinaryReader(child.StandardOutput.BaseStream);
-                deadline = new Timer(_ => Interrupt(), null, Timeout.Infinite, Timeout.Infinite);
+                deadline = new Timer(_ =>
+                {
+                    lock (processGate)
+                    {
+                        if (deadlineAt == 0)
+                            return;
+                        long remaining = deadlineAt - Stopwatch.GetTimestamp();
+                        if (remaining <= 0)
+                            Interrupt();
+                        else
+                            deadline.Change((int)Math.Ceiling(remaining * 1000.0 / Stopwatch.Frequency), Timeout.Infinite);
+                    }
+                }, null, Timeout.Infinite, Timeout.Infinite);
             }
             catch { Interrupt(); child.Dispose(); throw; }
         }
         internal void Connect()
         {
-            deadline.Change(25000, Timeout.Infinite);
-            writer.Write(StreamingWorker.Signature);
-            writer.Flush();
-            if (reader.ReadInt32() != StreamingWorker.Signature)
-                throw new InvalidDataException();
-            deadline.Change(Timeout.Infinite, Timeout.Infinite);
-            Ready = true;
+            SetDeadline(25000);
+            try
+            {
+                writer.Write(StreamingWorker.Signature);
+                writer.Flush();
+                if (reader.ReadInt32() != StreamingWorker.Signature)
+                    throw new InvalidDataException();
+                Ready = true;
+            }
+            finally { SetDeadline(Timeout.Infinite); }
         }
         internal void Discard()
         {
             writer.Write(StreamingWorker.Discard);
             writer.Flush();
         }
-        internal void Begin()
+        internal void Begin(bool continuous)
         {
-            writer.Write(StreamingWorker.Begin);
+            writer.Write(continuous ? StreamingWorker.BeginContinuous : StreamingWorker.Begin);
             writer.Flush();
         }
         internal string Push(byte[] bytes, out bool endpoint)
         {
-            deadline.Change(8000, Timeout.Infinite);
-            writer.Write(bytes.Length);
-            writer.Write(bytes);
-            writer.Flush();
-            endpoint = reader.ReadBoolean();
-            string text = reader.ReadString();
-            if (text.Length > 8000)
-                throw new InvalidDataException();
-            deadline.Change(Timeout.Infinite, Timeout.Infinite);
-            return text;
+            SetDeadline(8000);
+            try
+            {
+                writer.Write(bytes.Length);
+                writer.Write(bytes);
+                writer.Flush();
+                endpoint = reader.ReadBoolean();
+                string text = reader.ReadString();
+                if (text.Length > 8000)
+                    throw new InvalidDataException();
+                return text;
+            }
+            finally { SetDeadline(Timeout.Infinite); }
+        }
+        private void SetDeadline(int milliseconds)
+        {
+            lock (processGate)
+            {
+                deadlineAt = milliseconds == Timeout.Infinite
+                    ? 0 : Stopwatch.GetTimestamp() + Stopwatch.Frequency * milliseconds / 1000;
+                deadline.Change(milliseconds, Timeout.Infinite);
+            }
         }
         internal void Interrupt()
         {
-            try
+            lock (processGate)
             {
-                if (!child.HasExited)
-                    child.Kill();
+                try
+                {
+                    if (!child.HasExited)
+                        child.Kill();
+                }
+                catch (Exception) { }
             }
-            catch (Exception) { }
         }
         public void Dispose()
         {
+            SetDeadline(Timeout.Infinite);
             deadline.Dispose();
             try
             {
@@ -392,10 +731,14 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession
             try
             {
                 if (!child.WaitForExit(750))
+                {
                     Interrupt();
+                    child.WaitForExit(1500);
+                }
             }
             catch (Exception) { }
-            child.Dispose();
+            lock (processGate)
+                child.Dispose();
         }
     }
 }

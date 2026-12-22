@@ -15,6 +15,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Text.RegularExpressions;
 using System.Windows;
+using Microsoft.Win32.SafeHandles;
 using UI = System.Windows.Automation.AutomationElement;
 
 class Target
@@ -45,6 +46,11 @@ sealed class CaptureUnavailable : Exception
 }
 static class Native
 {
+    [DllImport("kernel32", SetLastError = true)]
+    static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32", SetLastError = true)]
+    static extern bool GetProcessTimes(SafeProcessHandle process, out long created, out long exited, out long kernel, out long user);
+    const uint ProcessQueryLimitedInformation = 0x1000;
     public delegate bool Visit(IntPtr h, IntPtr p);
     [DllImport("user32")] static extern bool EnumWindows(Visit callback, IntPtr p);
     [DllImport("user32")] static extern bool EnumChildWindows(IntPtr h, Visit callback, IntPtr p);
@@ -157,15 +163,17 @@ static class Native
         return result;
     }
 
-    internal static bool CheckChildren(Target t, CancellationToken cancel)
+    internal static bool CheckChildren(Target t, CancellationToken cancel, Dictionary<IntPtr, int> inspected = null)
     {
-        bool foreign = false, password = false, complete = true;
+        bool foreign = false, password = false, complete = true, changed = false;
         int count = 0;
         var clock = Stopwatch.StartNew();
         EnumChildWindows(t.H, (h, _) =>
         {
             if (cancel.IsCancellationRequested || ++count > Desktop.MaxRawNodes)
                 return false;
+            if (inspected != null && !inspected.ContainsKey(h))
+                changed = true;
             int pid;
             if (GetWindowThreadProcessId(h, out pid) == 0 || pid != t.Pid)
             {
@@ -173,14 +181,13 @@ static class Native
                 return true;
             }
             string cls = ClassName(h);
-            bool rich = IsRichEdit(cls);
-            if ((Style(h, -16) & EsPassword) != 0 && (rich || EditClass.IsMatch(cls)))
+            if (IsRichEdit(cls) || EditClass.IsMatch(cls))
             {
-                password = true;
-                return false;
-            }
-            if (rich || EditClass.IsMatch(cls))
-            {
+                if ((Style(h, -16) & EsPassword) != 0)
+                {
+                    password = true;
+                    return false;
+                }
                 IntPtr mask = IntPtr.Zero;
                 long remaining = Desktop.ReadTimeout - clock.ElapsedMilliseconds;
                 complete = remaining > 0 && SendScalar(h, EmGetPasswordChar, IntPtr.Zero, IntPtr.Zero, RichSendFlags,
@@ -198,6 +205,8 @@ static class Native
         cancel.ThrowIfCancellationRequested();
         Desktop.Require(!password, Desktop.Password);
         Desktop.Require(complete && count <= Desktop.MaxRawNodes, Desktop.Incomplete);
+        Desktop.Require(foreign || inspected == null || (!changed && count == inspected.Count - 1),
+            "读取时窗口控件发生变化，请重新观察。");
         return !foreign;
     }
 
@@ -337,7 +346,7 @@ static class Native
         return checkedMember;
     }
 
-    internal static void SelectRadio(Target t, RadioRoute radio, CancellationToken cancel)
+    internal static void SelectRadio(Target t, RadioRoute radio, CancellationToken cancel, Action beforeDispatch = null)
     {
         cancel.ThrowIfCancellationRequested();
         var selected = ReadRadioSelection(t, radio);
@@ -349,24 +358,43 @@ static class Native
             // BM_SETCHECK does not enforce Win32 group exclusivity. BM_CLICK would move focus.
             if (selected != IntPtr.Zero)
             {
+                BeforeControlDispatch(cancel, beforeDispatch);
                 RadioMessage(selected, BmSetCheck, 0, IntPtr.Zero, RadioTimeout, RadioUncertain);
                 Desktop.Require(ReadRadioSelection(t, radio, RadioUncertain) == IntPtr.Zero, RadioUncertain);
                 Desktop.Require(!cancel.IsCancellationRequested, RadioUncertain);
             }
+            BeforeControlDispatch(cancel, beforeDispatch);
             RadioMessage(radio.H, BmSetCheck, 1, IntPtr.Zero, RadioTimeout, RadioUncertain);
             Desktop.Require(ReadRadioSelection(t, radio, RadioUncertain) == radio.H, RadioUncertain);
             Desktop.Require(!cancel.IsCancellationRequested, RadioUncertain);
         }
         // BN_CLICKED has a zero high word. The immediate parent owns manual radio
         // semantics and WinForms reflects this notification to its RadioButton.
+        BeforeControlDispatch(cancel, beforeDispatch);
         RadioMessage(radio.Parent, WmCommand, radio.Id & 0xFFFF, radio.H, 1200, RadioUncertain);
         Desktop.Require(ReadRadioSelection(t, radio, RadioUncertain) == radio.H, RadioUncertain);
     }
 
-    internal static View TryForms(Target t, CancellationToken cancel)
+    enum FormsRead
     {
+        Privacy, Count, Items, ItemsWithBounds
+    }
+
+    internal static View TryForms(Target t, CancellationToken cancel, bool includeBounds = true)
+    {
+        ReadForms(t, cancel, includeBounds ? FormsRead.ItemsWithBounds : FormsRead.Items, out View view);
+        return view;
+    }
+
+    internal static bool TryFormsPrivacy(Target t, CancellationToken cancel, bool forConfirmation = false) =>
+        ReadForms(t, cancel, FormsRead.Privacy, out _, forConfirmation);
+
+    static bool ReadForms(Target t, CancellationToken cancel, FormsRead read, out View view, bool forConfirmation = false)
+    {
+        view = null;
+        cancel.ThrowIfCancellationRequested();
         if (!FormsClass.IsMatch(ClassName(t.H)))
-            return null;
+            return false;
         t.Check();
         var windows = new List<IntPtr>();
         EnumChildWindows(t.H, (h, _) =>
@@ -379,16 +407,17 @@ static class Native
         cancel.ThrowIfCancellationRequested();
         Desktop.Require(windows.Count <= Desktop.MaxRawNodes, Desktop.Incomplete);
         if (windows.Count == 0)
-            return null;
+            return false;
         foreach (var h in windows)
         {
+            cancel.ThrowIfCancellationRequested();
             if (!Owns(t, h))
-                return null;
+                return false;
             string cls = ClassName(h);
-            if (!EditClass.IsMatch(cls) && !ButtonClass.IsMatch(cls) && !StaticClass.IsMatch(cls))
-                return null;
-            if ((Style(h, -16) & 0x20) != 0 && EditClass.IsMatch(cls))
-                Desktop.Require(false, Desktop.Password);
+            if (EditClass.IsMatch(cls))
+                Desktop.Require((Style(h, -16) & EsPassword) == 0, Desktop.Password);
+            else if (!ButtonClass.IsMatch(cls) && !StaticClass.IsMatch(cls))
+                return false;
         }
         // Enumeration delivers each parent before its descendants. Stable sorting by depth
         // preserves control-view numbering when a standard window has child groups.
@@ -399,29 +428,37 @@ static class Native
             cancel.ThrowIfCancellationRequested();
             int parentDepth;
             if (!depth.TryGetValue(GetAncestor(h, 1), out parentDepth))
-                return null;
+                return false;
             depth[h] = parentDepth + 1;
         }
         if (!CheckFormsRoot(t.H, depth.Count(x => x.Value == 1)))
-            return null;
+            return false;
 
-        var items = new Item[windows.Count];
-        int fallback = 0;
+        // 一个 HWND 最多投影为一项，只有超过上限的窗口树需要读取名称来精确计数。
+        if (read == FormsRead.Privacy && windows.Count > Desktop.MaxItems)
+            read = FormsRead.Count;
+        var items = read == FormsRead.Items || read == FormsRead.ItemsWithBounds ? new Item[windows.Count] : null;
+        int privacyWorkers = forConfirmation && read == FormsRead.Privacy ? 2 : 1;
+        int fallback = 0, count = 0;
         try
         {
             // A small number of concurrent MSAA calls amortizes cross-process waits on dense forms.
             // After a deadline or fallback, no more controls are scheduled for inspection.
             Parallel.For(0, windows.Count, new ParallelOptions
             {
-                MaxDegreeOfParallelism = windows.Count > 24 ? 4 : 1,
+                MaxDegreeOfParallelism = windows.Count > 24 ? 4 : windows.Count < 3 ? 1 : items != null ? 2 : privacyWorkers,
                 CancellationToken = cancel
             }, index =>
             {
                 if (Volatile.Read(ref fallback) != 0)
                     return;
                 Desktop.Require(clock.ElapsedMilliseconds < Desktop.ReadTimeout, Desktop.Incomplete);
-                if (!TryFormsItem(t, windows[index], out items[index]))
+                if (!TryFormsItem(t, windows[index], read, out Item item, out bool contributes))
                     Interlocked.Exchange(ref fallback, 1);
+                else if (items != null)
+                    items[index] = item;
+                else if (contributes)
+                    Interlocked.Increment(ref count);
             });
         }
         catch (AggregateException error)
@@ -429,17 +466,22 @@ static class Native
             var causes = error.Flatten().InnerExceptions;
             ExceptionDispatchInfo.Capture(causes.FirstOrDefault(e => e.Message == Desktop.Password) ?? causes[0]).Throw();
         }
-        if (fallback != 0 || !CheckChildren(t, cancel))
-            return null;
+        if (fallback != 0 || !CheckChildren(t, cancel, depth))
+            return false;
         t.Check();
+        if (items == null)
+        {
+            Desktop.Require(count <= Desktop.MaxItems, Desktop.Incomplete);
+            return true;
+        }
         var ordered = items.Where(x => x != null).OrderBy(x => depth[x.hwnd]).ToList();
-        var view = new View { target = t, truncated = ordered.Count > Desktop.MaxItems };
+        view = new View { target = t, truncated = ordered.Count > Desktop.MaxItems };
         foreach (var item in ordered.Take(Desktop.MaxItems))
         {
             item.id = view.items.Count + 1;
             view.items.Add(item);
         }
-        return view;
+        return true;
     }
 
     static bool CheckFormsRoot(IntPtr h, int directChildren)
@@ -460,18 +502,22 @@ static class Native
         finally { Marshal.ReleaseComObject(client); }
     }
 
-    internal static bool TryFormsItem(Target t, IntPtr h, out Item item)
+    internal static bool TryFormsItem(Target t, IntPtr h, out Item item, bool includeBounds = true) =>
+        TryFormsItem(t, h, includeBounds ? FormsRead.ItemsWithBounds : FormsRead.Items, out item, out _);
+
+    static bool TryFormsItem(Target t, IntPtr h, FormsRead read, out Item item, out bool contributes)
     {
         item = null;
+        contributes = false;
         if (!Owns(t, h) || h == t.H)
             return false;
         string cls = ClassName(h);
         bool edit = EditClass.IsMatch(cls), button = ButtonClass.IsMatch(cls), label = StaticClass.IsMatch(cls);
         if (!edit && !button && !label)
             return false;
-        int style = Style(h, -16);
+        int style = edit ? Style(h, -16) : 0;
         if (edit)
-            Desktop.Require((style & 0x20) == 0, Desktop.Password);
+            Desktop.Require((style & EsPassword) == 0, Desktop.Password);
         var iid = AccessibleId;
         Accessibility.IAccessible client;
         if (AccessibleObjectFromWindow(h, 0xFFFFFFFC, ref iid, out client) != 0 || client == null)
@@ -483,7 +529,7 @@ static class Native
                 return false;
             Desktop.Require((state & 0x20000000) == 0, Desktop.Password);
             if (!IsWindowVisible(h) || (state & (0x8000 | 0x10000)) != 0)
-                return true;
+                return Owns(t, h);
             string kind, op = "";
             if (edit && role == 0x2A)
             {
@@ -519,26 +565,32 @@ static class Native
             var radio = op == "select" ? GetRadioRoute(t, h) : null;
             if (op == "select" ? radio == null : op != "" && !CanDirect(t, h, kind == "Edit" ? ControlType.Edit : kind == "Button" ? ControlType.Button : ControlType.CheckBox, op))
                 return false;
-            string fullName = client.get_accName(0) ?? "";
+            string fullName = read == FormsRead.Privacy ? "" : client.get_accName(0) ?? "";
             if (!Owns(t, h))
                 return false;
             if (edit)
-                Desktop.Require((Style(h, -16) & 0x20) == 0, Desktop.Password);
+                Desktop.Require((Style(h, -16) & EsPassword) == 0, Desktop.Password);
+            if (read == FormsRead.Privacy)
+                return true;
             string name = Desktop.Short(fullName);
+            if (name == "" && op == "")
+                return true;
+            contributes = true;
+            if (read == FormsRead.Count)
+                return true;
             if (op == "toggle")
                 name += " [" + ((state & 0x20) != 0 ? "Indeterminate" : (state & 0x10) != 0 ? "On" : "Off") + "]";
             if (op == "select" && (state & 0x10) != 0)
                 name += " [已选]";
-            if (name == "" && op == "")
-                return true;
             WinRect rect;
-            Rect bounds = GetWindowRect(h, out rect) && rect.Right > rect.Left && rect.Bottom > rect.Top ?
+            Rect bounds = read == FormsRead.ItemsWithBounds && GetWindowRect(h, out rect) && rect.Right > rect.Left && rect.Bottom > rect.Top ?
                 new Rect(rect.Left, rect.Top, rect.Right - rect.Left, rect.Bottom - rect.Top) : Rect.Empty;
             item = new Item
             {
                 hwnd = h,
                 rid = "hwnd:" + h.ToInt64() + ":" + GetAncestor(h, 1).ToInt64() + ":" + GetDlgCtrlID(h) + ":" + cls,
                 nativeName = fullName,
+                checkState = op == "toggle" && (state & 0x20) == 0 ? (bool?)((state & 0x10) != 0) : null,
                 kind = kind,
                 op = op,
                 name = name,
@@ -554,7 +606,8 @@ static class Native
 
     public static bool Classic(Target t, UI node, string text = null, bool probe = false) => Classic(t, node, text, probe, CancellationToken.None);
 
-    internal static bool Classic(Target t, UI node, string text, bool probe, CancellationToken cancel, string expectedRichClass = null)
+    internal static bool Classic(Target t, UI node, string text, bool probe, CancellationToken cancel,
+        string expectedRichClass = null, Action beforeDispatch = null)
     {
         t.Check();
         var c = node.Current;
@@ -573,9 +626,9 @@ static class Native
         if (probe)
             return true;
         if (richClass != null)
-            ReplaceRichText(t, h, richClass, text, cancel);
+            ReplaceRichText(t, h, richClass, text, cancel, beforeDispatch);
         else
-            SendControl(t, h, text, cancel);
+            SendControl(t, h, text, cancel, beforeDispatch);
         return true;
     }
 
@@ -595,7 +648,7 @@ static class Native
         Desktop.Require(limit > 0 && logical.Length <= limit, "输入超出富文本控件的字符上限。");
     }
 
-    static void ReplaceRichText(Target t, IntPtr h, string cls, string text, CancellationToken cancel)
+    static void ReplaceRichText(Target t, IntPtr h, string cls, string text, CancellationToken cancel, Action beforeDispatch)
     {
         int pid;
         uint thread = GetWindowThreadProcessId(h, out pid);
@@ -621,7 +674,7 @@ static class Native
         IntPtr result;
         // The standard EM_GETSEL marshals full 32-bit offsets across processes.
         Desktop.Require(SendRichSelection(h, EmGetSel, out start, out end, RichSendFlags, RichQueryTimeout, out result) != IntPtr.Zero, RichChanged);
-        cancel.ThrowIfCancellationRequested();
+        BeforeControlDispatch(cancel, beforeDispatch);
         RichScalar(h, EmSetSel, 0, -1, RichUncertain);
         try
         {
@@ -632,11 +685,12 @@ static class Native
         }
         catch
         {
-            TryRestoreRichSelection(t, h, cls, thread, start, end);
+            TryRestoreRichSelection(t, h, cls, thread, start, end, beforeDispatch);
             throw;
         }
 
         // A timed-out send may still be processed. Do not send any more messages to that control.
+        BeforeControlDispatch(cancel, beforeDispatch);
         Desktop.Require(SendMessageTimeout(h, EmReplaceSel, new IntPtr(1), logical, RichSendFlags, 1200, out result) != IntPtr.Zero, RichUncertain);
         bool exact = false;
         try
@@ -648,11 +702,12 @@ static class Native
         finally
         {
             if (!exact)
-                TryRestoreRichSelection(t, h, cls, thread, start, end);
+                TryRestoreRichSelection(t, h, cls, thread, start, end, beforeDispatch);
         }
 
         CheckRichEdit(t, h, cls, thread, RichUncertain);
         int startAfter = RichPosition(logical, start), endAfter = RichPosition(logical, end);
+        BeforeControlDispatch(cancel, beforeDispatch);
         RichScalar(h, EmSetSel, startAfter, endAfter, RichUncertain);
         uint actualStart, actualEnd;
         Desktop.Require(SendRichSelection(h, EmGetSel, out actualStart, out actualEnd, RichSendFlags, RichQueryTimeout, out result) != IntPtr.Zero &&
@@ -683,11 +738,12 @@ static class Native
         return position > 0 && position < text.Length && char.IsSurrogatePair(text[position - 1], text[position]) ? position - 1 : position;
     }
 
-    static void TryRestoreRichSelection(Target t, IntPtr h, string cls, uint thread, uint start, uint end)
+    static void TryRestoreRichSelection(Target t, IntPtr h, string cls, uint thread, uint start, uint end, Action beforeDispatch)
     {
         try
         {
             CheckRichEdit(t, h, cls, thread, RichUncertain, false);
+            beforeDispatch?.Invoke();
             RichScalar(h, EmSetSel, (int)start, (int)end, RichUncertain);
         }
         catch (Exception) {/* Preserve the original failure if the control changed or timed out. */}
@@ -700,12 +756,19 @@ static class Native
             CanDirect(target, h, ControlType.Edit, "set") && EnabledThroughTarget(target, h), error);
         Desktop.Require(RichScalar(h, EmGetPasswordChar, 0, 0, error) == IntPtr.Zero, Desktop.Password);
     }
-    internal static void SendControl(Target target, IntPtr h, string text, CancellationToken cancel)
+    internal static void BeforeControlDispatch(CancellationToken cancel, Action beforeDispatch)
+    {
+        cancel.ThrowIfCancellationRequested();
+        beforeDispatch?.Invoke();
+    }
+
+    internal static void SendControl(Target target, IntPtr h, string text, CancellationToken cancel, Action beforeDispatch = null)
     {
         cancel.ThrowIfCancellationRequested();
         if (text == null)
         {
             IntPtr result;
+            BeforeControlDispatch(cancel, beforeDispatch);
             Desktop.Require(SendMessageTimeout(h, 0xF5, IntPtr.Zero, null, 0x22, 1200, out result) != IntPtr.Zero,
                 "按钮回执不明确，请检查窗口。不会自动重试。");
             return;
@@ -720,8 +783,8 @@ static class Native
         long limit = RichScalar(h, EmGetLimitText, 0, 0, error).ToInt64();
         Desktop.Require(limit > 0 && text.Length <= limit, "输入超出控件的字符上限。");
         ValidateEdit(target, h, thread, error);
-        cancel.ThrowIfCancellationRequested();
         IntPtr ok;
+        BeforeControlDispatch(cancel, beforeDispatch);
         Desktop.Require(SendMessageTimeout(h, 0x000C, IntPtr.Zero, text, RichSendFlags, 1200, out ok) != IntPtr.Zero && ok != IntPtr.Zero, uncertain);
         ValidateEdit(target, h, thread, uncertain);
         // Compare only this write's receipt. No previous value leaves the control.
@@ -729,8 +792,13 @@ static class Native
     }
     public static long Start(int id)
     {
-        using (var p = Process.GetProcessById(id))
-            return p.StartTime.ToUniversalTime().Ticks;
+        // 与 Windows 上的 Process.StartTime 使用相同查询权限和创建时间，每次复验都重新打开进程。
+        using (var process = OpenProcess(ProcessQueryLimitedInformation, false, id))
+        {
+            if (process.IsInvalid || !GetProcessTimes(process, out long created, out _, out _, out _))
+                throw new Win32Exception();
+            return DateTime.FromFileTimeUtc(created).Ticks;
+        }
     }
     public static bool Cloaked(IntPtr h)
     {
@@ -779,7 +847,7 @@ static class Native
         Desktop.CheckCapture(t, cancel);
         return CheckedShot(t, cancel);
     }
-    static void RequireVisibleFrame(IntPtr h)
+    internal static void RequireVisibleFrame(IntPtr h)
     {
         uint affinity;
         if (!GetWindowDisplayAffinity(h, out affinity) || affinity != 0)
@@ -789,22 +857,44 @@ static class Native
             MonitorFromRect(ref bounds, 0) == IntPtr.Zero)
             throw new CaptureUnavailable("窗口不在显示器范围内或尺寸不可用。可移回屏幕或仅用控件。");
     }
-    internal static BitmapSource CheckedShot(Target t, CancellationToken cancel, View view = null, bool exact = true, bool burst = false)
+    internal static BitmapSource CheckedShot(Target t, CancellationToken cancel, View view = null, bool exact = true, bool burst = false,
+        int maximum = 1440, Int32Rect region = default(Int32Rect), int expectedWidth = 0, int expectedHeight = 0)
     {
+        bool partial = region != Int32Rect.Empty;
+        Desktop.Require(maximum >= 128 && maximum <= 1440 && (!exact || maximum == 1440), "预览尺寸无效。");
         cancel.ThrowIfCancellationRequested();
         t.Check();
         RequireVisibleFrame(t.H);
+        bool graphics = GraphicsBridge.Enabled;
+        bool waited = false;
+        using var capture = graphics ? GraphicsBridge.Lifetime.Enter(t.H, cancel, out waited) : null;
+        if (waited)
+        {
+            Desktop.CheckCapture(t, cancel);
+            RequireVisibleFrame(t.H);
+        }
         IntPtr ptr = IntPtr.Zero;
         try
         {
             int w, h;
             int hr = 0;
             GraphicsBridge.Plane pixels;
-            if (GraphicsBridge.TryRead(t, exact, view != null && view.classic, burst, cancel, out pixels))
+            BitmapSource mapped = null;
+            bool accelerated;
+            if (graphics && GraphicsBridge.CanVisit)
+            {
+                mapped = GraphicsBridge.TryVisit(t, exact, view?.classic == true, burst, cancel,
+                    maximum, region, expectedWidth, expectedHeight, out pixels);
+                accelerated = mapped != null;
+            }
+            else
+                accelerated = GraphicsBridge.TryRead(t, exact, view?.classic == true, burst, cancel,
+                    out pixels, maximum, region, expectedWidth, expectedHeight);
+            if (accelerated)
             {
                 ptr = pixels.pixels;
-                w = pixels.width;
-                h = pixels.height;
+                w = mapped?.PixelWidth ?? pixels.width;
+                h = mapped?.PixelHeight ?? pixels.height;
                 if (view != null)
                 {
                     view.frameRoute = pixels.route;
@@ -814,21 +904,43 @@ static class Native
                 }
             }
             else
+            {
+                cancel.ThrowIfCancellationRequested();
+                t.Check();
+                using var native = GraphicsBridge.Lifetime.EnterNative();
                 hr = Take(t.H, out ptr, out w, out h);
+            }
             if (hr != 0)
             {
                 string reason = hr == unchecked((int)0x8000000B) ? "窗口没有可用的捕获尺寸" : hr == unchecked((int)0x800705B4) ? "等待画面超时" : "无法取得单窗口画面";
                 throw new CaptureUnavailable(reason + " (0x" + hr.ToString("X8") + ")。可以关闭画面，仅用控件。");
             }
-            Desktop.Require(ptr != IntPtr.Zero && w > 0 && h > 0 && (long)w * h <= 32000000, "单窗口画面尺寸无效。");
+            Desktop.Require((mapped != null || ptr != IntPtr.Zero) && w > 0 && h > 0 && (long)w * h <= 32000000, "单窗口画面尺寸无效。");
+            int sourceW = accelerated ? pixels.sourceWidth : w, sourceH = accelerated ? pixels.sourceHeight : h;
+            if (partial)
+                Desktop.Require(sourceW == expectedWidth && sourceH == expectedHeight, "窗口尺寸已改变，请重新选取区域。");
             Desktop.CheckCapture(t, cancel);
             RequireVisibleFrame(t.H);
-            BitmapSource image = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, ptr, w * h * 4, w * 4);
-            if (Math.Max(w, h) > 1440)
+            cancel.ThrowIfCancellationRequested();
+            if (view != null)
             {
-                double scale = 1440.0 / Math.Max(w, h);
+                view.sourceWidth = sourceW;
+                view.sourceHeight = sourceH;
+                view.crop = region;
+            }
+            BitmapSource image = mapped ?? BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, ptr, w * h * 4, w * 4);
+            if (partial && !accelerated)
+            {
+                image = new CroppedBitmap(image, region);
+                w = region.Width;
+                h = region.Height;
+            }
+            if (Math.Max(w, h) > maximum && !(partial && exact))
+            {
+                double scale = (double)maximum / Math.Max(w, h);
                 image = new TransformedBitmap(image, new ScaleTransform(scale, scale));
             }
+            cancel.ThrowIfCancellationRequested();
             image.Freeze();
             return image;
         }
@@ -859,11 +971,24 @@ class Item
     internal Native.RadioRoute radio;
     internal IntPtr hwnd;
     internal string nativeName;
+    internal bool? selected;
+    internal bool? checkState;
+    internal string selectionDenial;
+    internal bool SelectionRow => kind == "TreeItem" || kind == "DataItem";
+    internal string SelectionName => nativeName != null ? Desktop.Short(nativeName) :
+        name?.EndsWith(" [已选]", StringComparison.Ordinal) == true ? name.Substring(0, name.Length - " [已选]".Length) : name;
     internal double? minimum, maximum, position;
+    // Some tree providers implement both SelectionItem and ExpandCollapse on the same peer.
+    internal ExpandCollapseState? expansion;
+    internal bool Supports(string action) => Step.IsExpansion(action) ? expansion.HasValue : !string.IsNullOrEmpty(action) && op == action;
+    internal bool IsDirect(string action) => direct && !Step.IsExpansion(action);
+    internal string ExpansionName => string.IsNullOrWhiteSpace(nativeName) ? name : Desktop.Short(nativeName);
+    internal string ExpansionLabel => expansion == ExpandCollapseState.Expanded ? "已展开" :
+        expansion == ExpandCollapseState.Collapsed ? "已收起" : expansion == ExpandCollapseState.PartiallyExpanded ? "部分展开" : "";
     internal bool Numeric => op == "range" || op == "scroll";
     internal string ValueLabel => Numeric ? "  [" + position?.ToString("0.##", CultureInfo.InvariantCulture) +
         (op == "scroll" ? "%" : "  /  " + minimum?.ToString(CultureInfo.InvariantCulture) + "–" + maximum?.ToString(CultureInfo.InvariantCulture)) + "]" : "";
-    public override string ToString() => "#" + id + "  " + (op == "set" ? "输入" : op == "press" ? "点击" : op == "toggle" ? "切换" : op == "select" ? "选择" : op == "range" ? "调节" : op == "scroll" ? "滚动" : "文本") + "  " + name + ValueLabel;
+    public override string ToString() => "#" + id + "  " + (op == "set" ? "输入" : op == "press" ? "点击" : op == "toggle" ? "切换" : op == "select" ? "选择" : op == "range" ? "调节" : op == "scroll" ? "滚动" : expansion.HasValue ? "展开/收起" : "文本") + "  " + name + ValueLabel;
 }
 class View
 {
@@ -874,6 +999,8 @@ class View
     public DateTime created = DateTime.UtcNow;
     public bool truncated;
     internal bool classic;
+    internal int sourceWidth, sourceHeight;
+    internal Int32Rect crop;
     internal uint frameRoute, setupUs, frameUs, copyUs;
     public object Data() => new { token, items, truncated };
 }
@@ -881,7 +1008,16 @@ class Step
 {
     public int id;
     public string op, text = "";
-    public string Describe(Item i) => op == "set" ? "替换 " + i + " 的全部内容为\n「" + text + "」" : i.Numeric ? "将 " + i + " 调至 " + text + (op == "scroll" ? "%" : "") : "执行 " + i;
+    internal string selectionName, expansionName;
+    // Keep the name that justified a unique match for the post-confirmation check.
+    internal Step Snapshot() => (Step)MemberwiseClone();
+    internal static bool IsExpansion(string action) => action == "expand" || action == "collapse";
+    internal string ExpansionVerb => op == "expand" ? "展开" : "收起";
+    internal ExpandCollapseState ExpectedExpansion => op == "expand" ? ExpandCollapseState.Expanded : ExpandCollapseState.Collapsed;
+    internal string Summary(Item i) => IsExpansion(op) ? ExpansionVerb + " #" + id + " 「" + i.ExpansionName + "」" :
+        op == "set" ? "填写 #" + id + " " + i.name : i.ToString();
+    public string Describe(Item i) => IsExpansion(op) ? Summary(i) + "（当前" + i.ExpansionLabel + "）" :
+        op == "set" ? "替换 " + i + " 的全部内容为\n「" + text + "」" : i.Numeric ? "将 " + i + " 调至 " + text + (op == "scroll" ? "%" : "") : "执行 " + i;
 }
 static class Desktop
 {
@@ -903,9 +1039,11 @@ static class Desktop
         TogglePattern.ToggleStateProperty,SelectionItemPattern.IsSelectedProperty,
         UI.IsRangeValuePatternAvailableProperty,RangeValuePattern.MinimumProperty,RangeValuePattern.MaximumProperty,
         RangeValuePattern.ValueProperty,RangeValuePattern.IsReadOnlyProperty,
-        UI.IsScrollPatternAvailableProperty,ScrollPattern.VerticallyScrollableProperty,ScrollPattern.VerticalScrollPercentProperty};
+        UI.IsScrollPatternAvailableProperty,ScrollPattern.VerticallyScrollableProperty,ScrollPattern.VerticalScrollPercentProperty,
+        UI.IsExpandCollapsePatternAvailableProperty,ExpandCollapsePattern.ExpandCollapseStateProperty};
     static readonly AutomationProperty[] ValidationProperties = ItemProperties.Where(p => p != UI.BoundingRectangleProperty).ToArray();
     static readonly CacheRequest Details = Cache(TreeScope.Element, Automation.RawViewCondition, ValidationProperties);
+    static readonly CacheRequest LocationDetails = Cache(TreeScope.Element, Automation.RawViewCondition, ItemProperties);
 
     static CacheRequest Cache(TreeScope scope, System.Windows.Automation.Condition filter, params AutomationProperty[] properties)
     {
@@ -1027,6 +1165,8 @@ static class Desktop
             }
             return result;
         }
+
+        internal bool Contains(UI element) => owned.Contains(string.Join(".", element.GetRuntimeId()));
     }
 
     static T ProviderCall<T>(Func<T> read)
@@ -1074,18 +1214,21 @@ static class Desktop
         return task.GetAwaiter().GetResult();
     }
 
-    internal static void CheckCapture(Target t, CancellationToken cancel)
+    internal static void CheckCapture(Target t, CancellationToken cancel) => CheckPrivacy(t, cancel, picture: true);
+
+    internal static void CheckPrivacy(Target t, CancellationToken cancel, bool picture = false, bool forConfirmation = false)
     {
         ReadWindow(t, () =>
         {
-            var forms = Native.TryForms(t, cancel);
-            if (forms != null)
-                Require(!forms.truncated, Incomplete);
-            else
-                Require(!new WindowTree(t, cancel).foreign, Foreign);
+            if (!Native.TryFormsPrivacy(t, cancel, forConfirmation && !picture))
+            {
+                var tree = new WindowTree(t, cancel);
+                Require(!picture || !tree.foreign, Foreign);
+            }
             return true;
         }, cancel);
-        Require(Native.CheckChildren(t, cancel), Foreign);
+        if (picture)
+            Require(Native.CheckChildren(t, cancel), Foreign);
         t.Check();
     }
 
@@ -1107,18 +1250,18 @@ static class Desktop
         return string.Join(".", rid);
     }
 
-    static Item CurrentItem(Target t, UI e)
+    static Item CurrentItem(Target t, UI e, bool includeBounds = false)
     {
-        var node = e.GetUpdatedCache(Details);
-        return ReadItem(t, node, RuntimeId(node), false);
+        var node = e.GetUpdatedCache(includeBounds ? LocationDetails : Details);
+        return ReadItem(t, node, RuntimeId(node), includeBounds);
     }
 
-    static Item CurrentItem(Target t, Item item)
+    static Item CurrentItem(Target t, Item item, bool includeBounds = false)
     {
         if (item.hwnd == IntPtr.Zero)
-            return CurrentItem(t, item.node);
+            return CurrentItem(t, item.node, includeBounds);
         Item live;
-        return Native.TryFormsItem(t, item.hwnd, out live) ? live : null;
+        return Native.TryFormsItem(t, item.hwnd, out live, includeBounds) ? live : null;
     }
 
     static Item ReadItem(Target t, UI node, string rid, bool includeBounds)
@@ -1133,10 +1276,17 @@ static class Desktop
             return null;
         string richClass = Native.RichEditClass(h, type);
         var radio = c.IsEnabled && type == ControlType.RadioButton ? Native.GetRadioRoute(t, h) : null;
+        bool selectionRow = type == ControlType.TreeItem || type == ControlType.DataItem;
+        bool? selected = selectionRow ? node.GetCachedPropertyValue(SelectionItemPattern.IsSelectedProperty, true) as bool? : null;
         string op = "";
+        ExpandCollapseState? expansion = null;
         double? minimum = null, maximum = null, position = null;
         if (c.IsEnabled)
         {
+            if ((type == ControlType.ComboBox || type == ControlType.TreeItem) && Flag(node, UI.IsExpandCollapsePatternAvailableProperty) &&
+                node.GetCachedPropertyValue(ExpandCollapsePattern.ExpandCollapseStateProperty, true) is ExpandCollapseState branch &&
+                (branch == ExpandCollapseState.Collapsed || branch == ExpandCollapseState.Expanded || branch == ExpandCollapseState.PartiallyExpanded))
+                expansion = branch;
             if (richClass != null && !Equals(node.GetCachedPropertyValue(ValuePattern.IsReadOnlyProperty, true), true) &&
                 Native.CanDirect(t, h, type, "set"))
                 op = "set";
@@ -1148,8 +1298,9 @@ static class Desktop
                 op = "press";
             else if (type == ControlType.CheckBox && Flag(node, UI.IsTogglePatternAvailableProperty))
                 op = "toggle";
-            else if ((type == ControlType.TabItem || type == ControlType.ListItem || type == ControlType.RadioButton) &&
-                (radio != null || Flag(node, UI.IsSelectionItemPatternAvailableProperty)))
+            else if (((type == ControlType.TabItem || type == ControlType.ListItem || type == ControlType.RadioButton) &&
+                (radio != null || Flag(node, UI.IsSelectionItemPatternAvailableProperty))) ||
+                (selectionRow && selected.HasValue && Flag(node, UI.IsSelectionItemPatternAvailableProperty)))
                 op = "select";
             else if (type == ControlType.Slider && Flag(node, UI.IsRangeValuePatternAvailableProperty) &&
                 Equals(node.GetCachedPropertyValue(RangeValuePattern.IsReadOnlyProperty, true), false) &&
@@ -1174,6 +1325,8 @@ static class Desktop
         }
         // Some RichEdit providers derive Name from the document. Use a stable field label instead.
         string name = richClass == null ? Short(c.Name) : "富文本编辑框";
+        if (name == "" && expansion.HasValue)
+            name = type == ControlType.ComboBox ? "组合框" : "树节点";
         if (op == "" && name == "")
             return null;
         if (name == "" && op == "scroll")
@@ -1182,7 +1335,7 @@ static class Desktop
             name = "滑块";
         if (op == "toggle" && node.GetCachedPropertyValue(TogglePattern.ToggleStateProperty, true) is ToggleState state)
             name += " [" + state + "]";
-        if (op == "select" && Flag(node, SelectionItemPattern.IsSelectedProperty))
+        if (selectionRow ? selected == true : op == "select" && Flag(node, SelectionItemPattern.IsSelectedProperty))
             name += " [已选]";
         return new Item
         {
@@ -1192,9 +1345,13 @@ static class Desktop
             op = op,
             rid = rid,
             nativeName = richClass == null ? c.Name : name,
+            selected = selected,
+            selectionDenial = !selectionRow || op == "select" ? null : !c.IsEnabled ? "此项目已禁用，无法选择。" :
+                "此项目未提供可核实的辅助功能选择。",
             minimum = minimum,
             maximum = maximum,
             position = position,
+            expansion = expansion,
             bounds = includeBounds ? Bounds(c.BoundingRectangle) : Rect.Empty,
             richClass = richClass,
             radio = radio,
@@ -1202,11 +1359,11 @@ static class Desktop
         };
     }
 
-    static View ReadView(Target t, bool picture, CancellationToken cancel, bool includeBounds)
+    internal static View ReadView(Target t, bool picture, CancellationToken cancel, bool includeBounds)
     {
         return ReadWindow(t, () =>
         {
-            var forms = Native.TryForms(t, cancel);
+            var forms = Native.TryForms(t, cancel, includeBounds);
             if (forms != null)
             {
                 forms.classic = true;
@@ -1224,14 +1381,15 @@ static class Desktop
         }, cancel);
     }
 
-    public static View Scan(Target t, bool picture, CancellationToken cancel, bool exact = true, bool burst = false)
+    public static View Scan(Target t, bool picture, CancellationToken cancel, bool exact = true, bool burst = false,
+        int maximum = 1440, Int32Rect region = default(Int32Rect), int expectedWidth = 0, int expectedHeight = 0)
     {
         var view = ReadView(t, picture, cancel, true);
         if (picture)
         {
             Require(!view.truncated, "页面控件过多，无法完整检查。请关闭画面，仅用控件。");
             // The complete scan above is the pre-capture check. Check again before releasing pixels.
-            view.image = Native.CheckedShot(t, cancel, view, exact, burst);
+            view.image = Native.CheckedShot(t, cancel, view, exact, burst, maximum, region, expectedWidth, expectedHeight);
         }
         cancel.ThrowIfCancellationRequested();
         return view;
@@ -1253,17 +1411,24 @@ static class Desktop
         Require(s != null, "缺少控件操作。");
         var candidates = v.items.Where(x => x.id == s.id).Take(2).ToList();
         var i = candidates.Count == 1 ? candidates[0] : null;
-        Require(i != null && i.op != "" && i.op == s.op, "控件编号或动作不匹配。");
+        if (s.op == "select" && i?.selectionDenial != null)
+            throw new Exception(i.selectionDenial);
+        Require(i != null && i.Supports(s.op), "控件编号或动作不匹配。");
+        if (Step.IsExpansion(s.op))
+        {
+            Require(!v.truncated, "读取的控件列表不完整，无法确认展开或收起的目标。");
+            Require(string.IsNullOrEmpty(s.text), "展开和收起无需输入内容。");
+        }
         Require(s.op != "set" || (!string.IsNullOrEmpty(s.text) && s.text.Length <= 2000), "输入须为 1 至 2000 字符。");
         Require(s.op != "set" || s.text.IndexOf('\0') < 0, "输入不能包含空字符。");
-        if (i.Numeric)
+        if (s.op == "range" || s.op == "scroll")
         {
             double n = ParseNumber(s.text);
             Require(i.minimum.HasValue && i.maximum.HasValue && n >= i.minimum.Value && n <= i.maximum.Value, "数值不在控件的可用范围内。");
         }
         // Session uses Resolve before the confirmation callback. Revalidate this route
         // there as well as after confirmation, without changing the other controls' flow.
-        if (revalidateRadio && i.radio != null)
+        if (revalidateRadio && s.op == "select" && i.radio != null)
             RevalidateItem(v.target, i);
         return i;
     }
@@ -1281,17 +1446,18 @@ static class Desktop
             return live;
         }, CancellationToken.None);
     }
-    public static bool Direct(View v, Step s) => RevalidateItem(v.target, Resolve(v, s, false)).direct;
+    public static bool Direct(View v, Step s) => RevalidateItem(v.target, Resolve(v, s, false)).IsDirect(s.op);
     public static string Warning(View v, Step s, bool strict)
     {
         bool direct = Direct(v, s);
         Require(!strict || direct, "已启用仅定向消息。目标控件需要 UI 自动化，已停止。");
         return direct ? "定向窗口消息。应用本身仍可弹窗或切换焦点。" : "此控件需要 UI 自动化，可能将窗口切到前台。";
     }
-    internal static bool SameItem(Item original, Item live)
+    internal static bool SameItem(Item original, Item live, bool selectionReceipt = false)
     {
         if (live == null || live.rid != original.rid || live.op != original.op || live.kind != original.kind ||
-            live.name != original.name || live.direct != original.direct || live.richClass != original.richClass || live.minimum != original.minimum ||
+            (selectionReceipt ? live.nativeName != original.nativeName : live.checkState != original.checkState || live.name != original.name || live.selected != original.selected) ||
+            live.direct != original.direct || live.richClass != original.richClass || live.minimum != original.minimum ||
             live.maximum != original.maximum || live.position != original.position || !Native.RadioRoute.Same(original.radio, live.radio))
             return false;
         if (original.hwnd != IntPtr.Zero)
@@ -1302,59 +1468,177 @@ static class Desktop
             (original.richClass != null || before.Name == after.Name);
     }
 
-    public static void Apply(View v, Step s, CancellationToken cancel, bool strict = false)
+    const string SelectionContainerUnavailable = "无法核实此项目所属的窗口内选择组。";
+    const string SelectionUncertain = "无法确认此项目是组内唯一选中项，请先检查窗口。";
+
+    static void CheckSelectionContainer(Target target, UI container, CancellationToken cancel)
+    {
+        Require(container != null, SelectionContainerUnavailable);
+        // A windowless container must lead to a window owned by the authorized target.
+        var ancestor = container;
+        for (int depth = 0; ancestor != null && depth < 96; depth++, ancestor = TreeWalker.RawViewWalker.GetParent(ancestor))
+        {
+            cancel.ThrowIfCancellationRequested();
+            var current = ancestor.Current;
+            Require(current.ProcessId == target.Pid, SelectionContainerUnavailable);
+            Require(!current.IsPassword, Password);
+            if (current.NativeWindowHandle != 0)
+            {
+                Require(Native.Owns(target, new IntPtr(current.NativeWindowHandle)), SelectionContainerUnavailable);
+                return;
+            }
+        }
+        // Some native peers return a detached reference to the same raw-tree element.
+        Require(new WindowTree(target, cancel).Contains(container), SelectionContainerUnavailable);
+    }
+
+    static bool OnlySelected(AutomationElement[] items, UI node) => items.Length == 1 && items[0] == node;
+
+    static void SelectRow(Target target, Item item, CancellationToken cancel, Action beforeDispatch)
+    {
+        var route = ReadWindow(target, () =>
+        {
+            var itemPattern = (SelectionItemPattern)item.node.GetCurrentPattern(SelectionItemPattern.Pattern);
+            var container = itemPattern.Current.SelectionContainer;
+            CheckSelectionContainer(target, container, cancel);
+            Require(container.TryGetCurrentPattern(SelectionPattern.Pattern, out object provider), SelectionContainerUnavailable);
+            var group = (SelectionPattern)provider;
+            var existing = group.Current.GetSelection();
+            Require(existing.Any(x => x == item.node) == (item.selected == true) &&
+                SameItem(item, CurrentItem(target, item)), Changed);
+            return (itemPattern, container, group, alreadySelected: OnlySelected(existing, item.node));
+        }, cancel);
+        target.Check();
+        cancel.ThrowIfCancellationRequested();
+        if (route.alreadySelected)
+            return;
+
+        Native.BeforeControlDispatch(cancel, beforeDispatch);
+        route.itemPattern.Select();
+        bool verified = ReadWindow(target, () =>
+        {
+            var clock = Stopwatch.StartNew();
+            do
+            {
+                cancel.ThrowIfCancellationRequested();
+                target.Check();
+                var current = CurrentItem(target, item);
+                Require(SameItem(item, current, selectionReceipt: true) &&
+                    route.itemPattern.Current.SelectionContainer == route.container, SelectionUncertain);
+                if (current.selected == true && OnlySelected(route.group.Current.GetSelection(), current.node))
+                    return true;
+            } while (clock.ElapsedMilliseconds < 400 && !cancel.WaitHandle.WaitOne(30));
+            cancel.ThrowIfCancellationRequested();
+            return false;
+        }, cancel);
+        Require(verified, SelectionUncertain);
+    }
+
+    public static void Apply(View v, Step s, CancellationToken cancel, bool strict = false, Action beforeDispatch = null,
+        Func<View, Item> verifyObservation = null)
     {
         cancel.ThrowIfCancellationRequested();
         var original = Resolve(v, s, false);
-        // The revalidation uses the same projection and numbering without fetching screen coordinates.
-        var fresh = ReadView(v.target, false, cancel, false);
+        bool expansion = Step.IsExpansion(s.op);
+        Require(!strict || !expansion, "展开和收起需要辅助功能，后台模式已停止。");
+        // 指代操作还须核对所指位置及引导时保留的控件身份。
+        bool verifyLocation = verifyObservation != null;
+        var fresh = ReadView(v.target, false, cancel, verifyLocation);
         cancel.ThrowIfCancellationRequested();
+        var retained = verifyObservation?.Invoke(fresh);
         var item = fresh.items.FirstOrDefault(x => x.id == s.id);
-        Require(SameItem(original, item) && fresh.items.Count(x => x.rid == original.rid) == 1, Changed);
-        var live = ReadWindow(v.target, () => CurrentItem(v.target, item), cancel);
-        Require(SameItem(original, live), Changed);
-        Require(!strict || live.direct, "控件不支持定向消息。");
+        Require(SameItem(original, item) && fresh.items.Count(x => x.rid == original.rid) == 1 &&
+            (!expansion || !fresh.truncated && item.expansion == original.expansion), Changed);
+        if (s.selectionName != null)
+        {
+            var matches = SelectionMatches(fresh, s.selectionName).Take(2).ToArray();
+            Require(!fresh.truncated && matches.Length == 1 && matches[0] == item, Changed);
+        }
+        if (s.expansionName != null)
+        {
+            var matches = fresh.items.Where(x => x.expansion.HasValue &&
+                string.Equals(s.expansionName, x.ExpansionName, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            Require(!fresh.truncated && matches.Length == 1 && matches[0] == item, Changed);
+        }
+        var live = ReadWindow(v.target, () => CurrentItem(v.target, retained ?? item, verifyLocation), cancel);
+        Require(SameItem(original, live) && (!expansion || live.expansion == original.expansion) &&
+            (!verifyLocation || live.bounds == original.bounds && live.nativeName == original.nativeName), Changed);
+        bool direct = live.IsDirect(s.op);
+        Require(!strict || direct, "控件不支持定向消息。");
         v.target.Check();
         cancel.ThrowIfCancellationRequested();
         try
         {
-            if (live.direct)
+            if (direct)
             {
                 if (live.radio != null)
                 {
-                    Native.SelectRadio(v.target, live.radio, cancel);
+                    Native.SelectRadio(v.target, live.radio, cancel, beforeDispatch);
                     return;
                 }
                 if (live.hwnd != IntPtr.Zero)
                 {
                     ControlType type = live.kind == "Edit" ? ControlType.Edit : live.kind == "Button" ? ControlType.Button : ControlType.CheckBox;
                     Require(Native.CanDirect(v.target, live.hwnd, type, s.op), Changed);
-                    Native.SendControl(v.target, live.hwnd, s.op == "set" ? s.text : null, cancel);
+                    Native.SendControl(v.target, live.hwnd, s.op == "set" ? s.text : null, cancel, beforeDispatch);
                     return;
                 }
-                Require(Native.Classic(v.target, live.node, s.op == "set" ? s.text : null, false, cancel, live.richClass), Changed);
+                Require(Native.Classic(v.target, live.node, s.op == "set" ? s.text : null, false, cancel, live.richClass, beforeDispatch), Changed);
                 return;
             }
             var node = live.node;
             switch (s.op)
             {
+                case "expand":
+                case "collapse":
+                    var branch = (ExpandCollapsePattern)node.GetCurrentPattern(ExpandCollapsePattern.Pattern);
+                    var state = branch.Current.ExpandCollapseState;
+                    Require(!node.Current.IsPassword, Password);
+                    Require(node.Current.IsEnabled && state == original.expansion, Changed);
+                    if (state == s.ExpectedExpansion)
+                        break;
+                    Native.BeforeControlDispatch(cancel, beforeDispatch);
+                    if (s.op == "expand")
+                        branch.Expand();
+                    else
+                        branch.Collapse();
+                    break;
                 case "range":
-                    ((RangeValuePattern)node.GetCurrentPattern(RangeValuePattern.Pattern)).SetValue(ParseNumber(s.text));
+                    var range = (RangeValuePattern)node.GetCurrentPattern(RangeValuePattern.Pattern);
+                    var value = ParseNumber(s.text);
+                    Native.BeforeControlDispatch(cancel, beforeDispatch);
+                    range.SetValue(value);
                     break;
                 case "scroll":
-                    ((ScrollPattern)node.GetCurrentPattern(ScrollPattern.Pattern)).SetScrollPercent(ScrollPattern.NoScroll, ParseNumber(s.text));
+                    var scroll = (ScrollPattern)node.GetCurrentPattern(ScrollPattern.Pattern);
+                    var percent = ParseNumber(s.text);
+                    Native.BeforeControlDispatch(cancel, beforeDispatch);
+                    scroll.SetScrollPercent(ScrollPattern.NoScroll, percent);
                     break;
                 case "set":
-                    ((ValuePattern)node.GetCurrentPattern(ValuePattern.Pattern)).SetValue(s.text);
+                    var input = (ValuePattern)node.GetCurrentPattern(ValuePattern.Pattern);
+                    Native.BeforeControlDispatch(cancel, beforeDispatch);
+                    input.SetValue(s.text);
                     break;
                 case "press":
-                    ((InvokePattern)node.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+                    var button = (InvokePattern)node.GetCurrentPattern(InvokePattern.Pattern);
+                    Native.BeforeControlDispatch(cancel, beforeDispatch);
+                    button.Invoke();
                     break;
                 case "select":
-                    ((SelectionItemPattern)node.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+                    if (live.SelectionRow)
+                    {
+                        SelectRow(v.target, live, cancel, beforeDispatch);
+                        break;
+                    }
+                    var selection = (SelectionItemPattern)node.GetCurrentPattern(SelectionItemPattern.Pattern);
+                    Native.BeforeControlDispatch(cancel, beforeDispatch);
+                    selection.Select();
                     break;
                 case "toggle":
-                    ((TogglePattern)node.GetCurrentPattern(TogglePattern.Pattern)).Toggle();
+                    var toggle = (TogglePattern)node.GetCurrentPattern(TogglePattern.Pattern);
+                    Native.BeforeControlDispatch(cancel, beforeDispatch);
+                    toggle.Toggle();
                     break;
                 default:
                     throw new Exception("未知操作。");
@@ -1368,6 +1652,28 @@ static class Desktop
         catch (InvalidOperationException) { throw new Exception("控件状态已变化，请检查窗口和操作结果。"); }
         catch (ArgumentException) { throw new Exception("控件拒绝了操作，请检查窗口和输入内容。"); }
     }
+    internal static void CheckExpansion(View prior, View view, Item original, Step step)
+    {
+        var item = view.items.SingleOrDefault(i => i.rid == original.rid);
+        Require(!view.truncated && item?.expansion == step.ExpectedExpansion && item.kind == original.kind &&
+            item.node.Cached.NativeWindowHandle == original.node.Cached.NativeWindowHandle &&
+            item.node.Cached.AutomationId == original.node.Cached.AutomationId, "未能核对控件的展开或收起状态。");
+        if (original.kind != "TreeItem")
+            return;
+        // Some providers focus and select a different row while toggling a branch.
+        // Compare existing peers only. Newly revealed descendants have no prior state.
+        foreach (var row in prior.items.Where(r => r.kind == "TreeItem" && r.selected.HasValue))
+        {
+            var matches = view.items.Where(r => r.kind == row.kind && r.rid == row.rid).Take(2).ToArray();
+            if (matches.Length == 0 && row.selected == false)
+                continue;
+            Require(matches.Length == 1 && matches[0].nativeName == row.nativeName &&
+                matches[0].selected == row.selected, "树的选中项已变化或无法核实，已停止后续操作。请重新读取并检查当前选择。");
+        }
+    }
+    internal static readonly Regex ExpansionCommand = new Regex(
+        @"\A(?:(?<open>展开)\s*|收起\s*|(?<open>expand)\s+|collapse\s+)(?:(?<number>#[0-9]+)|「(?<label>[^」\r\n]+)」|(?<label>[^#@「」\s][^「」\r\n]*))\z",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     internal static readonly Regex Adjustment = new Regex(@"^(调节|滚动到|range|scroll to)\s+(#\d+|「[^」]+」|[^#「\s][^「」]*?)\s+(-?[0-9]+(?:\.[0-9]+)?)(%?)$", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     internal static string AdjustmentOp(Match m)
     {
@@ -1376,8 +1682,61 @@ static class Desktop
         Require(scroll ? n >= 0 && n <= 100 : m.Groups[4].Value == "", "滚动百分比应在 0 到 100 之间，滑块请使用控件数值。");
         return scroll ? "scroll" : "range";
     }
+
+    static IEnumerable<Item> SelectionMatches(View v, string name) => v.items.Where(x =>
+        (x.op == "select" || x.SelectionRow) && name.Equals(x.SelectionName, StringComparison.OrdinalIgnoreCase));
+
+    internal static string SelectionKey(View v, Item item)
+    {
+        string name = item.SelectionName;
+        return !v.truncated && !string.IsNullOrWhiteSpace(name) && name.IndexOfAny(new[] { '「', '」', '\n', '\r' }) < 0 &&
+            SelectionMatches(v, name).Take(2).Count() == 1 ? "「" + name + "」" : "#" + item.id;
+    }
+
+    static Step ParseSelection(View v, string key)
+    {
+        if (Regex.IsMatch(key, @"\A#[0-9]+\z"))
+        {
+            var numbered = v.items.FirstOrDefault(x => key == "#" + x.id);
+            Require(numbered != null, "找不到此编号，请重新读取窗口。");
+            var step = new Step { op = "select", id = numbered.id };
+            Resolve(v, step, false);
+            return step;
+        }
+        if (key.StartsWith("「", StringComparison.Ordinal) || key.EndsWith("」", StringComparison.Ordinal))
+        {
+            Require(key.Length > 2 && key[0] == '「' && key[key.Length - 1] == '」', "请用成对的「」标出项目名称，或使用 #编号。");
+            key = key.Substring(1, key.Length - 2);
+        }
+        Require(key.Length > 0, "请指定要选择的项目名称或 #编号。");
+        Require(!v.truncated, "控件列表未完整显示。请用 #编号 指定。");
+        var matches = SelectionMatches(v, key).Take(2).ToArray();
+        Require(matches.Length == 1, matches.Length == 0 ? "没找到可操作的「" + key + "」，请点读取窗口查看编号。" :
+            "匹配到多个控件，请用 #编号 指定。");
+        var result = new Step { op = "select", id = matches[0].id, selectionName = key };
+        Resolve(v, result, false);
+        return result;
+    }
+
     public static Step Parse(View v, string line)
     {
+        var branch = ExpansionCommand.Match(line.Trim());
+        if (branch.Success)
+        {
+            var number = branch.Groups["number"];
+            string label = branch.Groups["label"].Value.Trim();
+            var matches = v.items.Where(i => i.expansion.HasValue && (number.Success ? number.Value == "#" + i.id :
+                string.Equals(label, i.ExpansionName, StringComparison.OrdinalIgnoreCase))).Take(2).ToList();
+            Require(matches.Count == 1, matches.Count == 0 ? "没找到支持展开或收起的控件，请先读取窗口。" : "匹配到多个控件，请用 #编号 指定。");
+            var step = new Step
+            {
+                id = matches[0].id,
+                op = branch.Groups["open"].Success ? "expand" : "collapse",
+                expansionName = number.Success ? null : label
+            };
+            ResolveSnapshot(v, step);
+            return step;
+        }
         var change = Adjustment.Match(line.Trim());
         if (change.Success)
         {
@@ -1393,8 +1752,14 @@ static class Desktop
         var verb = match.Groups[2].Value;
         bool set = verb == "输入" || verb == "填写";
         string operation = set ? "set" : verb == "选择" ? "select" : verb == "切换" ? "toggle" : verb == "按下" ? "press" : "";
-        string val = match.Groups[3].Value.Trim(), key = (set ? match.Groups[1].Value : val).Trim('「', '」');
-        var found = v.items.Where(x => x.op != "" && (x.op == "set") == set && !x.Numeric && (operation == "" || x.op == operation) && (key == "" || key == "#" + x.id || key.Equals(x.name.Split(new[] { " [" }, StringSplitOptions.None)[0], StringComparison.OrdinalIgnoreCase))).ToList();
+        string val = match.Groups[3].Value.Trim();
+        if (operation == "select")
+        {
+            Require(!match.Groups[1].Success, "请选择一个项目，请使用「选择 项目名称」或「选择 #编号」。");
+            return ParseSelection(v, val);
+        }
+        string key = (set ? match.Groups[1].Value : val).Trim('「', '」');
+        var found = v.items.Where(x => x.op != "" && !(x.SelectionRow && x.op == "select") && (x.op == "set") == set && !x.Numeric && (operation == "" || x.op == operation) && (key == "" || key == "#" + x.id || key.Equals(x.name.Split(new[] { " [" }, StringSplitOptions.None)[0], StringComparison.OrdinalIgnoreCase))).ToList();
         Require(found.Count == 1, found.Count == 0 ? "没找到可操作的「" + key + "」，请点读取窗口查看编号。" : "匹配到多个控件，请用 #编号 指定。");
         return new Step { op = found[0].op, id = found[0].id, text = set ? val : "" };
     }

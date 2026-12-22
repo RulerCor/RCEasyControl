@@ -8,11 +8,11 @@
 
 ### 构建
 
-构建需要 Visual Studio 2022 或 Build Tools 2022 的 MSBuild 和 Roslyn，以及 .NET Framework 4.8。先构建 x64 应用，再从产品源码根目录运行以下命令。
+构建需要 Visual Studio 2022 或 Build Tools 2022 的 MSBuild 和 Roslyn，以及 .NET Framework 4.8。先按[构建指南](../docs/build.md)编译 x64 应用并复制第三方声明，再从产品源码根目录运行以下命令。
 
 ```powershell
 .\setup\build.ps1 -Payload .\bin `
-    -OutFile .\dist\RCEasyControl-1.0.0-windows-x64-setup.exe -Version 1.0.0
+    -OutFile .\dist\RCEasyControl-1.1.0-windows-x64-setup.exe -Version 1.1.0
 ```
 
 `-Payload` 是存放应用文件的扁平目录。安装包只嵌入下列文件。
@@ -21,11 +21,12 @@
 | --- | --- |
 | `RCEasyControl.exe` | 必需 |
 | `RCEasyControl.Capture.dll` | 必需，标准采集模块 |
-| `RCEasyControl.Graphics.dll` | 可选，闭源图形插件。构建标准版时可省略 |
+| `RCEasyControl.Graphics.dll` | 可选，RCG API 图形加速模块。构建标准版时可省略 |
 | `README.md` | 可选，应用说明 |
+| `THIRD-PARTY-NOTICES.txt` | 随应用分发的第三方声明，放入载荷目录 |
 | `Connect-Codex.cmd` | 可选，Codex 连接脚本 |
 
-`-Version` 默认为 `1.0.0`。`-WorkDirectory` 可指定构建临时目录，默认使用 `-OutFile` 的父目录。`-OutFile` 必须位于载荷目录之外。
+`-Version` 默认为 `1.1.0`。`-WorkDirectory` 可指定构建临时目录，默认使用 `-OutFile` 的父目录。`-OutFile` 必须位于载荷目录之外。
 构建路径较深时，可给 `-WorkDirectory` 指定一个较短的本机目录。运行安装包前，请将 EXE 放在完整路径不超过 252 个字符的位置。
 
 ### 安装、维护和卸载
@@ -38,7 +39,7 @@
 - 安装事务、恢复记录和回滚快照支持超过 259 个字符的路径。为给 .NET Framework 启动时查找 `.config` 文件留出空间，已安装卸载器的完整路径最多为 252 个字符。所需的快捷方式路径最多为 259 个字符。路径超限时，安装器会指出相应路径并要求缩短目录。
 
 ```powershell
-$setup = '.\dist\RCEasyControl-1.0.0-windows-x64-setup.exe'
+$setup = '.\dist\RCEasyControl-1.1.0-windows-x64-setup.exe'
 (Start-Process $setup -WindowStyle Hidden -ArgumentList '--install --quiet --desktop' -Wait -PassThru).ExitCode
 (Start-Process $setup -WindowStyle Hidden -ArgumentList '--rollback --quiet' -Wait -PassThru).ExitCode
 (Start-Process $setup -WindowStyle Hidden -ArgumentList '--uninstall --quiet' -Wait -PassThru).ExitCode
@@ -62,11 +63,11 @@ The installer is a single EXE containing the WPF interface, application files, a
 
 ### Build
 
-Install Visual Studio 2022 or Build Tools 2022 with MSBuild and Roslyn, and .NET Framework 4.8. Build the x64 application, then run the following command from the product source root.
+Install Visual Studio 2022 or Build Tools 2022 with MSBuild and Roslyn, and .NET Framework 4.8. Follow the [build instructions](../docs/build.md) to build the x64 app and copy its third-party notices, then run the following command from the product source root.
 
 ```powershell
 .\setup\build.ps1 -Payload .\bin `
-    -OutFile .\dist\RCEasyControl-1.0.0-windows-x64-setup.exe -Version 1.0.0
+    -OutFile .\dist\RCEasyControl-1.1.0-windows-x64-setup.exe -Version 1.1.0
 ```
 
 `-Payload` points to a flat directory containing the application files. Setup embeds only the files listed below.
@@ -77,9 +78,10 @@ Install Visual Studio 2022 or Build Tools 2022 with MSBuild and Roslyn, and .NET
 | `RCEasyControl.Capture.dll` | Required, standard capture module |
 | `RCEasyControl.Graphics.dll` | Optional, closed-source graphics plugin. Omit it for a standard package |
 | `README.md` | Optional application documentation |
+| `THIRD-PARTY-NOTICES.txt` | Include the third-party notices with the distributed application |
 | `Connect-Codex.cmd` | Optional Codex connection script |
 
-`-Version` defaults to `1.0.0`. `-WorkDirectory` sets the temporary build directory and defaults to the parent directory of `-OutFile`. Place `-OutFile` outside the payload directory.
+`-Version` defaults to `1.1.0`. `-WorkDirectory` sets the temporary build directory and defaults to the parent directory of `-OutFile`. Place `-OutFile` outside the payload directory.
 If the build directory is deeply nested, pass a shorter local path to `-WorkDirectory`. To run the installer, place the EXE at a full path of 252 characters or fewer.
 
 ### Install, maintain, and uninstall
@@ -92,7 +94,7 @@ If the build directory is deeply nested, pass a shorter local path to `-WorkDire
 - Transaction files and rollback snapshots can use paths longer than 259 characters. The installed uninstaller's full path can be up to 252 characters, leaving room for the .NET Framework startup lookup of the `.config` file. Required shortcut paths can be up to 259 characters. Setup reports the affected path when it exceeds either limit.
 
 ```powershell
-$setup = '.\dist\RCEasyControl-1.0.0-windows-x64-setup.exe'
+$setup = '.\dist\RCEasyControl-1.1.0-windows-x64-setup.exe'
 (Start-Process $setup -WindowStyle Hidden -ArgumentList '--install --quiet --desktop' -Wait -PassThru).ExitCode
 (Start-Process $setup -WindowStyle Hidden -ArgumentList '--rollback --quiet' -Wait -PassThru).ExitCode
 (Start-Process $setup -WindowStyle Hidden -ArgumentList '--uninstall --quiet' -Wait -PassThru).ExitCode

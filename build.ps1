@@ -19,17 +19,18 @@ if(!(Test-Path $csc) -or !$meta -or !$speech){throw 'Install VS C++ build tools,
 $refs=@('UIAutomationClient','UIAutomationTypes','PresentationFramework','PresentationCore','WindowsBase') | ForEach-Object { "/r:$fx\WPF\$_.dll" }
 $refs+=@("/r:$($speech.FullName)","/r:$($meta.FullName)","/r:$fx\System.Runtime.WindowsRuntime.dll","/r:$fx\System.Runtime.InteropServices.WindowsRuntime.dll","/r:$fx\System.Runtime.dll")
 $target='RCEasyControl.exe'
-$extra=@('/target:winexe','/resource:Panel.xaml,Panel.xaml','/win32icon:RCEasyControl.ico','/win32manifest:app.manifest')
+$extra=@('/target:winexe','/resource:Panel.xaml,Panel.xaml','/resource:Lesson.xaml,Lesson.xaml','/win32icon:RCEasyControl.ico','/win32manifest:app.manifest')
 $files=@(Get-ChildItem -File -Filter *.cs | ForEach-Object Name)
 if($Core){
     $target="Core.dll";$extra=@('/target:library')
-    $files=@("Desktop.cs","GraphicsBridge.cs","WindowQueue.cs","Planner.cs","Pointer.cs","Ocr.cs","Voice.cs","Spoken.cs","StreamingVoice.cs","StreamingWorker.cs","VoicePack.cs","TargetSignals.cs","Session.cs","Runbook.cs","Mcp.cs")
+    $files=@("Desktop.cs","GraphicsBridge.cs","CaptureLifetime.cs","DirectView.cs","Vision.cs","VisualDelta.cs","ActivityJournal.cs","Ledger.cs","TargetKeys.cs","ControlLease.cs","WindowQueue.cs","Planner.cs","Pointer.cs","Ocr.cs","Voice.cs","VoiceFlow.cs","Spoken.cs","StreamingVoice.cs","StreamingWorker.cs","VoicePack.cs","TargetSignals.cs","Session.cs","FollowPoint.cs","Assisted.cs","Runbook.cs","Mcp.cs")
 } elseif($Tests){
     $target='Integration.exe';$extra+='/main:Integration';$files+='tests\Integration.cs'
 } elseif($TestMain){
-    $target="$TestMain.exe";$extra=@('/target:exe',"/main:$TestMain",'/resource:Panel.xaml,Panel.xaml','/win32manifest:app.manifest')
+    $target="$TestMain.exe";$extra=@('/target:exe',"/main:$TestMain",'/resource:Panel.xaml,Panel.xaml','/resource:Lesson.xaml,Lesson.xaml','/win32manifest:app.manifest')
     $files+=$TestSources
     if($TestMain -eq "DesktopChecks"){$extra+="/define:DESKTOP_CHECKS"}
+    if($TestMain -eq "AutoFlowChecks"){$refs+="/r:$fx\WPF\UIAutomationProvider.dll"}
 }
 & $csc /nologo /deterministic+ /platform:x64 /langversion:latest /optimize+ /codepage:65001 "/out:$($Output.FullName)\$target" @extra /r:Accessibility.dll /r:System.Web.Extensions.dll /r:System.Security.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Xaml.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll @refs @files
 if($LASTEXITCODE){throw 'Managed build failed'}

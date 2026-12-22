@@ -1,9 +1,11 @@
 'use strict';
 
 // From the project directory: node tests/mcp-checks.cjs [bin/McpHarness.exe]
-// --controls-only skips WGC/JPEG. --ocr adds the Windows OCR case.
+// --controls-only skips the general fixture's WGC cases. --ocr adds the Windows OCR case.
 // --require-batch requires window_batch on builds expected to provide it.
 // --delta-exe=<path> adds topology, truncation, revocation and replay checks with DeltaChecks.exe.
+// --private-run=<path> starts fixtures on an isolated desktop.
+// --image-exe=<path> adds McpPictureChecks.exe. --image-edge makes only that fixture use the screen edge.
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
@@ -14,7 +16,11 @@ const { createInterface } = require('node:readline');
 
 const [executable = 'bin/McpHarness.exe', ...options] = process.argv.slice(2);
 const exe = path.resolve(executable);
-const deltaExe = options.find(option => option.startsWith('--delta-exe='))?.slice('--delta-exe='.length);
+const optionPath = name => options.find(option => option.startsWith(name + '='))?.slice(name.length + 1);
+const deltaExe = optionPath('--delta-exe');
+const privateRun = optionPath('--private-run');
+const imageExe = optionPath('--image-exe');
+const imageEdge = options.includes('--image-edge');
 const cases = [];
 const deadline = 12000;
 const responseBytes = new WeakMap();
@@ -22,7 +28,10 @@ let batchAvailable = false;
 
 class Harness {
     constructor(args, program = exe) {
-        this.child = spawn(program, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+        const isolate = privateRun && !(imageEdge && program === imageExe);
+        const command = isolate ? path.resolve(privateRun) : path.resolve(program);
+        const forwarded = isolate ? [path.resolve(program), ...(args.length ? [args.join(' ')] : [])] : args;
+        this.child = spawn(command, forwarded, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
         this.pending = new Map();
         this.events = [];
         this.stderr = [];
@@ -237,13 +246,14 @@ scenario('stdio, initialization, discovery and unauthorized calls', [], async h 
     const initialized = result(await h.rpc('initialize', {
         protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'practice-🧪', version: '1' }
     }, 'initialize'));
-    assert.deepEqual(initialized.serverInfo, { name: 'RCEasyControl', version: '1.0.0' });
+    assert.deepEqual(initialized.serverInfo, { name: 'RCEasyControl', version: '1.1.0' });
     assert.deepEqual(initialized.capabilities.tools, {});
     assert.equal(initialized.protocolVersion, '2025-06-18');
     h.notify('notifications/initialized');
 
     const expected = {
         window_share: [], window_status: [], window_stop: [], window_observe: [],
+        window_detail: ['token','x','y','width','height'], window_wait_change: ['token'], window_keys: ['token','id','chord'],
         window_act: ['token', 'id', 'op'], window_point: ['token', 'gesture', 'x', 'y'], window_wait: ['text']
     };
     const { tools } = result(await h.rpc('tools/list'));
@@ -259,8 +269,19 @@ scenario('stdio, initialization, discovery and unauthorized calls', [], async h 
         for (const key of expected[entry.name]) assert.ok(entry.inputSchema.properties[key]);
     }
     const observe = tools.find(entry => entry.name === 'window_observe');
-    assert.deepEqual(Object.keys(observe.inputSchema.properties).sort(), ['active_only', 'filter', 'image', 'ocr', 'since']);
+    const actTool = tools.find(entry => entry.name === 'window_act');
+    assert.deepEqual(actTool.inputSchema.properties.op.enum, ['set', 'press', 'toggle', 'select', 'range', 'scroll']);
+    assert.deepEqual(Object.keys(observe.inputSchema.properties).sort(), ['active_only', 'filter', 'format', 'image', 'ocr', 'since']);
     assert.equal(observe.inputSchema.properties.since.type, 'string');
+    for (const entry of tools) {
+        const format = entry.inputSchema.properties.format;
+        if (['window_observe', 'window_detail', 'window_wait_change'].includes(entry.name)) {
+            assert.equal(format?.type, 'string');
+            assert.deepEqual(format.enum, ['jpeg', 'jpeg_hd', 'png']);
+        } else {
+            assert.equal(format, undefined);
+        }
+    }
 
     const payload = Buffer.from(JSON.stringify({ jsonrpc: '2.0', id: '练习 🧪', method: 'ping' }) + '\r\n');
     const split = payload.indexOf(Buffer.from('🧪')) + 2;
@@ -319,6 +340,11 @@ scenario('grant cancellation leaves no permissions', ['--hold-grant'], async h =
 scenario('image, OCR, and point permission gates', ['--no-image'], async h => {
     await share(h, false);
     tool(await h.call('window_observe', { image: true }), true, /画面/);
+    for (const format of ['jpeg', 'jpeg_hd', 'png']) {
+        tool(await h.call('window_observe', { image: true, format }), true, /未允许画面/);
+        tool(await h.call('window_detail', { token: 'missing', x: 0, y: 0, width: 2, height: 2, format }), true, /未允许画面/);
+        tool(await h.call('window_wait_change', { token: 'missing', timeout_ms: 0, format }), true, /未允许画面/);
+    }
     tool(await h.call('window_observe', { ocr: true }), true, /文字识别/);
     const view = frame(await h.call('window_observe'));
     tool(await h.call('window_point', { token: view.token, gesture: 'click', x: 0, y: 0 }), true, /画面授权/);
@@ -330,6 +356,22 @@ scenario('image, OCR, and point permission gates', ['--no-image'], async h => {
     }
     await h.close();
     assert.equal(h.count('review'), 0);
+});
+
+scenario('image format validation precedes capture', [], async h => {
+    await share(h);
+    const view = frame(await h.call('window_observe'));
+    for (const args of [{ format: 'png' }, { image: false, format: 'jpeg_hd' }, { ocr: true, format: 'jpeg' }])
+        tool(await h.call('window_observe', args), true, /format.*画面/);
+    for (const format of ['JPEG', '', 'webp', 'jpeg_hd ', 'jpeg\0', null, 92, ['png']]) {
+        tool(await h.call('window_observe', { image: true, format }), true, /format/);
+        tool(await h.call('window_detail', { token: view.token, x: 0, y: 0, width: 2, height: 2, format }), true, /format/);
+        tool(await h.call('window_wait_change', { token: view.token, timeout_ms: 0, format }), true, /format/);
+    }
+    tool(await h.call('window_act', { ...act(view, 'Increment'), format: 'png' }), true, /未知工具或参数/);
+    await h.close();
+    assert.equal(h.count('report'), 1);
+    assert.equal(h.count('review') + h.count('mutation'), 0);
 });
 
 scenario('strict mode rejects an accessibility-only control before confirmation', ['--indirect-fixture'], async h => {
@@ -363,7 +405,7 @@ scenario('incremental observe chains and authorizes a retained control', [], asy
 
 scenario('invalid since requests fail closed and require a fresh full read', [], async h => {
     await share(h);
-    for (const extras of [{ filter: '' }, { active_only: false }, { image: false }, { ocr: false },
+    for (const extras of [{ filter: '' }, { active_only: false }, { image: false }, { ocr: false }, { format: 'png' },
         { typo: true }, { since: null }, { since: '' }, { since: 12 }, { since: 'x'.repeat(65) }]) {
         const view = frame(await h.call('window_observe'));
         const reports = h.count('report');
@@ -415,6 +457,8 @@ scenario('control filters, argument guards, one-use tokens and post-action rerea
     tool(await h.call('window_act', act(filtered, 'Increment')), true, /观察已失效/);
     tool(await h.call('window_act', { ...increment, id: String(increment.id) }), true, /整数/);
     tool(await h.call('window_act', { ...increment, op: 'toggle' }), true, /不匹配/);
+    tool(await h.call('window_act', { ...increment, op: 'expand' }), true, /仅支持 RCEasyControl 主程序/);
+    tool(await h.call('window_act', { ...increment, op: 'collapse' }), true, /仅支持 RCEasyControl 主程序/);
     tool(await h.call('window_act', { ...increment, text: 'unexpected' }), true, /只有填写/);
     tool(await h.call('window_act', { ...increment, id: control(first, 'Inactive').id }), true, /不匹配/);
     tool(await h.call('window_observe', { active_only: 1 }), true, /布尔值/);
@@ -615,7 +659,121 @@ scenario('fixture window exit during review rejects the action and clears shared
     assert.equal(h.count('mutation'), 0);
 });
 
+function pictureReply(reply, format) {
+    const [summary, picture, ...extra] = tool(reply);
+    assert.equal(extra.length, 0);
+    assert.equal(picture?.type, 'image');
+    assert.ok(responseBytes.get(reply) - 2 <= 8000000, 'MCP image exceeded the line budget');
+    const view = JSON.parse(summary.text);
+    const bytes = Buffer.from(picture.data, 'base64');
+    assert.ok(bytes.length > 0 && bytes.length <= 5 * 1024 * 1024);
+    assert.ok(bytes.toString('base64') === picture.data, 'Image data is not canonical base64');
+    let dimensions, quantization;
+    if (format === 'png') {
+        assert.equal(picture.mimeType, 'image/png');
+        assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+        assert.equal(bytes.toString('ascii', 12, 16), 'IHDR');
+        assert.equal(bytes.toString('ascii', bytes.length - 8, bytes.length - 4), 'IEND');
+        dimensions = [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+    } else {
+        assert.equal(picture.mimeType, 'image/jpeg');
+        assert.equal(bytes.readUInt16BE(0), 0xffd8);
+        assert.equal(bytes.readUInt16BE(bytes.length - 2), 0xffd9);
+        quantization = [];
+        for (let offset = 2; offset < bytes.length; ) {
+            assert.equal(bytes[offset], 0xff);
+            const marker = bytes[offset + 1];
+            if (marker === 0xda) break;
+            const length = bytes.readUInt16BE(offset + 2);
+            assert.ok(length >= 2 && offset + 2 + length <= bytes.length);
+            if (marker === 0xdb) quantization.push(...bytes.subarray(offset + 4, offset + 2 + length));
+            if ([0xc0, 0xc1, 0xc2].includes(marker))
+                dimensions = [bytes.readUInt16BE(offset + 7), bytes.readUInt16BE(offset + 5)];
+            offset += 2 + length;
+        }
+        assert.ok(quantization.length > 0, 'JPEG did not contain quantization tables');
+    }
+    assert.ok(view.width > 0 && view.height > 0);
+    assert.deepEqual(dimensions, [view.width, view.height]);
+    assert.match(view.token, /^[0-9a-f]{32}$/);
+    return { view, quantization };
+}
+
+if (imageExe) scenario('authorized observe, crop, visual change and revoke in all image encodings', imageEdge ? ['--edge'] : [], async h => {
+    assert.deepEqual(data(await h.call('window_share')),
+        { shared: true, background_only: true, image: true, ocr: false, point: false });
+    const region = { x: 18, y: 16, width: 100, height: 72 };
+    const tables = new Map();
+    let latest;
+    for (const format of [undefined, 'jpeg', 'jpeg_hd', 'png']) {
+        const args = format === undefined ? {} : { format };
+        const full = await h.call('window_observe', { image: true, ...args });
+        const observed = pictureReply(full, format);
+        assert.deepEqual([observed.view.width, observed.view.height], [256, 144]);
+        assert.equal(observed.view.source_region, null);
+        if (format === undefined) {
+            tool(await h.call('window_detail', { ...region, width: 1441, token: observed.view.token }), true, /范围.*width/);
+            tool(await h.call('window_wait_change', { token: observed.view.token, x: 18 }), true, /完整.*区域/);
+        }
+        const cropped = pictureReply(await h.call('window_detail', { token: observed.view.token, ...region, ...args }), format);
+        assert.deepEqual(cropped.view.source_region, [18, 16, 100, 72]);
+        assert.deepEqual([cropped.view.width, cropped.view.height], [100, 72]);
+        assert.equal(cropped.view.point_allowed, false);
+        assert.notEqual(cropped.view.token, observed.view.token);
+        tool(await h.call('window_wait_change', { token: cropped.view.token, timeout_ms: 0, ...args }), true, /完整窗口画面/);
+        const baseline = pictureReply(await h.call('window_observe', { image: true, ...args }), format).view;
+        const detection = format === undefined ? {} : region;
+        const changed = pictureReply(await h.call('window_wait_change',
+            { token: baseline.token, ...detection, timeout_ms: 3000, ...args }), format);
+        assert.deepEqual([changed.view.width, changed.view.height], [baseline.width, baseline.height]);
+        assert.equal(changed.view.source_region, null);
+        assert.notEqual(changed.view.token, baseline.token);
+        assert.deepEqual(changed.view.changed_region, [34, 27, 60, 40]);
+        assert.equal(changed.view.changed_pixels, 60 * 40);
+        if (format !== 'png') {
+            tables.set(format, observed.quantization);
+            assert.deepEqual(cropped.quantization, observed.quantization);
+            assert.deepEqual(changed.quantization, observed.quantization);
+        }
+        latest = changed.view;
+    }
+    assert.deepEqual(tables.get(undefined), tables.get('jpeg'));
+    assert.notDeepEqual(tables.get(undefined), tables.get('jpeg_hd'));
+
+    const pending = h.call('window_wait_change', {
+        token: latest.token, x: 0, y: 0, width: 16, height: 16, timeout_ms: 8000, format: 'png'
+    });
+    tool(await h.call('window_observe'), true, /正在执行/);
+    tool(await h.call('window_stop'));
+    tool(await pending, true, /取消/);
+    assert.deepEqual(data(await h.call('window_status')), { shared: false });
+    tool(await h.call('window_observe', { image: true, format: 'jpeg_hd' }), true, /没有共享窗口/);
+    tool(await h.call('window_detail', { token: latest.token, ...region, format: 'png' }), true, /没有共享窗口/);
+    tool(await h.call('window_wait_change', { token: latest.token, format: 'jpeg' }), true, /没有共享窗口/);
+    assert.equal(data(await h.call('window_share')).image, true);
+    tool(await h.call('window_detail', { token: latest.token, ...region, format: 'png' }), true, /观察已失效/);
+    tool(await h.call('window_wait_change', { token: latest.token, format: 'jpeg_hd' }), true, /观察已失效/);
+    tool(await h.call('window_stop'));
+}, false, imageExe);
+
 if (!options.includes('--controls-only')) {
+    scenario('detail, transition, and restricted keyboard tools', [], async h => {
+        await share(h);
+        let first = frame(await h.call('window_observe', { image: true }), true);
+        tool(await h.call('window_wait_change', { token:first.token, x:1, y:2 }), true, /区域/);
+        first = frame(await h.call('window_observe', { image: true }), true);
+        const part = tool(await h.call('window_detail', { token:first.token, x:8, y:8, width:120, height:64 }));
+        const crop = JSON.parse(part[0].text);
+        assert.equal(part[1].type, 'image');
+        assert.deepEqual(crop.source_region, [8,8,120,64]);
+        assert.equal(crop.point_allowed, false);
+        tool(await h.call('window_point',{ token:crop.token, gesture:'click',x:10,y:10 }),true,/画面/);
+        const state = frame(await h.call('window_observe'));
+        tool(await h.call('window_keys', { token:state.token, id:control(state,'Practice input').id, chord:'Alt+F4' }),true);
+        assert.equal(h.count('mutation'),0);
+        assert.equal(h.count('review'),0);
+        await h.close();
+    });
     scenario('picture reread, coordinate bounds and image after control action', [], async h => {
         await share(h);
         const started = performance.now();
@@ -965,11 +1123,13 @@ scenario('warmed stdio performance', [], async h => {
 });
 
 async function main() {
-    assert.ok(options.every(option => ['--controls-only', '--ocr', '--require-batch'].includes(option) ||
-        (deltaExe && option === '--delta-exe=' + deltaExe)), 'Unknown runner option');
+    const paths = [['--delta-exe', deltaExe], ['--private-run', privateRun], ['--image-exe', imageExe]];
+    assert.ok(options.every(option => ['--controls-only', '--ocr', '--require-batch', '--image-edge'].includes(option) ||
+        paths.some(([name, value]) => value && option === name + '=' + value)), 'Unknown runner option');
     assert.ok(!(options.includes('--controls-only') && options.includes('--ocr')), 'OCR needs image support');
+    assert.ok(!imageEdge || imageExe, '--image-edge requires --image-exe');
     accessSync(exe);
-    if (deltaExe) accessSync(deltaExe);
+    for (const [, value] of paths) if (value) accessSync(value);
     let failed = 0;
     let skipped = 0;
     for (const { name, args, check, requiresBatch, program } of cases) {
@@ -993,7 +1153,8 @@ async function main() {
         }
     }
     const executed = cases.length - skipped;
-    console.log('%d/%d passed%s', executed - failed, executed, options.includes('--controls-only') ? ' (controls-only)' : '');
+    const mode = options.includes('--controls-only') ? ' (controls-only general fixture)' : '';
+    console.log('%d/%d passed%s', executed - failed, executed, mode);
     if (skipped) console.log('%d batch cases skipped: window_batch was not advertised', skipped);
     if (failed) process.exitCode = 1;
 }

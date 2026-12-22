@@ -13,6 +13,7 @@ sealed class Frame
     public View View;
     public OcrLine[] Text = new OcrLine[0];
     public long Elapsed;
+    internal VisualDelta.Result Difference;
     public bool FocusChanged, PointGrant;
     public int Added, Removed;
     public Rect Bounds;
@@ -37,11 +38,18 @@ sealed class Frame
     {
         if (i == null || View.image == null || Bounds.Width <= 0 || Bounds.Height <= 0 || i.bounds.IsEmpty)
             return Rect.Empty;
-        var r = Rect.Intersect(Bounds, i.bounds);
+        Rect area = Bounds;
+        if (View.crop != Int32Rect.Empty)
+        {
+            var box = View.crop;
+            double cx = Bounds.Width / View.sourceWidth, cy = Bounds.Height / View.sourceHeight;
+            area = new Rect(Bounds.X + box.X * cx, Bounds.Y + box.Y * cy, box.Width * cx, box.Height * cy);
+        }
+        var r = Rect.Intersect(area, i.bounds);
         if (r.IsEmpty)
             return Rect.Empty;
-        double sx = View.image.PixelWidth / Bounds.Width, sy = View.image.PixelHeight / Bounds.Height;
-        return new Rect((r.X - Bounds.X) * sx, (r.Y - Bounds.Y) * sy, r.Width * sx, r.Height * sy);
+        double sx = View.image.PixelWidth / area.Width, sy = View.image.PixelHeight / area.Height;
+        return new Rect((r.X - area.X) * sx, (r.Y - area.Y) * sy, r.Width * sx, r.Height * sy);
     }
     public void Compare(Frame old)
     {
@@ -52,9 +60,10 @@ sealed class Frame
         var after = new HashSet<string>(View.items.Select(Key));
         Added = after.Count(x => !before.Contains(x));
         Removed = before.Count(x => !after.Contains(x));
-        Changed = View.items.Where(x => !before.Contains(Key(x))).Take(12).Select(x => x.ToString()).ToArray();
+        Changed = View.items.Where(x => !before.Contains(Key(x))).Take(12)
+            .Select(x => x + (x.expansion.HasValue ? " · " + x.ExpansionLabel : "")).ToArray();
     }
-    static string Key(Item i) => i.rid + "\n" + i.op + "\n" + i.name + i.ValueLabel;
+    static string Key(Item i) => i.rid + "\n" + i.op + "\n" + i.name + i.ValueLabel + "\n" + i.ExpansionLabel;
     public bool Has(string fragment) => View.items.Any(i => Contains(i.name, fragment)) || Text.Any(i => Contains(i.text, fragment));
     static bool Contains(string s, string fragment) => s != null && s.IndexOf(fragment, StringComparison.OrdinalIgnoreCase) >= 0;
     public string OcrSummary()
@@ -130,6 +139,9 @@ sealed class Frame
             background_only = strict,
             width = View.image?.PixelWidth ?? 0,
             height = View.image?.PixelHeight ?? 0,
+            source_region = View.crop == Int32Rect.Empty ? null : new[] { View.crop.X, View.crop.Y, View.crop.Width, View.crop.Height },
+            changed_region = Difference == null ? null : new[] { Difference.Bounds.X, Difference.Bounds.Y, Difference.Bounds.Width, Difference.Bounds.Height },
+            changed_pixels = Difference?.ChangedPixels,
             point_allowed = points && PointGrant && View.image != null,
             ocr = Text.Take(120),
             ocr_truncated = Text.Length > 120,
@@ -142,12 +154,13 @@ sealed class Frame
 }
 
 // One controller exists for each explicit grant. No capture runs outside an operation.
-sealed class Session
+sealed partial class Session
 {
     public readonly Target Target;
     public readonly bool Strict, Picture, Ocr, Points;
     public readonly string Language;
     readonly CancellationTokenSource revoke = new CancellationTokenSource();
+    readonly IDisposable pictureGrant;
     readonly object gate = new object();
     Frame last;
     int version;
@@ -175,6 +188,9 @@ sealed class Session
                 return "切换";
             case "select":
                 return "选择";
+            case "expand":
+            case "collapse":
+                return step.ExpansionVerb;
             default:
                 return "调节";
         }
@@ -207,10 +223,10 @@ sealed class Session
         }
         internal void Check()
         {
-            Token.ThrowIfCancellationRequested();
             lock (owner.gate)
             {
-                if (owner.version != version || owner.pending != this)
+                Token.ThrowIfCancellationRequested();
+                if (!owner.Active || owner.version != version || owner.pending != this)
                     throw new OperationCanceledException(Token);
             }
         }
@@ -220,7 +236,23 @@ sealed class Session
             {
                 Check();
                 f.Compare(old);
+                Token.ThrowIfCancellationRequested();
                 owner.last = f;
+                return f;
+            }
+        }
+        internal Frame FinishAction(Frame f, Frame old, bool publish, Action verify = null)
+        {
+            if (publish)
+                f.Compare(old);
+            lock (owner.gate)
+            {
+                Check();
+                verify?.Invoke();
+                Check();
+                if (publish)
+                    owner.last = f;
+                owner.unverified = null;
                 return f;
             }
         }
@@ -251,7 +283,7 @@ sealed class Session
         }
     }
     public CancellationToken Token => revoke.Token;
-    public bool Active => !revoke.IsCancellationRequested;
+    public bool Active => Volatile.Read(ref ended) == 0;
     public bool IsValid()
     {
         if (!Active)
@@ -263,26 +295,34 @@ sealed class Session
         }
         catch { End(); return false; }
     }
-    public Session(Target target, bool strict, bool picture, bool ocr, bool points, string language = "")
+    public Session(Target target, bool strict, bool picture, bool ocr, bool points, string language = "", InputPolicy? mode = null)
     {
         Target = target;
-        Strict = strict;
+        Policy = strict ? InputPolicy.Background : mode ?? InputPolicy.Compatible;
+        Strict = Policy == InputPolicy.Background;
         Picture = picture;
         Ocr = picture && ocr;
         Points = picture && points;
         Language = language;
+        if (Picture)
+            pictureGrant = GraphicsBridge.Lifetime.Retain(target.H);
     }
-    [DllImport("RCEasyControl.Capture.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
-    static extern void RcReleaseCapture();
     int ended;
     public void End()
     {
-        if (Interlocked.Exchange(ref ended, 1) != 0)
-            return;
-        revoke.Cancel();
-        Invalidate();
-        if (Picture)
-            _ = Task.Run(() => { try { GraphicsBridge.Reset(Target.H); RcReleaseCapture(); } catch (DllNotFoundException) { } catch (EntryPointNotFoundException) { } });
+        lock (gate)
+        {
+            if (ended != 0)
+                return;
+            Volatile.Write(ref ended, 1);
+            last = null;
+            version++;
+        }
+        try
+        {
+            revoke.Cancel();
+        }
+        finally { pictureGrant?.Dispose(); }
     }
     public void Invalidate()
     {
@@ -298,7 +338,8 @@ sealed class Session
     void Check(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        Token.ThrowIfCancellationRequested();
+        if (!Active)
+            throw new OperationCanceledException(Token);
     }
     public Frame Match(string token)
     {
@@ -316,13 +357,21 @@ sealed class Session
         Desktop.Require(!ocr || Ocr && image, "文字识别尚未授权。");
         return await Task.Run(() =>
         {
+            Check(ct);
             var sw = Stopwatch.StartNew();
             var f = new Frame { View = Desktop.Scan(Target, image, ct, Points && allowPoint, Active) };
+            Activity.RecordPhase(ActivityJournal.PhaseKind.Read, sw.Elapsed, true);
+            if (image && f.View.frameRoute != 0)
+                Activity.RecordPhase(ActivityJournal.PhaseKind.Graphics, TimeSpan.FromTicks(f.View.copyUs * 10L), true);
             Check(ct);
             f.MarkPosition();
             f.PointGrant = image && allowPoint && Points && PilotPointer.Bind(f.View);
             if (ocr)
+            {
+                var decode = Stopwatch.StartNew();
                 f.Text = LocalOcr.Read(f.View.image, Language, ct);
+                Activity.RecordPhase(ActivityJournal.PhaseKind.Recognition, decode.Elapsed, true);
+            }
             Target.Check();
             Check(ct);
             f.Elapsed = sw.ElapsedMilliseconds;
@@ -337,6 +386,9 @@ sealed class Session
             return op.Publish(fresh, op.Previous);
         }
     }
+    // 定位只读检查保留实时轮次的原始观察和操作核对令牌。
+    internal Task<Frame> ReadGuideControls(CancellationToken ct) => ReadFresh(false, false, ct, false);
+
     public async Task<Frame> WaitText(string fragment, bool absent, int timeout, Frame initial, CancellationToken ct, bool? includeOcr = null)
     {
         Desktop.Require(!string.IsNullOrWhiteSpace(fragment) && fragment.Length <= 200, "请指定 1 到 200 个字符。");
@@ -363,12 +415,14 @@ sealed class Session
             }
         }
     }
-    public async Task<Frame> Act(Frame expected, Step step, PointAction point, bool image, Func<Review, Task<bool>> ask, CancellationToken ct, bool? readOcr = null, bool allowPoint = true)
+    public async Task<Frame> Act(Frame expected, Step step, PointAction point, bool image, Func<Review, Task<bool>> ask,
+        CancellationToken ct, bool? readOcr = null, bool allowPoint = true, Func<View, Item> verifyObservation = null,
+        bool? checkAfter = null)
     {
         using (var op = new Operation(this, expected, true, ct))
         {
-            var f = await ActCore(op, expected, step, point, image, ask, readOcr ?? (image && Ocr), allowPoint).ConfigureAwait(false);
-            return op.Publish(f, expected);
+            return await ActCore(op, expected, step, point, image, ask, readOcr ?? (image && Ocr), allowPoint, true,
+                verifyObservation, checkAfter).ConfigureAwait(false);
         }
     }
     public async Task<Frame> Batch(Frame expected, Step[] steps, bool image, bool ocr, bool allowPoint, Func<Review, Task<bool>> ask, CancellationToken ct)
@@ -385,9 +439,9 @@ sealed class Session
             var lines = new List<string>();
             foreach (var step in steps)
             {
-                var s = new Step { id = step.id, op = step.op, text = step.text };
+                var s = step.Snapshot();
                 var item = Desktop.Resolve(expected.View, s);
-                Desktop.Require(item.direct && item.radio == null && item.richClass == null && !Runbook.IsRisk(item.nativeName ?? item.name) && identities.Add(item.rid),
+                Desktop.Require(item.IsDirect(s.op) && item.radio == null && item.richClass == null && !Runbook.IsRisk(item.nativeName ?? item.name) && identities.Add(item.rid),
                     "批量请求只能包含不同的低风险后台控件。其他操作请逐项确认。");
                 lines.Add((lines.Count + 1) + "    " + s.Describe(item));
                 approved.Add(s);
@@ -400,7 +454,9 @@ sealed class Session
                 Message = Target + "\n\n" + string.Join("\n\n", lines),
                 Warning = "仅执行本次列出的操作。控件改变或目标切至前台时停止，已执行的步骤无法自动撤回。"
             };
-            if (!await ask(review).ConfigureAwait(false))
+            await Task.Run(() => Desktop.CheckPrivacy(Target, op.Token, forConfirmation: true), op.Token).ConfigureAwait(false);
+            op.Check();
+            if (!await Ledger.Measure(Activity, ActivityJournal.PhaseKind.Consent, () => ask(review)).ConfigureAwait(false))
                 throw new OperationCanceledException();
             op.Check();
             var clock = Stopwatch.StartNew();
@@ -415,7 +471,7 @@ sealed class Session
                     var item = Desktop.Resolve(frame.View, action);
                     Desktop.Require(Runbook.PreviousMatch(original[n], item), "确认时的控件已变化，已取消后续操作。");
                     var final = n == approved.Count - 1;
-                    frame = await ActCore(op, frame, action, null, final && image, null, final && ocr, final && allowPoint).ConfigureAwait(false);
+                    frame = await ActCore(op, frame, action, null, final && image, null, final && ocr, final && allowPoint, false).ConfigureAwait(false);
                     completed++;
                     Desktop.Require(final || !frame.FocusChanged, "目标已切换到前台，后续操作已停止。");
                 }
@@ -426,15 +482,21 @@ sealed class Session
             return op.Publish(frame, expected);
         }
     }
-    async Task<Frame> ActCore(Operation op, Frame expected, Step step, PointAction point, bool image, Func<Review, Task<bool>> ask, bool readOcr, bool allowPoint)
+    async Task<Frame> ActCore(Operation op, Frame expected, Step step, PointAction point, bool image,
+        Func<Review, Task<bool>> ask, bool readOcr, bool allowPoint, bool publish, Func<View, Item> verifyObservation = null,
+        bool? checkAfter = null)
     {
         op.Check();
         var ct = op.Token;
         var v = expected.View;
         Desktop.Require(v.target == Target && (step == null) != (point == null), "请求超出窗口范围。");
+        Desktop.Require(verifyObservation == null || ask != null &&
+            (checkAfter.HasValue ? step?.op == "toggle" : step?.op == "press"), "指代点击需要独立确认。");
+        Desktop.Require(!checkAfter.HasValue || verifyObservation != null, "开关操作需要指定已核对的位置。");
         Desktop.Require(!image || Picture, "窗口画面尚未授权。");
         Desktop.Require(readOcr != true || image && Ocr, "未授权文字识别。");
         Item i = null;
+        bool direct = point != null;
         Review review;
         if (point != null)
         {
@@ -451,56 +513,106 @@ sealed class Session
         }
         else
         {
+            step = step.Snapshot();
             i = Desktop.Resolve(v, step);
-            Desktop.Require(!Strict || i.direct, "此控件可能切到前台，后台模式已停止。可取消勾选「仅后台操作」，或使用已授权的画面操作。");
+            if (checkAfter.HasValue)
+                Desktop.Require(FollowPoint.AllowedSwitch(v, i) && i.checkState != checkAfter, "开关状态或指定位置已经改变。");
+            direct = i.IsDirect(step.op);
+            Desktop.Require(!Strict || direct, "此控件可能切到前台，后台模式已停止。可在主面板选择「自动」或「前台」，再逐步核对。");
             if (ask == null)
-                Desktop.Require(Strict && i.direct && i.radio == null && i.richClass == null, "非定向操作需要逐步确认。");
+                Desktop.Require(Strict && direct && i.radio == null && i.richClass == null, "非定向操作需要逐步确认。");
             review = new Review
             {
                 Snapshot = expected,
                 Control = i,
                 Title = "确认控件操作",
                 Message = Target + "\n\n" + step.Describe(i),
-                Warning = i.radio != null ? "选择单选按钮可能清除同组已有选择。若结果不明确，请重新读取。" : i.richClass != null ? "将替换整份富文本内容，原有格式可能丢失。请先保存需要保留的内容，再确认本次替换。" : i.direct ? "定向发送至选定窗口，目标应用仍可能弹出新窗口。" : "辅助功能可能使目标窗口切换到前台。"
+                Warning = direct && i.radio != null ? "选择单选按钮可能清除同组已有选择。若结果不明确，请重新读取。" :
+                    i.SelectionRow && step.op == "select" ? "辅助功能将使此项成为组内唯一选中项，可能清除同组已有选择，并使目标窗口切换到前台。" :
+                    i.kind == "TreeItem" && Step.IsExpansion(step.op) ? "辅助功能可能使窗口切到前台，并改变当前选择。检测到选中项变化时会停止后续操作。" :
+                    direct && i.richClass != null ? "将替换整份富文本内容，原有格式可能丢失。请先保存需要保留的内容，再确认本次替换。" : direct ? "定向发送至选定窗口，目标应用仍可能弹出新窗口。" : "辅助功能可能使目标窗口切换到前台。"
             };
         }
+        if (checkAfter.HasValue)
+        {
+            review.Message += checkAfter.Value ? "\n\n当前未勾选，目标为勾选。" : "\n\n当前已勾选，目标为取消勾选。";
+            review.Warning = "本次只切换一次。请不要同时修改目标。只核对勾选状态，应用内设置是否保存请另行确认。";
+        }
         Check(ct);
-        if (ask != null && !await ask(review).ConfigureAwait(false))
+        bool foreground = NeedsForeground(direct);
+        if (foreground)
+        {
+            Desktop.Require(ask != null, "前台协作需要单独确认。");
+            review.Title += " · 前台";
+            review.Warning = "允许后请在 15 秒内切到选定窗口，松开键鼠并保持静止 1.2 秒。再次操作键鼠会暂停。" + review.Warning;
+        }
+        if (ask != null && step != null)
+        {
+            await Task.Run(() => Desktop.CheckPrivacy(Target, ct, forConfirmation: true), ct).ConfigureAwait(false);
+            op.Check();
+        }
+        if (ask != null && !await Ledger.Measure(Activity, ActivityJournal.PhaseKind.Consent, () => ask(review)).ConfigureAwait(false))
             throw new OperationCanceledException();
+        op.Check();
+        using var lease = foreground ? await AcquireForeground(ct).ConfigureAwait(false) : null;
         op.Check();
         var before = Native.GetForegroundWindow();
         var clock = Stopwatch.StartNew();
-        await Task.Run(() =>
+        bool attempted = false, delivered = false;
+        void VerifyLease()
         {
-            // The target can complete a synchronous message even after cancellation.
-            // Keep an uncertainty flag until we also have a fresh observation.
+            if (lease != null)
+                Desktop.Require(lease.TryUse(Target), LeaseMessage(lease.Status.Reason));
+        }
+        void BeforeDispatch()
+        {
             lock (gate)
             {
+                op.Check();
+                VerifyLease();
                 op.Check();
                 unverified = ActionName(step, point);
+                attempted = true;
             }
-            if (point != null)
-                PilotPointer.Apply(v, point, ct);
-            else
-                Desktop.Apply(v, step, ct, Strict);
-        }, ct).ConfigureAwait(false);
-        Check(ct);
-        // Synchronous window messages already have a receipt. UIA providers can post asynchronously.
-        if (i == null || !i.direct)
-            await Task.Delay(40, ct).ConfigureAwait(false);
+        }
         try
         {
-            var f = await ReadFresh(image, readOcr, ct, allowPoint).ConfigureAwait(false);
+            await Task.Run(() =>
+            {
+                if (point != null)
+                    PilotPointer.Apply(v, point, ct, BeforeDispatch, Pace == ActionPace.Fast ? 5 : Pace == ActionPace.Deliberate ? 24 : 12);
+                else
+                    Desktop.Apply(v, step, ct, Strict, BeforeDispatch, verifyObservation);
+            }, ct).ConfigureAwait(false);
+            delivered = attempted;
+            Activity.RecordPhase(ActivityJournal.PhaseKind.Control, clock.Elapsed, true);
+            op.Check();
+            VerifyLease();
+            if (lease != null && delivered)
+                Progress?.Invoke("操作已投递，正在核对结果。");
+            // 同步窗口消息已有回执，UIA 提供者仍可能在队列中处理操作。
+            if (point != null || !direct)
+                await Task.Delay(Pace == ActionPace.Fast ? 16 : 40, ct).ConfigureAwait(false);
+            var f = await Ledger.Measure(Activity, ActivityJournal.PhaseKind.ReadBack,
+                () => ReadFresh(image, readOcr, ct, allowPoint)).ConfigureAwait(false);
+            if (checkAfter.HasValue)
+                FollowPoint.CheckReceipt(f.View, i, checkAfter.Value);
+            if (step != null && Step.IsExpansion(step.op))
+                Desktop.CheckExpansion(v, f.View, i, step);
+            if (step?.op == "select" && i.SelectionRow)
+                Desktop.Require(f.View.items.Any(row => row.selected == true && Desktop.SameItem(i, row, selectionReceipt: true)),
+                    "回读时无法确认指定项目仍处于选中状态。");
             f.FocusChanged = before != Target.H && Native.GetForegroundWindow() == Target.H;
             f.Elapsed = clock.ElapsedMilliseconds;
-            lock (gate)
-            {
-                op.Check();
-                unverified = null;
-            }
-            return f;
+            var result = op.FinishAction(f, expected, publish, VerifyLease);
+            Activity.RecordPhase(ActivityJournal.PhaseKind.Step, clock.Elapsed, true);
+            return result;
         }
         catch (OperationCanceledException) { throw; }
-        catch (Exception e) { throw new Exception("操作已发出，无法核实结果。请勿重复提交。" + e.Message); }
+        catch (Exception e) when (attempted)
+        {
+            var message = delivered ? "操作已发出，无法核实结果。请先重新读取，勿重复操作。" : StopWarning;
+            throw new Exception(message + e.Message, e);
+        }
     }
 }

@@ -61,6 +61,8 @@ sealed partial class PanelUI
     {
         if (InSheet)
             Dismiss();
+        if (companion?.IsVisible == true)
+            companion.Topmost = false;
         restoreFocus = Keyboard.FocusedElement;
         submit = accept;
         afterDismiss = cancel;
@@ -72,6 +74,7 @@ sealed partial class PanelUI
         Visible("Shade", true);
         Get<Grid>("Workspace").IsEnabled = false;
         Get<StackPanel>("Tools").IsEnabled = false;
+        RefreshCompanion();
         Body.Children.Clear();
         Get<ScrollViewer>("SheetScroll").ScrollToHome();
         B("Decline").Focus();
@@ -97,9 +100,14 @@ sealed partial class PanelUI
         if (restoreFocus != null && W.IsActive)
             Keyboard.Focus(restoreFocus);
         restoreFocus = null;
+        if (companion?.IsVisible == true && drawing == null)
+            companion.Topmost = true;
         call?.Invoke();
+        RefreshCompanion();
     }
-    internal async Task<bool> Confirm(Session scope, Review review, CancellationToken ct)
+    internal Task<bool> Confirm(Session scope, Review review, CancellationToken ct) => Confirm(scope, review, ct, null);
+
+    async Task<bool> Confirm(Session scope, Review review, CancellationToken ct, DraftReview draft)
     {
         ct.ThrowIfCancellationRequested();
         if ((mcp ? Shared : task) != scope || !scope.Active)
@@ -108,20 +116,28 @@ sealed partial class PanelUI
         BeginSheet(review.Title, "允许本次操作", () => { tcs.TrySetResult(true); Dismiss(); }, () => tcs.TrySetResult(false));
         B("Decline").Content = mcp ? "拒绝本次操作" : "拒绝并停止";
         if (review.Snapshot?.View.image != null)
+            AddReviewPreview(review);
+        if (review.LocalRows != null && !mcp)
         {
-            var viewport = new Grid { Height = 198, Background = ColorOf("Muted"), ClipToBounds = true };
-            var img = new Image { Source = review.Snapshot.View.image, Stretch = Stretch.Uniform };
-            var marks = new Canvas { IsHitTestVisible = false };
-            viewport.Children.Add(img);
-            viewport.Children.Add(marks);
-            marks.SizeChanged += (s, e) => DrawOn(marks, review.Snapshot, review.Control, review.Pointer, null);
-            Body.Children.Add(viewport);
+            Line(scope.Target.ToString(), true);
+            ShowLocalReview(review, draft, row =>
+            {
+                if (!scope.Active || ct.IsCancellationRequested || !tcs.TrySetResult(false))
+                    return;
+                draft.Selected = row;
+                draft.PriorActions = review.PriorActions;
+                Dismiss();
+            });
         }
-        Line(review.Message, true);
+        else
+            Line(review.Message, true);
         Line(review.Warning);
         Line("45 秒内未确认会自动取消。");
         activity = stopwatch.ElapsedMilliseconds;
         Status("等待你确认操作。");
+        Announce(NarrationStage.WaitingForConfirmation);
+        if (companion?.IsVisible == true)
+            RevealReview();
         if (W.WindowState == WindowState.Minimized)
         {
             W.ShowActivated = false;
@@ -155,12 +171,15 @@ sealed partial class PanelUI
         {
             updated.Url = prefs.Url;
             updated.Model = prefs.Model;
+            updated.FastModel = prefs.FastModel;
+            updated.ChooseFastModel = prefs.ChooseFastModel;
             updated.Key = prefs.Key;
             updated.Responses = prefs.Responses;
         }
         else if (prefs.SaveModel && updated.SaveModel && !updated.Remember && !prefs.Remember &&
             prefs.Url == updated.Url && prefs.Model == updated.Model)
             updated.Key = prefs.Key;
+        ApplyVoicePreferences(updated);
         prefs = updated;
     }
     void Settings()
@@ -173,6 +192,7 @@ sealed partial class PanelUI
         CheckBox responses = null, remember = null, reduce = null, batch = null, saveModel = null, global = null, reviewVoice = null;
         string[] voices, langs;
         ComboBox speech = null, ocr = null;
+        Action<Preferences> applyCollaboration = null, applyVoice = null;
         TextBlock error = null;
         BeginSheet("设置", "保存设置", () =>
         {
@@ -195,14 +215,17 @@ sealed partial class PanelUI
                 updated.ReduceMotion = reduce.IsChecked == true;
                 updated.Language = ocr.SelectedIndex > 0 ? ocr.SelectedItem.ToString() : "";
                 updated.Voice = speech.SelectedIndex > 0 ? speech.SelectedItem.ToString() : "";
+                applyVoice?.Invoke(updated);
+                applyCollaboration?.Invoke(updated);
                 bool wasGlobal = globalVoice;
                 Desktop.Require(SetGlobalVoice(global.IsChecked == true), "Ctrl + Alt + 空格 已被其他程序或任务窗口使用。");
                 try
                 {
-                    store.Save(updated);
+                    SaveAndBind(updated);
                 }
                 catch { SetGlobalVoice(wasGlobal); throw; }
                 reviewOnRelease = reviewVoice.IsChecked == true;
+                ApplyVoicePreferences(updated);
                 prefs = updated;
                 Dismiss();
                 Status("设置已保存。");
@@ -220,7 +243,7 @@ sealed partial class PanelUI
         if (installed)
             voices = voices.Concat(new[] { StreamingVoice.Language }).ToArray();
         speech = Choice("本机听写语言", prefs.Voice, voices);
-        VoiceOptions(speech, installed);
+        applyVoice = VoiceOptions(speech, installed);
         if (voices.Length == 0)
             Line("未安装桌面语音识别器，请在 Windows 中安装对应语言的语音组件。");
         global = Flag("在其他应用中按住 Ctrl + Alt + 空格说话", globalVoice);
@@ -255,6 +278,7 @@ sealed partial class PanelUI
         ocr = Choice("本机文字识别语言", prefs.Language, langs);
         if (langs.Length == 0)
             Line("没有可用的 Windows 文字识别语言包。");
+        applyCollaboration = CollaborationSettings();
         error = Line("");
         error.Foreground = Brushes.Firebrick;
     }
@@ -372,6 +396,9 @@ sealed partial class PanelUI
         Line("填写与点击", true);
         Line("输入 上海\n在「目的地」输入 上海\n在 #2 输入 上海\n点击 查询\n切换 只看直达\n选择 #4");
         Line("填写会替换整个字段，富文本编辑器会替换整份内容并可能丢失格式。控件名称必须唯一，编号可能随界面改变。");
+        Line("展开与收起", true);
+        Line("展开 #3\n收起 「目录」");
+        Line("支持提供相应辅助功能的组合框和树节点，需要逐步确认。后台模式会拒绝这两个动作。");
         Line("调节滑块与滚动", true);
         Line("调节 #5 60\n滚动到 #4 75%");
         Line("滑块按控件范围调节。纵向滚动使用 0 到 100 的百分比。两者需要辅助功能权限。");

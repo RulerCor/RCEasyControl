@@ -2,6 +2,7 @@ using System;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Shapes;
 using System.Windows.Input;
 using System.Linq;
@@ -16,10 +17,11 @@ sealed partial class PanelUI
         public OcrLine Line;
         public string Label;
         public Visibility Meta => Control == null ? Visibility.Collapsed : Visibility.Visible;
-        public Visibility Actionable => string.IsNullOrEmpty(Control?.op) ? Visibility.Collapsed : Visibility.Visible;
-        public string Caption => Control == null ? Label : string.IsNullOrEmpty(Control.name) ? "未命名控件" : Control.name + Control.ValueLabel;
+        public Visibility Actionable => string.IsNullOrEmpty(Control?.op) && Control?.expansion == null ? Visibility.Collapsed : Visibility.Visible;
+        public string Caption => Control == null ? Label : string.IsNullOrEmpty(Control.name) ? "未命名控件" :
+            Control.name + Control.ValueLabel + (Control.expansion.HasValue ? " · " + Control.ExpansionLabel : "");
         public string Number => Control == null ? "" : "#" + Control.id;
-        public string Verb => Control?.op == "set" ? "填写" : Control?.op == "select" ? "选择" : Control?.op == "toggle" ? "切换" : Control?.op == "press" ? "点击" : Control?.op == "range" ? "调节" : Control?.op == "scroll" ? "滚动" : "文本";
+        public string Verb => Control?.op == "set" ? "填写" : Control?.op == "select" ? "选择" : Control?.op == "toggle" ? "切换" : Control?.op == "press" ? "点击" : Control?.op == "range" ? "调节" : Control?.op == "scroll" ? "滚动" : Control?.expansion == System.Windows.Automation.ExpandCollapseState.Expanded ? "收起" : Control?.expansion != null ? "展开" : "文本";
         public string Route => Control?.direct == true ? "后台" : "辅助功能";
         public Brush Indicator => Control?.direct == true ? Brushes.SeaGreen : Brushes.DarkOrange;
         public string Details => Label;
@@ -33,6 +35,9 @@ sealed partial class PanelUI
     bool motion => SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast && !prefs.ReduceMotion;
     void ResetSurface()
     {
+        RevokeSpeechChoice();
+        EndRegion();
+        strokes.Clear();
         displayed = null;
         preview.Source = null;
         overlay.Children.Clear();
@@ -70,6 +75,9 @@ sealed partial class PanelUI
     {
         if (displayed == f)
             return;
+        RevokeSpeechChoice();
+        EndRegion();
+        strokes.Clear();
         bool first = displayed == null;
         displayed = f;
         preview.Source = f.View.image;
@@ -77,7 +85,10 @@ sealed partial class PanelUI
         point = null;
         word = null;
         ShowDetails(f.View.image != null);
-        T("Detail").Text = compact ? "双击 Esc 停止" : f.View.items.Count(i => i.direct) + " 项可后台操作   ·   " + f.Elapsed + " ms     双击 Esc 停止";
+        T("Detail").Text = compact ? "双击 Esc 停止" :
+            f.View.crop != Int32Rect.Empty ? "局部画面   ·   Ctrl + R 返回完整窗口" :
+            f.View.token == null && f.View.image != null ? "实时预览   ·   帧间隔 " + f.Elapsed + " ms     双击 Esc 停止" :
+            f.View.items.Count(i => i.direct) + " 项可后台操作   ·   " + f.Elapsed + " ms     双击 Esc 停止";
         R("ItemsTab").Content = "控件  " + f.View.items.Count;
         R("OcrTab").Content = f.Text.Length > 0 ? "识别文字  " + f.Text.Length : "识别文字";
         R("OcrTab").IsEnabled = f.Text.Length > 0;
@@ -123,7 +134,13 @@ sealed partial class PanelUI
         string search = filter.Text.Trim();
         var rows = ocrMode
             ? displayed.Text.Select(x => new Row { Line = x, Label = x.text })
-            : displayed.View.items.Select(x => new Row { Control = x, Label = x.ToString() + (x.op == "" ? "" : x.direct ? "    ·  后台" : "    ·  辅助功能") });
+            : displayed.View.items.Select(x => new Row
+            {
+                Control = x,
+                Label = x.ToString() +
+                (x.expansion.HasValue ? (x.op == "" ? " · " : " · 展开/收起 · ") + x.ExpansionLabel : "") +
+                (x.op == "" && !x.expansion.HasValue ? "" : x.direct ? "    ·  后台" : "    ·  辅助功能")
+            });
         list.ItemsSource = rows.Where(x => search.Length == 0 || x.Label.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
         B("AddAction").IsEnabled = false;
         if (search.Length == 0)
@@ -139,7 +156,7 @@ sealed partial class PanelUI
         word = row.Line;
         point = null;
         DrawMarker();
-        if (row.Control != null && row.Control.op != "" && !row.Control.direct && Is("Strict"))
+        if (row.Actionable == Visibility.Visible && !row.Control.direct && Is("Strict"))
             Status("当前控件需要辅助功能，后台模式将暂停。");
     }
     void Insert()
@@ -157,8 +174,44 @@ sealed partial class PanelUI
         Item item = row.Control;
         if (item == null)
             return;
+        if (!item.expansion.HasValue)
+        {
+            InsertControl(item, item.op);
+            return;
+        }
+        var snapshot = displayed;
+        var menu = new ContextMenu { PlacementTarget = B("AddAction"), Placement = PlacementMode.Bottom, FontSize = 15 };
+        void Option(string caption, string action)
+        {
+            var option = new MenuItem { Header = caption, IsEnabled = !Step.IsExpansion(action) || !snapshot.View.truncated };
+            option.Click += (_, __) =>
+            {
+                if (displayed == snapshot && !working && !mcp && voiceCancel == null && !InSheet)
+                    InsertControl(item, action);
+            };
+            menu.Items.Add(option);
+        }
+        if (!string.IsNullOrEmpty(item.op))
+            Option(row.Verb, item.op);
+        Option("展开", "expand");
+        Option("收起", "collapse");
+        menu.IsOpen = true;
+    }
+    void InsertControl(Item item, string action)
+    {
+        if (Step.IsExpansion(action))
+        {
+            string name = item.ExpansionName;
+            string selector = !string.IsNullOrWhiteSpace(name) && name.IndexOfAny(new[] { '「', '」', '\n', '\r' }) < 0 &&
+                displayed.View.items.Count(x => x.Supports(action) && string.Equals(x.ExpansionName, name, StringComparison.OrdinalIgnoreCase)) == 1
+                ? "「" + name + "」" : "#" + item.id;
+            Append((action == "expand" ? "展开 " : "收起 ") + selector);
+            return;
+        }
         string key = "#" + item.id;
-        if (!string.IsNullOrWhiteSpace(item.name) && item.name.IndexOfAny(new[] { '「', '」', '\n', '\r' }) < 0 && !item.name.StartsWith("#") && !item.name.StartsWith("@"))
+        if (item.op == "select")
+            key = Desktop.SelectionKey(displayed.View, item);
+        else if (!string.IsNullOrWhiteSpace(item.name) && item.name.IndexOfAny(new[] { '「', '」', '\n', '\r' }) < 0 && !item.name.StartsWith("#") && !item.name.StartsWith("@"))
         {
             var label = item.name.Split(new[] { " [" }, StringSplitOptions.None)[0];
             if (label.Trim().Length > 0 && displayed.View.items.Count(x => x.op == item.op && x.name.Split(new[] { " [" }, StringSplitOptions.None)[0].Equals(label, StringComparison.OrdinalIgnoreCase)) == 1)
@@ -203,7 +256,7 @@ sealed partial class PanelUI
     }
     void PickPoint(object sender, MouseButtonEventArgs e)
     {
-        if (working || mcp || voiceCancel != null || InSheet || !Is("Points") || displayed?.View.image == null)
+        if (e.Handled || tool != BrushTool.None || Keyboard.Modifiers == ModifierKeys.Shift || working || mcp || voiceCancel != null || InSheet || !Is("Points") || displayed?.View.image == null)
             return;
         if (!displayed.PointGrant)
         {
@@ -237,8 +290,13 @@ sealed partial class PanelUI
         double w = img.PixelWidth * scale, h = img.PixelHeight * scale;
         return new Rect((canvas.ActualWidth - w) / 2, (canvas.ActualHeight - h) / 2, w, h);
     }
-    void DrawMarker() => DrawOn(overlay, displayed, marker, point, word);
-    void DrawOn(Canvas canvas, Frame f, Item item, PointAction action, OcrLine ocr)
+    void DrawMarker()
+    {
+        DrawOn(overlay, displayed, marker, point, word);
+        DrawInk();
+    }
+    void DrawOn(Canvas canvas, Frame f, Item item, PointAction action, OcrLine ocr,
+        bool review = false, bool animatePointer = false)
     {
         canvas.Children.Clear();
         if (f?.View.image == null)
@@ -268,6 +326,9 @@ sealed partial class PanelUI
             Canvas.SetLeft(centre, x - 3.5);
             Canvas.SetTop(centre, y - 3.5);
             canvas.Children.Add(centre);
+            if (showVisualPointer)
+                VisualPointer.Add(canvas, rect, img, action, review, animatePointer && motion,
+                    ColorOf("Ink"), ColorOf("Surface"), ColorOf("Signal"));
             return;
         }
         var b = ocr == null ? f.PixelRect(item) : new Rect(ocr.x, ocr.y, ocr.width, ocr.height);

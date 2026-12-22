@@ -1,86 +1,121 @@
-# 响应速度与资源占用 · Performance
+# 响应速度和资源占用 · Performance
 
-[中文](#先看场景) · [English](#reading-the-results) · [复测 / Reproduction](build.md)
+[读懂数据](#读懂数据) · [后台反应](#后台反应) · [图形采集](#图形采集) · [语音](#语音) · [复测](#复测) · [English](#reading-the-results)
 
-## 先看场景
+## 读懂数据
 
-对普通表单，先只读控件。需要看排版或图形时，再勾选「附带画面」。要等应用出结果，可以用「等待出现」指定结果文字。没有变化的截图、重复上传整页内容和固定的长暂停都会增加用时。
+先选对要测的事。普通表单可以只读取控件。任务依赖图标或排版时，再附带画面。要确认目标已经完成任务，请用「等待出现」核对结果文字，或对选区等待画面变化。
 
-下列数据来自 1.0 开发及发布测试，在 Windows build 26300、AMD Radeon 780M、16 个逻辑处理器、.NET Framework 4.8.1 的一台电脑上分轮取得。使用自建应用与合成声音。P50 是中位数，P95 是第 95 百分位。时间均为毫秒。各项测量范围不同，不能相加得到一次完整任务的用时。人工核对、远端网络和模型生成均未计时。
+这些测量来自一台 Windows 电脑。系统版本 10.0.26300，AMD Ryzen 7 8745HS，16 个逻辑处理器，Radeon 780M，.NET Framework 4.8.1。测量当天的显示输出为 2560 × 1440、30 Hz，每个刷新间隔约为 33.33 毫秒。4K 表示自建窗口的像素尺寸。本轮没有用高速相机或光电设备测量人手输入到显示器亮起的时间。
 
-### 后台执行
+除特别说明，时间都用毫秒，以预热后的试次为准。从快到慢排序后，取样本数乘百分位向上取整的那一条，最低取第一条。200 次成功测量中，P50 取第 100 条，P95 取第 190 条，P99 取第 198 条。成功率单独计算。高分位容易受少数慢样本影响，只比较起点、终点相同的时间。分阶段中位数不能直接相加。
 
-将另一个窗口置于 WinForms 表单上方，分别测试部分和完全遮挡。每种遮挡下连续执行 25 对两步、三步操作，共 100 批。一次发行前测试中，部分遮挡的两步、三步耗时中位数是 33.27 和 50.59，完全遮挡为 31.97 和 47.28。1,354 次前台和指针采样未发现变化。最小化表单拒绝读取和批量操作。目标程序仍然可能自行激活或弹窗。
+## 后台反应
 
-一次独立扫描测量中，4 项和 84 项控件的读取中位数分别为 6.69 和 61.64，各测 31 次。辅助功能的响应时间取决于提供方。隔离桌面的 Edge 本地表单实验中，部分操作约两秒，首次读取偶尔只显示浏览器外壳，画面采集也受到跨进程窗口限制。不能将练习窗数据外推到浏览器、每个 WPF 程序或游戏。
+### 在同一个输入框写入并核对
 
-### 并行和结果通知
+四种方法各 200 次。目标在另一个进程中。已定位时省略最初的控件查找。应用内事件给出这次夹具自身的参考开销。各条路径的授权、检查和复读范围不同。程序使用测试批准回调，未计入人工阅读和点击确认所花的时间。
 
-六个独立进程各开一个练习窗，分别运行串行和并行任务。每种情形的两种调度方式各 8 批，每批 6 项，共 288 项，填写、点击和结果全部独立核对通过。以下为同一轮对照，批耗时和单项耗时分别统计。
+| 路径 / Path | P50 | P95 | P99 | 通过 / Passed |
+| --- | ---: | ---: | ---: | ---: |
+| 应用内事件 / Native event | 0.161 | 0.329 | 0.423 | 200/200 |
+| 按句柄定向写入与读值 / Direct message | 0.288 | 0.428 | 0.558 | 200/200 |
+| 已定位 / UIA known | 0.538 | 1.127 | 1.406 | 200/200 |
+| 含定位 / UIA incl. lookup | 3.515 | 4.625 | 5.226 | 200/200 |
+| 已定位 / RCEasyControl known | 12.575 | 15.077 | 18.490 | 200/200 |
+| 含定位 / RCEasyControl incl. lookup | 17.000 | 19.349 | 22.070 | 200/200 |
 
-| 场景 / Six jobs per batch | 串行整批 P50 / Serial | 并行整批 P50 / Parallel | 单项 P95 串行 → 并行 / Per job |
+定向消息通过已知窗口句柄写入并读取字段。Windows UI Automation 从控件提供者取值。RCEasyControl 还要核实窗口身份、隐私状态、当前可操作控件、动作范围和最新回读。需要打开确认页时，程序会在确认前和真正投递前分别检查。跨进程调用、窗口数量或控件提供者较慢时，时长会明显增加。
+
+### 提示变化后四选一
+
+应用显示一个新的提示，本机固定规则读提示后选中对应按钮。送达在目标收到点击时停表。回读在程序重新确认结果时停表。每行 200 次，均检查是否只触发一个预期按钮。没有网络、远端模型推理、人工确认或语音识别。
+
+| 提示与读取方式 / Input | 送达 P50 | 送达 P95 | 送达 P99 | 回读 P50 | 回读 P95 | 正确 / Correct |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 窗口控件文字 / Controls | 17.49 | 19.46 | 21.26 | 23.86 | 25.92 | 200/200 |
+| 颜色，标准采集 / WGC | 65.29 | 74.83 | 76.98 | 73.19 | 83.34 | 200/200 |
+| 颜色，RCG 传统表单 / RCG | 28.84 | 31.64 | 34.15 | 35.60 | 38.77 | 200/200 |
+
+小窗来自可定向操作的传统 WinForms 夹具。颜色路径需要重新获取画面。文字提示路径不需要图形插件。复杂网页、自绘应用、游戏和其他桌面软件需另行测试。
+
+### 完全遮挡与异步结果
+
+在每种遮挡条件下连续运行 25 对两步和三步任务。完全遮挡时，填写和点击的 P50 / P95 为 25.29 / 26.29，三步操作为 34.62 / 36.68。同一轮的 1,096 次前台和鼠标采样没有观察到变化。最小化的目标拒绝读取和批量操作。窗口被遮挡时仍可能自行弹窗或请求焦点。
+
+另一组让目标延迟发布结果。应用给出结果之后，通知路径读回的 P50 / P95 为 34.50 / 70.85，定时轮询为 55.18 / 99.12。每组 100 次。结果未出现时通知只用于唤醒读取，最终以最新观察为准。
+
+### 并行核对
+
+对普通 WinForms 窗口的 3 至 24 个子窗口，确认前的只读检查最多并行两路。相同布局、相同动作，交替先后次序，每个条件 120 对。表中总耗时截止到程序取得回读。消息次数、实际事件次数和目标值都单独核对过。
+
+| 场景 | 单路 P50 | 双路 P50 | 单路 P95 | 双路 P95 |
+| --- | ---: | ---: | ---: | ---: |
+| 4 项，填写 | 16.03 | 14.24 | 18.17 | 16.18 |
+| 4 项，四选一 | 23.12 | 21.54 | 27.88 | 25.44 |
+| 16 项，四选一 | 65.01 | 58.99 | 69.21 | 63.67 |
+| 24 项，四选一 | 95.20 | 85.39 | 109.69 | 107.03 |
+| 16 项，填写及点击 | 83.08 | 77.41 | 93.16 | 83.38 |
+
+这组数据支持小窗保留两路。四项填写的 P99 从 19.15 到 21.64，尾部反而更长。线程多时主控 CPU 也可能增加。一个目标的动作仍然串行，审批后的重新观察与隐私检查保留。
+
+## 图形采集
+
+标准采集与 RCG API 都使用公开 Windows 接口。主表对比同一版程序使用标准采集和载入配套 DLL 的结果。每个条件另有 4 次启动或预热，正式各 120 次。每次重绘色块后发起单窗观察，检查预览尺寸、路线和中心颜色，再以质量 84 生成 JPEG。共 1,920 次正式观察通过所测项目。颜色探针只检验规定区域，图像整体质量需单独测试。
+
+| 源尺寸 / Source | 输出 / Output | 标准 P50 | 标准 P95 | RCG P50 | RCG P95 | 主控 CPU 均值，标准 → RCG |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 788 × 559 | 预览 / Preview | 46.60 | 61.87 | 21.19 | 23.67 | 9.90 → 5.99 |
+| 1920 × 1080 | 预览 / Preview | 56.97 | 71.34 | 51.03 | 65.05 | 19.40 → 11.59 |
+| 2560 × 1440 | 预览 / Preview | 62.00 | 79.30 | 48.00 | 66.73 | 21.74 → 9.24 |
+| 3840 × 2160 | 预览 / Preview | 77.50 | 111.83 | 54.37 | 70.46 | 36.72 → 9.38 |
+| 788 × 559 | 原图与预览 / Both | 46.32 | 62.19 | 45.47 | 61.38 | 8.59 → 10.16 |
+| 1920 × 1080 | 原图与预览 / Both | 57.03 | 71.18 | 50.12 | 65.05 | 17.19 → 10.81 |
+| 2560 × 1440 | 原图与预览 / Both | 62.05 | 81.34 | 50.66 | 69.86 | 22.27 → 12.50 |
+| 3840 × 2160 | 原图与预览 / Both | 82.05 | 99.28 | 67.30 | 93.61 | 35.94 → 18.49 |
+
+普通预览把长边限制在 1440。选择原图时还要保留精确像素供后续核对。788 × 559 的小型经典表单只取预览时可使用限时窗口绘制。大窗通常使用 Windows Graphics Capture，先在 Direct3D 11 上缩放，随后读回。4K 普通预览时，RCG 等待系统帧的中位数为 29.29，读回 3.00，JPEG 编码 2.01。CPU 毫秒为主控进程的总处理器时间均值，桌面合成器、目标应用和 GPU 的全部开销另计。
+
+**缩小范围**。对一个 3840 × 2160 的测试图，观察 1440 × 810 的完整预览与其中一个 80 × 80 的区域，各 240 次。单帧 BGRA 载荷从 4,665,600 降到 25,600 字节，显卡读回 P50 / P95 从 3.245 / 4.775 降到 0.503 / 0.769。重绘到收到新颜色从 48.56 / 59.91 到 48.22 / 54.20。局部处理明显减少传输量，但它仍要等候新帧。检测到变化后，实际使用还会再独立读窗确认授权和变化。
+
+**并行**。在另一轮 1.1 开发构建上，六个独立进程各开一扇重画的窗口。预览测试每个条件共 288 次，主控合计吞吐从每秒 33.58 帧到 52.86 帧，峰值工作集范围从 894–1,099 MiB 到 280–287 MiB。需要同时保留原图的测试则从每秒 38.64 到 41.18 帧。合计吞吐与单窗刷新率分别计算。
+
+**结果也会反过来**。开发期间的另一组 1440p 预览四路轮换测量，标准采集和 RCG 的 P50 为 51.09 和 62.99。改用两路并打散请求时机，同一组硬件得到 61.56 和 50.17。等帧时机和并发负载都会影响结果。每轮只应在同轮内部做对照。
+
+**识字**。压缩前的面积采样在合成文字图上更接近离线参考。对 54 行测试文字，标准和 RCG 的整行 OCR 命中分别为 32 和 36，JPEG 压缩后分别为 34 和 32。小字建议直接框选原始区域。在 4160 × 2240 的三句合成图上，每句重复三次，共 96 个重复字符位。RCG 预览的累计编辑距离为 96，使用选区原图为 3。编辑距离统计插入、删除和替换，不能换算为通用准确率。
+
+## 语音
+
+短句实验用三个合成普通话句子、三档语速和四档松键前停顿，按语速提供音频。两种引擎各分冷、暖两组，共 288 次。每组 72 次，直接转换为期望脚本的有 48 次。下表只统计转换正确时松键到指令可用的时间。
+
+| 引擎 / Engine | P50 | P95 | 正确 / Direct matches |
 | --- | ---: | ---: | ---: |
-| 纯控件 / Controls | 222.47 | 109.82 | 40.22 → 113.02 |
-| 暂停 500 ms / Timed pause | 3,305.06 | 645.23 | 562.27 → 655.56 |
-| 等待 450–540 ms 的结果 / Wait for results | 3,231.01 | 635.45 | 582.06 → 643.14 |
+| Windows 冷 / Cold | 77.68 | 112.56 | 48/72 |
+| Windows 暖 / Warm | 71.64 | 98.42 | 48/72 |
+| 增强冷 / Enhanced cold | 1027.18 | 2317.19 | 48/72 |
+| 增强暖 / Enhanced warm | 175.56 | 263.06 | 48/72 |
 
-在另外两轮试验中，让第六窗卡在读取或点击，另外五窗都能完成。停止只能阻止后续操作，已送到应用的点击可能在它恢复响应后才生效。
+「点击查询」和填写目的地能直接转换，「选择直达」在这组测量中未直接得到期望脚本。另用已经手动读取的控件测试 14 个正例和 14 个反例，各三种语速。增强引擎在 42 个正例中直接给出正确草稿 36 次，另外 5 次需要手选。Windows 在同组得到 4 个正确草稿。84 个反例没有提出手动候选。该组只测候选与草稿，没有自动批准或投递。更广的另一组 43 条语料里，增强引擎仍有 6 次动作或填写值有误，尤其应检查同音词、前导零与否定词。
 
-多任务能重叠等待时间，单项的尾部延迟可能升高。只追求单次响应时，减少同时执行的任务数。同一程序实例内指向相同目标的执行任务始终排队。
+多线程识别另做 32 对同音频比较。两个线程通常快约 6.4 毫秒，主控活动 CPU 时间为单线程的约 3.31 倍。当前增强识别用单线程，选窗、采集、回读和不同任务仍可并行。真人话筒、口音和环境噪声会影响听写，这些试验使用合成音频。
 
-应用没有立即给出结果时，程序可临时订阅目标窗口的名称、数值变更通知。收到通知后仍会重新读取控件。同时保留 50–400 ms 定时复查。单独的六窗实验中，每种条件 36 项，正常通知下从结果发布到读到结果的 P50 / P95 从 139 / 403 缩至 9 / 89。每项测试进程与六个目标进程的平均总 CPU 时间从 127 增至 139。提供方静默时，P50 / P95 从 102 / 388 变为 141 / 403，CPU 时间从 97 增至 112。遇到这种应用可在启动前设 `RCEASYCONTROL_WAIT=poll`。OCR 路径仅定时复查。
+## 复测
 
-### 读取画面
+先按 [构建指南](build.md) 编译并准备与当前版本匹配的可选图形 DLL。控件、语音和浏览器可分别复测。下面使用同一程序的两个子进程交替测量。RCG 需要可信的配套模块。两条路径均会在当前桌面打开自建的非激活测试窗。
 
-标准采集使用 [Windows Graphics Capture](https://learn.microsoft.com/windows/uwp/audio-video-camera/screen-capture) 和 [Direct3D 11](https://learn.microsoft.com/windows/win32/direct3d11/atoc-dx-graphics-direct3d-11)。可选模块在合适的窗口上复用资源、减少 GPU 到 CPU 的传输量，也可为部分经典小窗选择单独的采集方式。两条路径都使用公开的 Windows 接口。此测试没有测量任何第三方私有接口。
+```powershell
+.\build.ps1 -ManagedOnly -TestMain PhaseBench -TestSources tests/PhaseBench.cs
+.\bin\PhaseBench.exe 120 .\bin\phase.csv 'preview,exact' '788,1920,2560,3840' standard11=bin/PhaseBench.exe rcg=bin/PhaseBench.exe
+.\build.ps1 -ManagedOnly -TestMain WatchBoxChecks -TestSources tests/GraphicsChecks.cs,tests/WatchBoxChecks.cs
+.\bin\WatchBoxChecks.exe --input-desktop 120 .\bin\box.csv
+```
 
-| 目标尺寸 / Source | 标准 P50 / P95 | 加速 P50 / P95 | 平均进程 CPU 时间 标准 → 加速 / Mean CPU |
-| --- | ---: | ---: | ---: |
-| 788 × 559 | 43.48 / 65.72 | 24.64 / 27.14 | 8.79 → 10.16 |
-| 1920 × 1080 | 57.10 / 65.33 | 53.74 / 60.78 | 19.14 → 14.45 |
-| 2560 × 1440 | 53.44 / 73.97 | 44.61 / 51.97 | 22.85 → 14.65 |
-| 3840 × 2160 | 73.85 / 87.60 | 52.28 / 70.05 | 33.79 → 11.72 |
-
-每种尺寸、每条路径预热两次后各测 80 次，交替顺序。每次让目标绘出新的色块，验证捕获帧中的颜色，含预热共 656 次均通过。计时从扫描开始到 JPEG 编码完成，包括隐私检查和缩放。4K 指目标窗尺寸，输出是 1440 × 810 的预览图。首次初始化单独统计，这次 4K 首次调用分别为 93 和 119。均值 CPU 时间不含目标、桌面合成器或 GPU。小窗 CPU 时间略有增加，个别窗口边框外观可能不同。需要更高精度的图像定位会另行复查。设置 `RCEASYCONTROL_CAPTURE=standard` 后重启可比较标准路径。
-
-### 语音
-
-使用可选的本机增强语音模型，将预录的合成声音按真实时间送入听写流程。在模型完成预热后取同一组 11 句短语，末尾各保留不同长度的停顿。以松开 F8 到可编辑草稿的间隔计时。
-
-| 保留的尾部停顿 / Trailing pause | P50 | 该组最长 / Maximum |
-| --- | ---: | ---: |
-| 100 | 169 | 265 |
-| 200 | 138 | 160 |
-| 400 | 112 | 120 |
-
-这些短语的 33 次草稿全部符合预期。较长的停顿给了识别器更多处理时间。首次启动和空闲约一分钟后重新加载可能需要数秒。一次冷启动约 7 秒。加载后的语音进程曾占用约 269 MiB 私有内存，空闲后释放。
-
-独立测试包含 121 条合成音频，其中 120 条有语音，105 条转写经标点和空白等归一化后与原文一致。68 条支持的指令中，57 条草稿逐字一致，59 条操作等价。47 条反例均未被当成可执行步骤。另有 6 条超出支持范围，能产生草稿，必须人工核对。这些数据不能代表真人口音、噪声、远场麦克风或所有否定表达。单击听写碰到较长停顿可能提前结束，多步操作建议持续按住 F8。
-
-### 空闲占用和 MCP 数据量
-
-分别静置 45 秒，每秒采样一次。延迟枚举窗口的离屏空白 WPF 面板进程工作集中位数为 92.1 MiB。完成初始化但没有授权窗口的 MCP 进程工作集中位数为 30.7 MiB。两次测量中进程 CPU 计数器均未记录可测增量。打开目标、语音模型、持续观察或截图会改变占用。
-
-86 项控件的样窗连续观察 9 次，按变化程度对比完整与增量响应。三种情形下，UTF-8 标准输出字节数下降约 86%–87%。每次仍然重新扫描和校验窗口。只统计传输字节数，模型用量和端到端响应速度需要分别测量。
+测量期间没有锁定电源方案、时钟或整机后台活动。保留每次测试的输出和构建版本。使用实际业务页面前请先在不含机密的测试窗中核实结果，尤其是辅助功能控件、需要焦点的列表和网页。自建网页的测试中，部分操作需要两秒以上，跨进程子窗口导致画面路径被拒绝。未向 Windows 报告的密码框无法靠控件树可靠识别。请避开敏感页面。
 
 ## Reading the results
 
-Start with controls alone. Add an image when the layout matters and wait for distinctive result text when the application needs time. Avoid repeatedly uploading an unchanged page.
+All times are in milliseconds. Sort successful samples by duration and take the nearest rank rounded up. For 200 trials, P50, P95 and P99 are samples 100, 190 and 198. Completion counts are reported separately. The tables describe one Windows machine with a Radeon 780M and a 30 Hz display. The large capture fixtures are synthetic surfaces.
 
-Measurements come from separate 1.0 development and release tests on one Windows build 26300 machine with Radeon 780M graphics, 16 logical processors and .NET Framework 4.8.1. Tests used generated windows and synthetic speech. Times are in milliseconds. P50 is the median and P95 is the 95th percentile. Human review, remote network latency and model generation are excluded.
+The first table compares an in-app event, a direct write with readback, Windows UI Automation and a checked RCEasyControl task. The second table measures a local four-choice task, first at receipt and then at verified readback. A test callback grants approval. Human input, network requests, external inference and display scanout are outside these measurements.
 
-**Background actions.** A WinForms test ran 25 consecutive pairs of two- and three-step operations under partial cover, then another 25 under full cover. Median times were 33.27 and 50.59 with partial cover, 31.97 and 47.28 with full cover. No focus or pointer transitions were detected across 1,354 samples. Minimized targets were rejected. An app can still bring itself to the front. Separate 31-scan medians were 6.69 for four controls and 61.64 for 84. A local Edge form on a separate desktop sometimes exposed only the browser shell on first read. Some accessibility actions took around two seconds. Cross-process content limited capture.
-
-**Parallelism.** The [six-window table](#并行和结果通知) compares eight batches per condition, each with six processes and independent fill, click and result checks. All 288 jobs verified. In two separate runs a blocked sixth target did not prevent the other five from completing. A delivered click may take effect when an app recovers even after cancellation. Running tasks together can reduce overall time and increase individual tail latency. Jobs aimed at one window queue in the same instance.
-
-**Result detection.** Temporary name and value notifications trigger a fresh control check. The 50–400 ms timer remains active as a fallback. A separate six-window comparison used 36 jobs per condition. With notifications, result-to-detection P50 / P95 fell from 139 / 403 to 9 / 89. Combined CPU time per job increased from 127 to 139. With a silent provider, detection changed from 102 / 388 to 141 / 403 and CPU time from 97 to 112. Set `RCEASYCONTROL_WAIT=poll` before launch to use the timer alone. OCR uses timer checks.
-
-**Images.** The [capture table](#读取画面) compares the standard and optional paths using public Windows interfaces. Each path had two warmups and 80 alternating timed reads per size. A new color swatch was validated for all 656 updates. The measurement includes a control scan, privacy checks, capture, scaling and JPEG encoding. A 4K source produces a 1440 × 810 preview. Its first call took 93 on the standard path and 119 with acceleration, outside the timed loops. Mean process CPU time excludes the target app, compositor and GPU. Small forms can use more CPU and title bars may render differently. Pointing requires additional checks. Use `RCEASYCONTROL_CAPTURE=standard` to select the standard path. No private third-party interfaces were measured.
-
-**Speech.** The [speech table](#语音) measures F8 release to editable draft with a warm bilingual model. Each group used the same 11 synthesized phrases played in real time. Keeping 100, 200 or 400 ms of trailing silence gives the recognizer progressively more time before release. All 33 drafts matched the expected commands. A cold start took about seven seconds in one test. The loaded worker used around 269 MiB of private memory. It unloads after about one minute of inactivity.
-
-A separate 121-clip trial included 120 voiced clips. Normalized transcripts matched in 105 cases. Among 68 supported commands, 57 scripts matched literally and 59 matched by operation. All 47 negative cases were rejected. Six out-of-scope phrases also produced drafts. Always review the draft. The sample cannot predict performance with a live microphone, different accents, noise or long pauses. Hold F8 through a correction.
-
-**Idle footprint.** In separate 45-second runs sampled at 1 Hz, an offscreen WPF panel with deferred window enumeration had a median working set of 92.1 MiB. An initialized MCP process with no target had a median of 30.7 MiB. Neither CPU counter showed a measurable increase. Voice, active observation and capture change the workload.
-
-**MCP.** With 86 controls and nine observations, incremental responses reduced UTF-8 stdout bytes by about 86–87% in three test cases. Every observation still scans and validates the window. Transport savings alone do not establish model token savings or end-to-end latency.
+The graphics table covers a full window read and JPEG encoding. A small traditional form can use a time-limited native drawing path. Larger surfaces can benefit from GPU resizing and cropped readback. Frame delivery can still dominate latency. The voice results use synthetic Mandarin and report the timing of correct scripts. Review names and values before approving. See [build and test](build.md) and [RCG API](rcg-api.md) for reproduction and scope.

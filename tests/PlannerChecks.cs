@@ -8,6 +8,7 @@ using System.Security.Authentication;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Automation;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -49,6 +50,7 @@ static class PlannerChecks
         await Protocols(image);
         await Redaction(image);
         await ReplyValidation();
+        await ExpansionActions();
         await SnapshotValidation();
         await PointProtocols(image);
         await PointAuthorization(image);
@@ -56,6 +58,51 @@ static class PlannerChecks
         await PointSnapshotValidation(image);
         await TransportLimits();
         await Cancellation();
+    }
+
+    static async Task ExpansionActions()
+    {
+        var view = Fixture();
+        var branch = new Item
+        {
+            id = 6,
+            op = "select",
+            name = "目录",
+            kind = "TreeItem",
+            rid = "fixture-branch",
+            direct = true,
+            expansion = ExpandCollapseState.Collapsed
+        };
+        view.items.Add(branch);
+        string Draft(string op, int id = 6, string text = "") => Chat(Json.Dump(new
+        {
+            op,
+            id,
+            text
+        }));
+        Task<Step> Reply(string op, int id = 6, string text = "") => Exchange(Options(), view, null, null,
+            _ => Task.FromResult(Response(Draft(op, id, text))));
+        var step = await Exchange(Options(), view, null, null, async request =>
+        {
+            var body = Obj(await request.Content.ReadAsStringAsync());
+            var observed = Obj(Arr(PointWindow(PointParts(body, false))["items"])[5]);
+            Equal("select", observed["op"], "tree selection stays the primary operation");
+            Equal("Collapsed", observed["expand_collapse"], "expansion capability and state accompany primary operation");
+            return Response(Draft("expand"));
+        });
+        Equal("expand", step.op, "model can propose an expansion");
+        Equal("select", (await Reply("select")).op, "model can still propose primary selection");
+        Equal("collapse", (await Reply("collapse")).op, "model can propose a collapse");
+        await Reject<InvalidOperationException>(() => Reply("expand", id: 2), "不匹配", "model cannot expand an ordinary button");
+        await Reject<InvalidOperationException>(() => Reply("collapse", text: "夹具文本"), "回复无效", "collapse takes no input text");
+        await Reject<InvalidOperationException>(() => Exchange(new ModelOptions { Url = ChatUrl, Model = Model, BackgroundOnly = true },
+            view, null, null, async request =>
+            {
+                var body = Obj(await request.Content.ReadAsStringAsync());
+                var observed = Obj(Arr(PointWindow(PointParts(body, false))["items"])[5]);
+                Equal(null, observed["expand_collapse"], "strict observation does not offer expansion");
+                return Response(Draft("expand"));
+            }), "不支持后台操作", "background-only model cannot expand even with a direct primary operation");
     }
 
     static async Task Configuration()

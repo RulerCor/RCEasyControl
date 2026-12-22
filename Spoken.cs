@@ -30,7 +30,7 @@ static class Spoken
     private const string Press = @"按\s*下";
     private const string Select = @"选\s*择";
     private const string Toggle = @"切\s*换(?!\s*(?:到|为))";
-    private const string Next = @"然\s*后|接\s*着|随\s*后|接\s*下\s*来|再(?=\s*(?:点|按|选|切换|输|填|在|把|等|暂|核|打|关|删))|(?<![A-Za-z0-9_])(?:and\s+)?then(?![A-Za-z0-9_])";
+    private const string Next = @"然\s*后|接\s*着|随\s*后|接\s*下\s*来|再(?=\s*(?:点|按|选|切换|输|填|在|把|等|暂|核|打|关|删|展\s*开|收\s*起))|(?<![A-Za-z0-9_])(?:and\s+)?then(?![A-Za-z0-9_])";
     private const string Break = @"(?:[,，、;；。!！\r\n]+|\.(?=\s|\z))";
 
     private static Regex Pattern(string body) =>
@@ -48,7 +48,8 @@ static class Spoken
     private static readonly Regex WriteOnly = Rule(@"(?:" + Write + @"\s*|(?:type|enter)\s+)" + Value);
     private static readonly Regex Control = Rule(
         @"(?:(?<click>" + Click + @"\s*|(?:click|tap)\s+)|(?<press>" + Press + @"\s*|press\s+)|(?<select>" + Select + @"\s*|select\s+)|" +
-        @"(?<toggle>" + Toggle + @"\s*|toggle\s+(?!(?:on|off)\b|[^""「“]+\s+(?:on|off)\z)))" + Target);
+        @"(?<toggle>" + Toggle + @"\s*|toggle\s+(?!(?:on|off)\b|[^""「“]+\s+(?:on|off)\z))|" +
+        @"(?<expand>展\s*开\s*|expand\s+)|(?<collapse>收\s*起\s*|collapse\s+))" + Target);
 
     private static readonly Regex Observe = Rule(
         @"(?:(?<wait>等\s*(?:待|到)?\s*(?:出\s*现|显\s*示)\s*|(?<englishWait>wait\s+for\s+))|" +
@@ -85,9 +86,9 @@ static class Spoken
         @"\b(?:do\s+not|don['’]t|never\s*mind|scratch\s+that|no\s+longer|not|cancel|stop|abort|skip|or|instead|unless|but|maybe|might)\b");
     private static readonly Regex EmbeddedCommand = Pattern(
         @"点击|点一下|单击|按下|切换|填写(?!区)|输入(?!框|区)|暂停|等到|等待出现|等待消失|核对|" +
-        @"(?:并(?:且)?|同时|之后|接下来)(?:选|点|按|等|输|填|切|删|发|打|关|上传|下载|执行)|" +
+        @"(?:并(?:且)?|同时|之后|接下来)(?:选|点|按|等|输|填|切|删|发|打|关|展开|收起|上传|下载|执行)|" +
         @"\b(?:(?:click|tap|press|select|toggle|type|enter|fill|wait|verify|pause)\s+|" +
-        @"and\s+(?:open|close|run|send|delete|submit|upload|download)\b|followed\s+by\b|into\b)");
+        @"and\s+(?:open|close|expand|collapse|run|send|delete|submit|upload|download)\b|followed\s+by\b|into\b)");
     private static readonly Regex Repetition = Pattern(@"\A(?:" + Number + @")\s*次|\b(?:again|twice|thrice|[0-9]+\s+times)\z");
     private static readonly Regex SpeechQuestion = Pattern(@"(?:吗|呢|吧|可不可以|能不能|试试看)\z");
     private static readonly Regex SensitiveValue = Pattern(@"密码|口令|验证码|助记词|密钥|凭据|\b(?:password|passcode|pin|otp|secret\s+key|verification\s+code)\b");
@@ -244,7 +245,8 @@ static class Spoken
         if (!match.Success)
             return false;
         string action = match.Groups["click"].Success ? "点击" : match.Groups["press"].Success ? "按下" :
-            match.Groups["select"].Success ? "选择" : "切换";
+            match.Groups["select"].Success ? "选择" : match.Groups["expand"].Success ? "展开" :
+            match.Groups["collapse"].Success ? "收起" : "切换";
         if (!ReadTarget(match.Groups["target"].Value, action, out string selector, out string actualAction))
             return false;
         lines.Add(actualAction + " " + selector);
@@ -310,10 +312,11 @@ static class Spoken
             return true;
         }
 
-        if (check[0] == '#' || check[0] == '@' || label.IndexOfAny(ScriptQuotes) >= 0 ||
+        bool literalLabel = quoted && (verb == "选择" || verb == "展开" || verb == "收起");
+        if (!literalLabel && (check[0] == '#' || check[0] == '@') || label.IndexOfAny(ScriptQuotes) >= 0 ||
             !quoted && (UnclearTarget.IsMatch(check) || UnresolvedNumber.IsMatch(check) || Repetition.IsMatch(check)))
             return false;
-        target = verb == "输入" ? "「" + label + "」" : label;
+        target = verb == "输入" || literalLabel ? "「" + label + "」" : label;
         return true;
     }
 

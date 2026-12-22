@@ -1,4 +1,4 @@
-# RCEasyControl 1.0.0 · Windows x64
+# RCEasyControl 1.1.0 · Windows x64
 
 让选中的窗口在后台工作。按住说话，松开检查，再允许填写或点击。
 
@@ -19,9 +19,13 @@
 
 **语音**　默认使用 Windows 桌面语音识别器。增强中英听写可从「设置」在线安装，或选择两个上游原包离线导入。长句请用 F8 按住说完，特别留意否定、数字和同音词。语音识别在本机运行。
 
+**语音协作**　选窗后按 F9，点「连续说话」可分句听写，单独说「撤回上一句」或「结束语音协作」。在浮窗可先问「查询按钮在哪」，点「指给我看」查看引导。要把问题交给实时模型时，需要另行连接、授权和核对。语音直传会把收音内容发送到所选服务。
+
+**看画面**　勾选「附带画面」后重新读窗。按住 Shift 拖动可看高清局部。「持续观察」在本机更新。「桌面讲解」使用 Windows 选择器，可选窗口或屏幕并框选。先核对图片和服务再发问，通知、密码和账号可能出现在截图中。外部服务可能收费和留存资料。
+
 **Codex**　点「接入 Codex → 检查接入状态」，核对路径，再点「连接此副本」。也可运行同目录的 `Connect-Codex.cmd`。更改后重启 Codex 或新建 CLI 会话。卸载或移动程序前先移除连接。使用 MCP 或模型功能时请检查接收方及授权内容。不要共享敏感窗口。
 
-**文件**　保留标准采集 DLL 与主程序。在启动终端设置 `$env:RCEASYCONTROL_CAPTURE = 'standard'` 可停用可选的闭源图形加速模块。设置和任务保存在 `%LOCALAPPDATA%\RCEasyControl`，便携版也使用此目录。卸载保留用户数据。
+**文件**　保留标准采集 DLL 与主程序。在启动终端设置 `$env:RCEASYCONTROL_CAPTURE = 'standard'` 可停用可选的 RCG API（RC Graphics API）闭源加速模块。设置和任务保存在 `%LOCALAPPDATA%\RCEasyControl`，便携版也使用此目录。卸载保留用户数据。
 
 ## Quick start
 
@@ -33,8 +37,10 @@ Use x64 Windows 10 version 2004 or later, or Windows 11, with .NET Framework 4.8
 4. **Ctrl + K** searches, **Ctrl + R** reads, **Ctrl + J** converts speech to steps, **Ctrl + S** saves and **Ctrl + N** opens another task. Up to six tasks can work on different windows. Support varies by app. Text entry replaces the field.
 5. Open **接入 Codex → 检查接入状态**, review both paths and select **连接此副本**, or use `Connect-Codex.cmd`. Restart Codex or open a fresh CLI session. Remove the registration before moving or uninstalling. Review what MCP clients and external models may receive.
 
+Press **F9** for the companion. Guidance, verified actions and multi-utterance dictation are available from the floating panel. **桌面讲解** opens the Windows picker for a read-only view. Check the crop and destination before sharing. Protected or minimized apps may be unavailable. External services can retain material and charge for it. The optional RCG API graphics module is distributed as a binary.
+
 Keep the standard capture DLL next to the EXE. Launch with `RCEASYCONTROL_CAPTURE=standard` to disable the optional closed-source graphics module. Both builds keep settings and tasks in `%LOCALAPPDATA%\RCEasyControl`. Uninstall retains these data.
 
-[使用指南 / Guide](https://github.com/RulerCor/RCEasyControl/blob/v1.0.0/docs/guide.md) · [MCP](https://github.com/RulerCor/RCEasyControl/blob/v1.0.0/docs/mcp.md) · [下载与校验 / Release and checksums](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.0.0)
+[仓库 / Repository](https://github.com/RulerCor/RCEasyControl) · [已发布版本 / Releases](https://github.com/RulerCor/RCEasyControl/releases)　请按版本核对文件。 / Match downloads and checksums to your version.
 
 © RulerCor

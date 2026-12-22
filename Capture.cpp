@@ -11,6 +11,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include "CaptureRuntime.h"
 
 using namespace winrt;
 using namespace winrt::Windows::Graphics::Capture;
@@ -18,7 +19,7 @@ using namespace winrt::Windows::Graphics::DirectX;
 using namespace winrt::Windows::Graphics::DirectX::Direct3D11;
 using winrt::Windows::Graphics::SizeInt32;
 
-namespace {
+namespace standard_capture {
 constexpr DWORD FrameTimeoutMs = 2000;
 constexpr size_t MaxPixels = 32000000;
 constexpr size_t MaxCachedReadbackBytes = 32 * 1024 * 1024;
@@ -67,6 +68,7 @@ struct CaptureTarget {
 
     CaptureTarget(HWND hwnd, DWORD threadId, DWORD processId)
         : window(hwnd), thread(threadId), process(processId) {
+        local_capture::Runtime::Instance().prime();
         auto factory = get_activation_factory<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
         check_hresult(factory->CreateForWindow(hwnd, guid_of<GraphicsCaptureItem>(), put_abi(item)));
         const std::weak_ptr<handle> weakClosed = closed;
@@ -184,6 +186,8 @@ PixelBuffer Readback(CaptureDevice& capture, const Direct3D11CaptureFrame& frame
 }
 }
 
+using namespace standard_capture;
+
 extern "C" __declspec(dllexport) void __stdcall RcReleaseCapture() noexcept {
     HRESULT hr=RoInitialize(RO_INIT_MULTITHREADED);
     if(hr==RPC_E_CHANGED_MODE)hr=RoInitialize(RO_INIT_SINGLETHREADED);
@@ -268,3 +272,8 @@ extern "C" __declspec(dllexport) HRESULT __stdcall Take(HWND hwnd, BYTE** pixels
         return to_hresult();
     }
 }
+extern "C" __declspec(dllexport) void __stdcall RcShutdownCapture() noexcept {
+    RcReleaseCapture();
+    try { local_capture::Runtime::Instance().shutdown(); } catch(...) {}
+}
+#include "NativePicker.inl"

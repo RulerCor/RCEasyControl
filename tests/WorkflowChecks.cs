@@ -39,8 +39,13 @@ static class WorkflowChecks
     private static T Sheet<T>(PanelUI panel) where T : UIElement =>
         panel.Get<StackPanel>("SheetBody").Children.OfType<T>().First();
 
-    private sealed class Phrase : PilotVoice.IRecognitionSession
+    private sealed class Phrase : PilotVoice.IRecognitionSession, PilotVoice.IFinalEvidenceSource
     {
+        private PilotVoice.FinalEvidence evidence;
+        PilotVoice.FinalEvidence PilotVoice.IFinalEvidenceSource.Evidence
+        {
+            set => evidence = value;
+        }
         private readonly string words;
         private Action<string, Exception> complete;
         internal readonly TaskCompletionSource<bool> Started = Signal();
@@ -57,7 +62,11 @@ static class WorkflowChecks
             Started.TrySetResult(true);
             return true;
         }
-        public void Finish() => complete(words, null);
+        public void Finish()
+        {
+            evidence?.Record(words, .94f, () => Array.Empty<(string, float)>());
+            complete(words, null);
+        }
         public void Cancel() => complete?.Invoke(null, new OperationCanceledException());
         public void Dispose()
         {
@@ -161,7 +170,8 @@ static class WorkflowChecks
                 Require(!Visible(panel, "Shade"), "Could not enable voice review");
                 await Say(panel, command);
                 await WaitUntil(() => !Field<bool>(panel, "working"), "dry run");
-                Require(panel.Get<TextBox>("Log").Text.Contains("演练") && !Visible(panel, "Shade"), "Expected a dry run only");
+                Require(panel.Get<TextBox>("Log").Text.Contains("演练") && !Visible(panel, "Shade"),
+                    "Expected a dry run only. " + Text(panel, "State") + " · " + Input(panel).Text);
                 panel.Get<CheckBox>("Dry").IsChecked = false;
                 Input(panel).Clear();
                 await Say(panel, command);

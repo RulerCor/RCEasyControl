@@ -235,7 +235,8 @@ static class PointerChecks
         fixture.ExpectEmpty(() => Refuse(() => PilotPointer.Validate(view, click), "DWM"));
         offset = fixture.Count;
         view = fixture.Observe();
-        Require(view.image is TransformedBitmap, "fixture did not exercise WGC downsampling");
+        Require(view.image is TransformedBitmap || GraphicsBridge.TryOriginal(view.image, out var full) &&
+            full.PixelWidth > view.image.PixelWidth, "合成窗口未覆盖 WGC 缩放。");
         Apply(view, fixture.Coordinates(view, "click", Near));
         records = fixture.Since(offset);
         Sequence(records, Down, Up);
@@ -361,13 +362,19 @@ static class PointerChecks
             var b = Unpack(Send(FixturePoint, end));
             var transformed = view.image as TransformedBitmap;
             double scale = transformed == null ? 1 : ((ScaleTransform)transformed.Transform).ScaleX;
+            double sy = scale;
+            if (GraphicsBridge.TryOriginal(view.image, out var pixels))
+            {
+                scale = view.image.PixelWidth / (double)pixels.PixelWidth;
+                sy = view.image.PixelHeight / (double)pixels.PixelHeight;
+            }
             return new PointAction
             {
                 op = op,
                 x = (int)((a.X - frame.Left) * scale),
-                y = (int)((a.Y - frame.Top) * scale),
+                y = (int)((a.Y - frame.Top) * sy),
                 endX = (int)((b.X - frame.Left) * scale),
-                endY = (int)((b.Y - frame.Top) * scale)
+                endY = (int)((b.Y - frame.Top) * sy)
             };
         }
 

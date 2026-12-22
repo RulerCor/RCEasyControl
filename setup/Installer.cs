@@ -32,7 +32,7 @@ namespace Setup
         const string Manifest = "manifest.xml";
         const string GraphicsName = "RCEasyControl.Graphics.dll";
         static readonly string[] RequiredPayload = { AppName, "RCEasyControl.Capture.dll" };
-        static readonly string[] Payload = RequiredPayload.Concat(new[] { GraphicsName, "README.md", "Connect-Codex.cmd" }).ToArray();
+        static readonly string[] Payload = RequiredPayload.Concat(new[] { GraphicsName, "README.md", "Connect-Codex.cmd", "THIRD-PARTY-NOTICES.txt" }).ToArray();
         static readonly string[] Managed = Payload.Concat(new[] { UninstallName }).ToArray();
         static readonly string[] ImageNames = { "before", "after", "older" };
         static readonly Assembly Bundle = Assembly.GetExecutingAssembly();

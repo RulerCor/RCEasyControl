@@ -34,10 +34,10 @@ sealed partial class PanelUI
                 d.T("Mode").Text = desks.Count == 1 ? "" : "任务 " + d.deskId;
         }
     }
-    void NewPanel(bool copy)
+    PanelUI NewPanel(bool copy, Target suggested = null)
     {
         if (mcp || desks.Count >= Limit || InSheet || voiceCancel != null)
-            return;
+            return null;
         var other = new PanelUI(false, store, practiceOnly, enumerate);
         // A new task never silently inherits a grant or permission to execute.
         if (copy)
@@ -57,7 +57,15 @@ sealed partial class PanelUI
             other.W.Left = -15000;
             other.W.Top = -10000;
         }
+        if (suggested != null)
+        {
+            other.W.ShowActivated = false;
+            other.SelectForShortcut(suggested);
+            if (!practiceOnly)
+                other.W.WindowState = WindowState.Minimized;
+        }
         other.W.Show();
+        return other;
     }
     void TaskList()
     {
@@ -83,6 +91,8 @@ sealed partial class PanelUI
                 Dismiss();
                 if (!desks.Contains(d))
                     return;
+                if (!d.W.IsVisible)
+                    d.W.Show();
                 if (d.W.WindowState == WindowState.Minimized)
                     d.W.WindowState = WindowState.Normal;
                 d.W.Activate();

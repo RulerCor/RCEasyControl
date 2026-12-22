@@ -15,7 +15,7 @@ const run = promisify(execFile);
 const serverName = 'rceasycontrol';
 const requiredTools = [
     'window_share', 'window_status', 'window_observe', 'window_act',
-    'window_point', 'window_wait', 'window_stop'
+    'window_point', 'window_wait', 'window_stop', 'window_detail', 'window_wait_change', 'window_keys'
 ];
 const requestTimeout = 20000;
 const usage = `Usage: node tests/codex.cjs [--exe <RCEasyControl.exe> | <RCEasyControl.exe>]

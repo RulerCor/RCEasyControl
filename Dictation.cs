@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,7 +26,7 @@ sealed partial class PanelUI
     // re-reads the target and requests permission for every change or safe batch.
     private bool CanPrepareSpeech(int key)
     {
-        if (!reviewOnRelease || key != F8Key || mcp || !Is("Strict") || R("Local").IsChecked != true ||
+        if (Guided || !reviewOnRelease || key != F8Key || mcp || !Is("Strict") || R("Local").IsChecked != true ||
            !string.IsNullOrWhiteSpace(input.Text) || displayed == null || displayed.View.truncated ||
            displayed.View.target == null || picker.SelectedItem != displayed.View.target)
             return false;
@@ -45,7 +46,7 @@ sealed partial class PanelUI
                     return false;
                 var step = Desktop.Parse(displayed.View, cmd.source);
                 var item = Desktop.ResolveSnapshot(displayed.View, step);
-                if (!item.direct || item.richClass != null || Runbook.IsRisk(item.nativeName ?? item.name))
+                if (!item.IsDirect(step.op) || item.richClass != null || Runbook.IsRisk(item.nativeName ?? item.name))
                     return false;
                 changes = true;
             }
@@ -117,14 +118,17 @@ sealed partial class PanelUI
         return timer;
     }
     string beforeArrange;
+    string beforeArrangeSpeech;
     void ResetArrange()
     {
         beforeArrange = null;
+        beforeArrangeSpeech = null;
         B("Arrange").Content = "整理口语";
     }
-    void CanRevert(string original)
+    void CanRevert(string original, string unresolvedSpeech = null)
     {
         beforeArrange = original;
+        beforeArrangeSpeech = unresolvedSpeech;
         B("Arrange").Content = "还原原话";
     }
     void ArrangeDraft()
@@ -134,15 +138,19 @@ sealed partial class PanelUI
         if (beforeArrange != null)
         {
             var original = beforeArrange;
+            var unresolvedSpeech = beforeArrangeSpeech;
             input.SelectAll();
             input.SelectedText = original;
             input.CaretIndex = input.Text.Length;
             input.ScrollToEnd();
             input.Focus();
             ResetArrange();
+            HoldSpeech(input, unresolvedSpeech);
             Status("已还原原话，可编辑后再次整理。");
             return;
         }
+        if (!CanSubmitSpeech(input))
+            return;
         string prior = input.Text;
         bool all = input.SelectionLength == 0;
         string words = all ? prior : input.SelectedText;
@@ -207,6 +215,7 @@ sealed partial class PanelUI
     {
         if (mcp)
             return;
+        InstallSpeechChoice();
         Click("Arrange", ArrangeDraft);
         B("Mic").MouseEnter += (s, e) => PrepareVoice();
         W.Loaded += (s, e) => PrepareVoice();
@@ -236,16 +245,13 @@ sealed partial class PanelUI
         voiceBar?.Finish();
         voice.Finish();
     }
-    string[] VoiceHints()
-    {
-        if (R("Local").IsChecked != true)
-            return Array.Empty<string>();
-        if (displayed == null)
-            return Spoken.Examples;
-        return SapiCommands.Hints(displayed.View.items).Concat(Spoken.Examples).ToArray();
-    }
     async Task Dictate(int holdKey = 0)
     {
+        if (Muted || flow != null || liveCancel != null)
+        {
+            Status(Muted ? "麦克风已静音，可从托盘恢复。" : "请先结束正在进行的协作。", true);
+            return;
+        }
         if (voice != null)
         {
             if (holdKey == 0)
@@ -264,6 +270,23 @@ sealed partial class PanelUI
             Status("其他任务窗口正在听写。", true);
             return;
         }
+        ClearSpeechChoices();
+        var target = picker.SelectedItem as Target;
+        bool localMode = R("Local").IsChecked == true;
+        var scope = holdKey != SpaceKey ? SpeechContext() : null;
+        var evidence = localMode ? new PilotVoice.FinalEvidence() : null;
+        long listeningVersion = speechChoiceVersion, listeningSession = revision;
+        string initialText = input.Text;
+        string original = null, inserted = null;
+        int originalStart = 0;
+        long candidateVersion = 0;
+        bool decisionCurrent = false;
+        IReadOnlyList<string> alternatives = null;
+        ContextSpeech.Assessment assessment = null;
+        using var activityLog = Ledger.Shared.BeginTask(ActivityJournal.TaskKind.Dictation);
+        var overall = System.Diagnostics.Stopwatch.StartNew();
+        ClearDrawing();
+        EndRegion();
         var local = voice = VoiceFactory();
         var c = voiceCancel = new CancellationTokenSource();
         heldKey = holdKey;
@@ -280,7 +303,7 @@ sealed partial class PanelUI
             : "试试说    在目的地输入上海，然后点击查询";
         T("VoiceWords").Opacity = .66;
         input.IsReadOnly = true;
-        var disabled = new[] { "Quick", "MiniQuick", "Arrange", "Local", "Model", "Syntax", "SaveRecipe", "DemoButton", "Watch", "Library", "Connect", "Settings", "Parallel", "TargetDrag", "Refresh" };
+        var disabled = new[] { "Quick", "MiniQuick", "Arrange", "Local", "Model", "Syntax", "SaveRecipe", "DemoButton", "Watch", "Library", "Connect", "Settings", "Parallel", "Companion", "Actions", "Diagnostics", "Modes", "TargetDrag", "Refresh" };
         foreach (var name in disabled)
             Get<UIElement>(name).IsEnabled = false;
         picker.IsEnabled = false;
@@ -302,16 +325,23 @@ sealed partial class PanelUI
             };
             heldPoll.Start();
         }
-        var hints = VoiceHints();
         var displayMeter = DisplayInputLevel(local);
         var previewVer = 0;
-        bool showIntent = R("Local").IsChecked == true && holdKey != SpaceKey;
+        bool showIntent = localMode && holdKey != SpaceKey;
+        using var lead = showIntent && prefs.VoicePreview && target != null && SpeechPolicy() ? new SpeechPreview(this,
+            () => voice == local && !c.IsCancellationRequested && !voiceFinishing && W.IsVisible, value =>
+        {
+            if (voice != local)
+                return;
+            T("VoiceIntent").Text = value;
+            Visible("VoiceIntent", value.Length > 0);
+        }, c.Token) : null;
         Visible("VoiceIntent", false);
         bool received = false;
-        bool canPrepare = CanPrepareSpeech(holdKey), prepare = false;
+        bool canPrepare = scope != null && CanPrepareSpeech(holdKey), prepare = false;
         string searchKind = null, searchTerm = null;
         if (canPrepare)
-            T("VoiceTitle").Text = Is("Dry") ? "正在听写，松开后演练" : "正在听写，松开后核对";
+            T("VoiceTitle").Text = "正在听写，松开后核对原话";
         if (holdKey == 0)
             T("VoiceTitle").Text = "说完停顿，或再点一次结束听写";
         voiceBar?.Close();
@@ -323,6 +353,10 @@ sealed partial class PanelUI
                 voiceBar = new SpeechBar();
                 voiceBar.Show(deskId);
             }
+            await QuietForInputAsync();
+            c.Token.ThrowIfCancellationRequested();
+            if (voiceFinishing)
+                return;
             var words = await local.ListenAsync(prefs.Voice, c.Token, holdKey != 0, preview =>
             {
                 if (c.IsCancellationRequested)
@@ -332,6 +366,7 @@ sealed partial class PanelUI
                 {
                     if (local != voice || c.IsCancellationRequested || ver != Volatile.Read(ref previewVer))
                         return;
+                    lead?.Feed(preview, () => ver == Volatile.Read(ref previewVer));
                     T("VoiceWords").Text = preview.Length > 0 ? preview : "正在听取声音…";
                     T("VoiceWords").Opacity = 1;
                     Visible("VoiceIntent", false);
@@ -356,14 +391,34 @@ sealed partial class PanelUI
                         }));
                     });
                 }
-            }, hints);
+            }, null, evidence);
             c.Token.ThrowIfCancellationRequested();
             if (string.IsNullOrWhiteSpace(words))
             {
                 Status("没有听清。按住 F8 再说一次。", true);
                 return;
             }
-            if (holdKey != SpaceKey && R("Local").IsChecked == true && SpokenSearch(words, out string kind, out string term))
+            var previewView = scope == null && lead != null ? await lead.ForFinal() : null;
+            c.Token.ThrowIfCancellationRequested();
+            if (listeningSession != revision || target != picker.SelectedItem || initialText != input.Text)
+                return;
+            if (scope == null && previewView != null && speechChoiceVersion == listeningVersion)
+                scope = CreateSpeechScope(previewView, true, listeningSession);
+            bool single = evidence != null && evidence.TryGetSingle(words, out alternatives);
+            decisionCurrent = CanShowSpeechChoice(W, scope, listeningVersion, listeningSession);
+            bool currentScope = scope != null && decisionCurrent;
+            if (localMode)
+            {
+                if (evidence?.Unusable == true)
+                    assessment = new ContextSpeech.Assessment(ContextSpeech.Outcome.Ambiguous);
+                else if (currentScope)
+                    assessment = scope.Context.Assess(words, alternatives, scope.Preview);
+                else if (ContextSpeech.UnverifiedOriginal(words, alternatives) ||
+                    (scope != null || lead != null) && SpeechHasChanges(words))
+                    assessment = new ContextSpeech.Assessment(ContextSpeech.Outcome.Ambiguous);
+            }
+            bool rawOnly = assessment?.KeepsOriginal == true;
+            if (!rawOnly && holdKey != SpaceKey && R("Local").IsChecked == true && SpokenSearch(words, out string kind, out string term))
             {
                 searchKind = kind;
                 searchTerm = term;
@@ -371,8 +426,17 @@ sealed partial class PanelUI
             }
             else
             {
-                AcceptTranscript(words, holdKey != SpaceKey);
-                prepare = canPrepare && beforeArrange != null && ReviewableSpeech(input.Text);
+                originalStart = InsertTranscript(words, holdKey != SpaceKey, rawOnly);
+                original = words.Trim();
+                if (rawOnly)
+                {
+                    HoldSpeech(input, original);
+                    Status(UnclearSpeech, true);
+                }
+                inserted = input.Text;
+                candidateVersion = speechChoiceVersion;
+                prepare = canPrepare && assessment?.CanReview == true &&
+                    (single || prefs.Voice == StreamingVoice.Language) && beforeArrange != null && ReviewableSpeech(input.Text);
             }
             received = true;
         }
@@ -380,6 +444,9 @@ sealed partial class PanelUI
         catch (Exception ex) { Status(ex.Message, true); }
         finally
         {
+            lead?.Dispose();
+            Ledger.Record(activityLog, ActivityJournal.PhaseKind.Voice, overall, received);
+            activityLog.Complete(received);
             displayMeter.Stop();
             heldPoll?.Stop();
             heldPoll = null;
@@ -388,6 +455,7 @@ sealed partial class PanelUI
             T("VoiceIntent").Text = "";
             Get<Border>("VoiceLevel").Width = 0;
             voiceBar?.Result(received ? "回到任务 " + deskId + " 核对并执行" : T("State").Text, received);
+            await local.WaitForReleaseAsync();
             local.Dispose();
             c.Dispose();
             recording = null;
@@ -402,22 +470,29 @@ sealed partial class PanelUI
             input.IsReadOnly = false;
             picker.IsEnabled = true;
             B("AddAction").IsEnabled = list.SelectedIndex >= 0;
-            B("Mic").Content = "听写  F8";
+            RefreshVoiceWarmth();
             B("Mic").IsEnabled = B("Read").IsEnabled = B("Run").IsEnabled = true;
+            RefreshCompanion();
         }
         if (!W.IsVisible)
             return;
+        if (decisionCurrent && received && inserted != null && speechChoiceVersion == candidateVersion && !c.IsCancellationRequested)
+            ShowSpeechChoice(W, f8Choice, input, scope, assessment, original, alternatives, candidateVersion, listeningSession,
+                () => input.Text == inserted, draft => ReplaceF8Speech(inserted, originalStart, original, draft));
         if (searchKind != null)
             QuickFind(searchTerm, searchKind);
         else if (prepare && W.IsActive && displayed?.View.target == picker.SelectedItem && Is("Strict") &&
-                R("Local").IsChecked == true && !InSheet)
+                R("Local").IsChecked == true && !InSheet &&
+                (scope == null || CanShowSpeechChoice(W, scope, candidateVersion, listeningSession)))
             await Local(false, false);
     }
-    internal void AcceptTranscript(string words, bool focus)
+    internal void AcceptTranscript(string words, bool focus) => InsertTranscript(words, focus, false);
+
+    int InsertTranscript(string words, bool focus, bool rawOnly)
     {
         string script = null;
         bool local = R("Local").IsChecked == true;
-        bool parsed = local && Spoken.TryConvert(words, out script);
+        bool parsed = !rawOnly && local && !Guided && Spoken.TryConvert(words, out script);
         string result = parsed ? script : words.Trim();
         if (local && input.Text.Length > 0 && input.SelectionLength == 0)
         {
@@ -440,9 +515,11 @@ sealed partial class PanelUI
         Status(parsed ? "语音已整理成 " + script.Split('\n').Length + " 条指令。请核对后执行。" :
             local ? "已填入原话。请核对指令格式，也可切换到模型任务。" : "已转写到模型任务，尚未发送。");
         T("State").ToolTip = "听写原文  " + words;
+        return start + (result.StartsWith(Environment.NewLine, StringComparison.Ordinal) ? Environment.NewLine.Length : 0);
     }
     void CancelVoice()
     {
+        ClearSpeechChoices();
         heldPoll?.Stop();
         voiceCancel?.Cancel();
     }

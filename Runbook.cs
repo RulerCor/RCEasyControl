@@ -11,26 +11,33 @@ using System.Threading.Tasks;
 sealed class Instruction
 {
     public string kind, operand, source;
-    public int duration;
+    public int duration, controlId;
+    internal int DraftEnd;
     public PointAction pointer;
     static readonly Regex PointLine = new Regex(@"^(点击|双击|滚动|拖动|click|double|scroll|drag)\s+@(\d+)[,，]\s*(\d+)(?:\s+(-?\d+)|\s+(?:到|to)\s+@(\d+)[,，]\s*(\d+))?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     static readonly Regex WaitLine = new Regex(@"^(等待出现|等待消失|核对|wait for|wait gone|verify)\s+(.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     static readonly Regex EnterLine = new Regex(@"^(?:set|type)\s+(?:(#\d+|「[^」]+」)\s+)?(.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     static readonly Regex NameLine = new Regex(@"^(click|press|toggle|select)\s+(.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    public bool Changes => kind == "control" || kind == "point";
+    public bool Changes => kind == "control" || kind == "point" || kind == "keys";
+    public bool NeedsImage => kind == "point" || kind == "change";
     public static Instruction[] Compile(string text)
     {
         Desktop.Require(!string.IsNullOrWhiteSpace(text) && text.Length <= 8000, "请输入任务，最多 8000 字符。");
         var instructions = new List<Instruction>();
         var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-        for (int i = 0; i < lines.Length; i++)
+        // 行解析统一换行符。编辑定位仍按提交原文的索引计算。
+        for (int i = 0, offset = 0; i < lines.Length; i++)
         {
             var line = lines[i].Trim();
+            int end = offset + lines[i].Length;
+            offset = end + (end + 1 < text.Length && text[end] == '\r' && text[end + 1] == '\n' ? 2 : 1);
             if (line == "")
                 continue;
             try
             {
-                instructions.Add(Parse(line));
+                var instruction = Parse(line);
+                instruction.DraftEnd = end - (lines[i].Length - lines[i].TrimEnd().Length);
+                instructions.Add(instruction);
             }
             catch (Exception e) { throw new Exception("第 " + (i + 1) + " 行，" + e.Message); }
         }
@@ -49,6 +56,24 @@ sealed class Instruction
     {
         Desktop.Require(line.IndexOf('\0') < 0 && line.Length <= 2200, "指令含无效字符或过长。");
         var cmd = new Instruction { source = line };
+        var keys = Regex.Match(line, @"^(?:按键|keys)\s+#([0-9]+)\s+(.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (keys.Success)
+        {
+            cmd.kind = "keys";
+            cmd.operand = TargetKeys.Normalize(keys.Groups[2].Value);
+            cmd.controlId = Int(keys.Groups[1].Value);
+            Desktop.Require(cmd.controlId > 0 && cmd.controlId <= Desktop.MaxItems && TargetKeys.IsEditKey(cmd.operand),
+                "请输入编辑框编号和支持的选区按键。");
+            return cmd;
+        }
+        var change = Regex.Match(line, @"^(?:等待画面变化|wait change)(?:\s+([0-9]+)(?:\s*ms)?)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (change.Success)
+        {
+            cmd.kind = "change";
+            cmd.duration = change.Groups[1].Success ? Int(change.Groups[1].Value) : 4000;
+            Desktop.Require(cmd.duration > 0 && cmd.duration <= 15000, "等待画面变化可设置 1 至 15000 毫秒。");
+            return cmd;
+        }
         var pause = Regex.Match(line, @"^(暂停|pause)\s+(\d+)(?:\s*ms)?$", RegexOptions.IgnoreCase);
         if (pause.Success)
         {
@@ -61,6 +86,13 @@ sealed class Instruction
         if (adjust.Success)
         {
             Desktop.AdjustmentOp(adjust);
+            cmd.kind = "control";
+            return cmd;
+        }
+        var expansion = Desktop.ExpansionCommand.Match(line);
+        if (expansion.Success)
+        {
+            Desktop.Require(expansion.Groups["number"].Success || !string.IsNullOrWhiteSpace(expansion.Groups["label"].Value), "控件名为空。");
             cmd.kind = "control";
             return cmd;
         }
@@ -127,6 +159,22 @@ sealed class Review
     public Frame Snapshot;
     public Item Control;
     public PointAction Pointer;
+    internal IReadOnlyList<LocalReviewRow> LocalRows;
+    internal bool PriorActions;
+}
+
+internal sealed class LocalReviewRow
+{
+    internal readonly int Number, DraftEnd;
+    internal readonly string Heading, Value;
+
+    internal LocalReviewRow(int number, Instruction instruction, Step step, Item item)
+    {
+        Number = number;
+        DraftEnd = instruction.DraftEnd;
+        Value = step.op == "set" ? step.text : null;
+        Heading = Value != null ? "替换 " + item + " 的全部内容" : step.Describe(item);
+    }
 }
 
 sealed class Runbook
@@ -137,22 +185,35 @@ sealed class Runbook
     public Action<Frame> Show;
     public Func<Review, Task<bool>> Ask;
     public Action<Frame, Item, PointAction> Highlight;
+    public Func<Frame, Item, PointAction, string, CancellationToken, Task> Guide;
     public string TaskText;
     public bool Demo, ReadOnly, Dry;
     public ModelOptions Model;
+    internal string ModelTextReview
+    {
+        get; set;
+    }
+    internal IReadOnlyList<string> PriorUserRequests
+    {
+        get; set;
+    }
+    internal bool ModelTurnCompleted
+    {
+        get; private set;
+    }
     public int ModelLimit = 12;
     public string Final;
     public int Steps;
     public bool Verified, CanBatch = true;
     readonly Dictionary<int, Item> approved = new Dictionary<int, Item>();
-    static string ItemSummary(Item i) => i.op == "set" ? "填写 #" + i.id + " " + i.name : i.ToString();
     internal static bool IsRisk(string s) => Regex.IsMatch((s ?? "").Normalize(System.Text.NormalizationForm.FormKC).Replace("_", " "), @"付款|购买|支付|订单|汇款|转账|删除|移除|清空|发送|发表|发布|共享|分享|下载|上传|下单|注销|订阅|确定|同意|允许|开通|充值|签署|授权|密钥|口令|密码|验证码|安装|卸载|运行|提交|确认|保存|重置|格式化|关闭|退出|登录|\b(pay|buy|send|submit|publish|confirm|approve|accept|authorize|order|checkout|sign out|upload|download|subscribe|uninstall|logout|allow|share|install|delete|remove|erase|post|purchase|transfer|password|reset|run|apply|save|sign in|login|close)\b", RegexOptions.IgnoreCase);
     async Task Preflight(Instruction[] script, Frame first, CancellationToken ct)
     {
-        if (!CanBatch || Dry || Demo || !Scope.Strict || script.Count(x => x.Changes) < 2 || script.Count(x => x.Changes) > 12 || script.Any(x => x.kind == "point"))
+        if (!CanBatch || Dry || Demo || !Scope.Strict || script.Count(x => x.Changes) < 2 || script.Count(x => x.Changes) > 12 || script.Any(x => x.kind == "point" || x.kind == "keys" || x.kind == "change"))
             return;
         var checkedItems = new Dictionary<int, Item>();
         var list = new List<string>();
+        var rows = new List<LocalReviewRow>();
         for (int k = 0; k < script.Length; k++)
         {
             if (script[k].kind != "control")
@@ -164,16 +225,18 @@ sealed class Runbook
             }
             catch { return; }
             var i = Desktop.Resolve(first.View, s);
-            if (!i.direct || i.radio != null || i.richClass != null || IsRisk(i.nativeName ?? i.name) || checkedItems.Values.Any(x => x.rid == i.rid))
+            if (!i.IsDirect(s.op) || i.radio != null || i.richClass != null || IsRisk(i.nativeName ?? i.name) || checkedItems.Values.Any(x => x.rid == i.rid))
                 return;
             checkedItems.Add(k, i);
             list.Add((k + 1) + "    " + s.Describe(i));
+            rows.Add(new LocalReviewRow(k + 1, script[k], s, i));
         }
         ct.ThrowIfCancellationRequested();
-        if (!await Ask(new Review
+        if (!await Consent(new Review
         {
             Title = "确认本次后台操作",
             Message = Scope.Target + "\n\n" + string.Join("\n\n", list),
+            LocalRows = rows.Any(row => row.Value != null) ? rows : null,
             Warning = "只执行列出的控件操作。窗口、控件或投递方式改变时停止。应用自身仍可能弹出新窗口。"
         }))
             throw new OperationCanceledException();
@@ -191,13 +254,22 @@ sealed class Runbook
     }
     public async Task Start(CancellationToken ct)
     {
+        using var activity = Ledger.Shared.BeginTask(ReadOnly ? ActivityJournal.TaskKind.Read : ActivityJournal.TaskKind.Runbook);
+        if (Guide != null)
+            Dry = true;
+        Scope.Progress = Phase;
+        Scope.Activity = activity;
+        var queued = Stopwatch.StartNew();
         using (await WindowQueue.Enter(Scope.Target, Phase, ct).ConfigureAwait(false))
         {
+            activity.RecordPhase(ActivityJournal.PhaseKind.QueueWait, queued.Elapsed, true);
             ct.ThrowIfCancellationRequested();
             Scope.Token.ThrowIfCancellationRequested();
             await StartCore(ct).ConfigureAwait(false);
+            activity.Complete(Final != "已暂停" && Final != "模型已暂停" && Final != "已到规划上限");
         }
     }
+    Task<bool> Consent(Review review) => Ledger.Measure(Scope.Activity, ActivityJournal.PhaseKind.Consent, () => Ask(review));
     async Task StartCore(CancellationToken ct)
     {
         if (ReadOnly)
@@ -213,18 +285,20 @@ sealed class Runbook
         {
             var host = Planner.Endpoint(Model).GetLeftPart(UriPartial.Authority);
             Desktop.Require(!string.IsNullOrWhiteSpace(Model.Model), "请在设置中填写模型名称。");
-            if (!await Ask(new Review
+            if (!await Consent(new Review
             {
                 Title = "允许模型读取此窗口？",
-                Message = "目标  " + Scope.Target + "\n服务  " + host + "\n模型  " + Model.Model + "\n\n本次将发送任务、已执行的操作摘要、控件名称" + (Scope.Picture ? "、单窗口画面" : "") + (Scope.Ocr ? "、识别文字" : "") + "。" + (Scope.Points ? "模型可提出画面操作，执行前会标出落点并单独确认。" : ""),
+                Message = "目标  " + Scope.Target + "\n服务  " + host + "\n模型  " + Model.Model + "\n\n本次将发送任务、已执行的操作摘要、控件名称" + (Scope.Picture ? "、单窗口画面" : "") + (Scope.Ocr ? "、识别文字" : "") + (string.IsNullOrWhiteSpace(Model.Directions) ? "" : "、自定义偏好") + "。" + (Guide != null ? "仅引导，不代替你操作。" : Scope.Points ? "模型可提出画面操作，执行前会标出落点并单独确认。" : "") + ModelTextReview,
                 Warning = (Dry ? "演练也会调用模型。" : "最多 " + ModelLimit + " 轮，真实动作逐次确认。") + "请先检查窗口内容，避免发送隐私信息。"
             }))
                 throw new OperationCanceledException();
         }
         else if (script.Any(x => x.kind == "point"))
             Desktop.Require(Scope.Points && Scope.Picture, "请先启用窗口画面和画面操作。");
-        var history = new List<string>();
-        var first = await Read(ai ? Scope.Picture : Scope.Ocr || script[0].kind == "point", ct);
+        if (!ai && script.Any(x => x.kind == "change"))
+            Desktop.Require(Scope.Picture, "等待画面变化前，请勾选「附带画面」。");
+        var history = PriorUserRequests?.ToList() ?? new List<string>();
+        var first = await Read(ai ? Scope.Picture : Scope.Ocr || script[0].NeedsImage || Guide != null && Scope.Picture, ct);
         if (!ai)
             await Preflight(script, first, ct);
         Frame frame = first;
@@ -233,8 +307,51 @@ sealed class Runbook
         for (int index = 0; index < count; index++)
         {
             ct.ThrowIfCancellationRequested();
+            if (index > 0 && !Dry && !Demo && Scope.Pace == ActionPace.Deliberate)
+                await Task.Delay(540, ct).ConfigureAwait(false);
             Phase((ai ? "规划 " : "指令 ") + (index + 1) + " / " + count);
             var cmd = ai ? null : script[index];
+            if (!ai && cmd.kind == "keys")
+            {
+                var edit = Desktop.ResolveSnapshot(frame.View, new Step { op = "set", id = cmd.controlId, text = " " });
+                Desktop.Require(edit.direct && edit.kind == "Edit", "该编号不是支持后台操作的编辑框。");
+                Highlight(frame, edit, null);
+                if (Dry)
+                {
+                    Note("演练   " + cmd.source);
+                    if (Guide != null)
+                    {
+                        await Guide(frame, edit, null, cmd.operand, ct).ConfigureAwait(false);
+                        break;
+                    }
+                    continue;
+                }
+                Verified = false;
+                frame = await Scope.EditKeys(frame, cmd.controlId, cmd.operand, Ask, Scope.Picture, Scope.Ocr, ct);
+                Steps++;
+                Show(frame);
+                Note("已核对选区   " + cmd.operand);
+                if (frame.FocusChanged)
+                {
+                    Final = "已暂停";
+                    return;
+                }
+                continue;
+            }
+            if (!ai && cmd.kind == "change")
+            {
+                if (Dry)
+                {
+                    Note("演练   " + cmd.source);
+                    continue;
+                }
+                if (frame.View.image == null)
+                    frame = await Read(true, ct);
+                frame = await Scope.WaitChange(frame, null, cmd.duration, ct);
+                Show(frame);
+                Note("已观察到画面变化，仍需核对任务结果。");
+                continue;
+            }
             if (!ai && (cmd.kind == "delay" || cmd.kind == "wait" || cmd.kind == "gone" || cmd.kind == "verify"))
             {
                 if (Dry)
@@ -269,15 +386,32 @@ sealed class Runbook
                     Model = Model.Model,
                     Responses = Model.Responses,
                     Key = Model.Key,
+                    GuideOnly = Guide != null,
+                    Directions = Model.Directions,
                     AllowPoint = Scope.Points && frame.PointGrant,
                     BackgroundOnly = Scope.Strict
                 };
-                step = await Planner.Next(TaskText, frame.View, history, ct, planner, frame.OcrSummary());
+                if (PriorUserRequests?.Count > 0)
+                    Desktop.Require(Scope.IsValid(), "窗口或授权已失效，请重新选择。");
+                step = await Ledger.Measure(Scope.Activity, ActivityJournal.PhaseKind.Model,
+                    () => Planner.Next(TaskText, frame.View, history, ct, planner, frame.OcrSummary()));
                 ct.ThrowIfCancellationRequested();
+                if (step.op == "guide")
+                {
+                    Desktop.Require(Guide != null && Dry, "只允许在引导模式显示提示。");
+                    var selected = frame.View.items.Single(i => i.id == step.id);
+                    Note(step.text);
+                    Highlight(frame, selected, null);
+                    await Guide(frame, selected, null, step.text, ct).ConfigureAwait(false);
+                    Final = "已给出引导";
+                    ModelTurnCompleted = true;
+                    return;
+                }
                 if (step.op == "done" || step.op == "stop")
                 {
                     Note("模型反馈   " + step.text);
                     Final = step.op == "done" ? "模型报告完成" : "模型已暂停";
+                    ModelTurnCompleted = step.op == "done";
                     return;
                 }
                 string attempt = step.op + ":" + step.id + ":" + step.text;
@@ -298,11 +432,18 @@ sealed class Runbook
                 item = Desktop.ResolveSnapshot(frame.View, step);
             else
                 await Task.Run(() => PilotPointer.Validate(frame.View, point), ct);
-            string summary = item != null ? ItemSummary(item) : Instruction.PointSummary(point);
+            string summary = item != null ? step.Summary(item) : Instruction.PointSummary(point);
             if (Dry)
             {
-                Note("演练   " + summary + (item != null && !item.direct ? (Scope.Strict ? "   当前模式会拒绝" : "   可能切至前台") : ""));
+                Note("演练   " + summary + (item != null && !item.IsDirect(step.op) ? (Scope.Strict ? "   当前模式会拒绝" : "   可能切至前台") : ""));
                 Highlight(frame, item, point);
+                if (Guide != null)
+                {
+                    await Guide(frame, item, point, summary, ct).ConfigureAwait(false);
+                    Final = "已给出引导";
+                    ModelTurnCompleted = ai;
+                    return;
+                }
                 if (ai)
                 {
                     Note("已生成下一步，未执行。");
@@ -317,8 +458,19 @@ sealed class Runbook
             Verified = false;
             Highlight(frame, item, point);
             Phase("等待操作  " + (index + 1) + " / " + count);
-            bool full = Scope.Picture && !Demo && (ai || Scope.Ocr || index == count - 1 || script[index + 1].kind == "point");
-            frame = await Scope.Act(frame, step, point, full, skip ? (Func<Review, Task<bool>>)null : Ask, ct);
+            bool full = Scope.Picture && !Demo && (ai || Scope.Ocr || index == count - 1 || script[index + 1].NeedsImage);
+            var ask = skip ? null : Ask;
+            if (ask != null && !ai && step?.op == "set")
+            {
+                var row = new LocalReviewRow(index + 1, cmd, step, item);
+                ask = review =>
+                {
+                    review.LocalRows = new[] { row };
+                    review.PriorActions = Steps > 0;
+                    return Ask(review);
+                };
+            }
+            frame = await Scope.Act(frame, step, point, full, ask, ct);
             ct.ThrowIfCancellationRequested();
             Steps++;
             Note(summary + "   ·   " + frame.Elapsed + " ms");

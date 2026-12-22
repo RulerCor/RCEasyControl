@@ -168,13 +168,26 @@ sealed class Integration
         Check(State.StartsWith(status, StringComparison.Ordinal), "Expected status: " + status);
     }
 
+    static string VisibleText(DependencyObject node)
+    {
+        if (node is UIElement element && !element.IsVisible)
+            return "";
+        if (node is TextBlock text)
+            return text.Text;
+        return string.Join("\n", LogicalTreeHelper.GetChildren(node)
+            .OfType<DependencyObject>().Select(VisibleText));
+    }
+
     async Task Review(string title, params string[] details)
     {
         await Until(() => HasSheet || !Busy, title);
+        await Dispatcher.Yield(DispatcherPriority.ContextIdle);
         Check(HasSheet && Get<TextBlock>("SheetTitle").Text == title, "Expected approval: " + title);
-        var body = string.Join("\n", Get<StackPanel>("SheetBody").Children.OfType<TextBlock>().Select(x => x.Text));
+        // Fill values are visible text in nested review cards. A collapsed
+        // expander or a hidden field must not satisfy this assertion.
+        var body = VisibleText(Get<StackPanel>("SheetBody"));
         foreach (string detail in details)
-            Check(body.Contains(detail), "Approval did not display " + detail);
+            Check(body.Contains(detail), "Approval did not display " + detail + ". Received " + body);
     }
 
     async Task Run()

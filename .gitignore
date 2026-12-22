@@ -1,6 +1,8 @@
 /bin/
 /obj/
 /dist/
+/.scratch/
+/threadvoice-results/
 /setup/out/
 /setup-tests/
 .vs/

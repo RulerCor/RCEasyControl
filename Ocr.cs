@@ -26,7 +26,11 @@ public static class LocalOcr
             .ToArray();
     }
 
-    public static OcrLine[] Read(BitmapSource input, string language, CancellationToken ct)
+    public static OcrLine[] Read(BitmapSource input, string language, CancellationToken ct) =>
+        Read(input, language, ct, null);
+
+    internal static OcrLine[] Read(BitmapSource input, string language, CancellationToken ct,
+        (int Width, int Height)? outputSize)
     {
         if (input == null)
             throw new ArgumentNullException(nameof(input));
@@ -60,7 +64,7 @@ public static class LocalOcr
             ct.ThrowIfCancellationRequested();
             var result = engine.RecognizeAsync(bitmap).AsTask(ct).GetAwaiter().GetResult();
             ct.ThrowIfCancellationRequested();
-            return MapLines(result, sourceWidth, sourceHeight, width, height, ct);
+            return MapLines(result, outputSize?.Width ?? sourceWidth, outputSize?.Height ?? sourceHeight, width, height, ct);
         }
     }
 
@@ -107,12 +111,12 @@ public static class LocalOcr
         return language == null ? null : OcrEngine.TryCreateFromLanguage(language);
     }
 
-    private static OcrLine[] MapLines(Windows.Media.Ocr.OcrResult result, int sourceWidth,
-        int sourceHeight, int width, int height, CancellationToken ct)
+    private static OcrLine[] MapLines(Windows.Media.Ocr.OcrResult result, int outputWidth,
+        int outputHeight, int width, int height, CancellationToken ct)
     {
         var lines = new List<OcrLine>();
-        double scaleX = (double)sourceWidth / width;
-        double scaleY = (double)sourceHeight / height;
+        double scaleX = (double)outputWidth / width;
+        double scaleY = (double)outputHeight / height;
         foreach (var line in result.Lines)
         {
             ct.ThrowIfCancellationRequested();
@@ -128,8 +132,8 @@ public static class LocalOcr
 
             int left = Math.Max(0, (int)Math.Floor(bounds.Left * scaleX));
             int top = Math.Max(0, (int)Math.Floor(bounds.Top * scaleY));
-            int right = Math.Min(sourceWidth, (int)Math.Ceiling(bounds.Right * scaleX));
-            int bottom = Math.Min(sourceHeight, (int)Math.Ceiling(bounds.Bottom * scaleY));
+            int right = Math.Min(outputWidth, (int)Math.Ceiling(bounds.Right * scaleX));
+            int bottom = Math.Min(outputHeight, (int)Math.Ceiling(bounds.Bottom * scaleY));
             if (right > left && bottom > top)
                 lines.Add(new OcrLine { text = line.Text, x = left, y = top, width = right - left, height = bottom - top });
         }

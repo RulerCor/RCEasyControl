@@ -74,7 +74,7 @@ internal static class DictationChecks
 
         Click(panel, "Mic");
         await Within(speech.Started.Task, "one-shot recognition start");
-        Require(!speech.Hold && speech.Hints.Contains("点击查询"), "One-shot mode or inspector hint was lost");
+        Require(!speech.Hold && speech.Hints.Length == 0, "单句听写应独立保留识别器首选");
         Require(input.IsReadOnly && Visible(panel, "SpeechSurface") && !Visible(panel, "Placeholder"),
             "Listening must show the preview and protect the editor");
         foreach (var name in LockedControls)

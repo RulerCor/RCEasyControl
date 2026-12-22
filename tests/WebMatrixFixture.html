@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>RCSTATIC-__RUN__</title>
+<style>
+  body { margin: 18px; font: 16px system-ui; color: #f0f1e9; background: #21241d; }
+  main { display: grid; gap: 9px; width: min(590px, 100%); }
+  input, select, button { font: inherit; margin-inline: 10px; }
+  #scroller { height: 76px; width: 290px; border: 1px solid #b2c276; overflow-y: scroll; }
+  #scroller p { margin: 6px; }
+  canvas { border: 1px solid #b2c276; }
+</style>
+<main>
+  <button id="button" type="button">Explore</button>
+  <label>夹具文本输入<input id="text" type="text" autocomplete="off" value="起始文字"></label>
+  <label>夹具选择列表<select id="list" size="2"><option selected>列表甲</option><option>列表乙</option></select></label>
+  <label>夹具下拉菜单<select id="combo"><option selected>下拉甲</option><option>下拉乙</option></select></label>
+  <label><input type="checkbox" id="check">夹具复选框</label>
+  <div id="scroller" role="region" tabindex="0" aria-label="夹具纵向滚动区域">
+    <p>第 1 行</p><p>第 2 行</p><p>第 3 行</p><p>第 4 行</p>
+    <p>第 5 行</p><p>第 6 行</p><p>第 7 行</p><p>第 8 行</p>
+  </div>
+  <canvas id="canvas" width="230" height="64" role="img" aria-label="夹具自绘画布"></canvas>
+  <canvas id="accessible-canvas" width="230" height="46" role="button" tabindex="0" aria-label="夹具可访问画布"></canvas>
+</main>
+<script>
+  'use strict';
+  const key = '__RUN__';
+  const mode = '__CASE__';
+  if (!/^[a-f0-9]{32}$/.test(key)) throw new Error('夹具标识无效');
+
+  const button = document.getElementById('button');
+  const text = document.getElementById('text');
+  const list = document.getElementById('list');
+  const combo = document.getElementById('combo');
+  const check = document.getElementById('check');
+  const scroller = document.getElementById('scroller');
+  const canvas = document.getElementById('canvas');
+  const accessibleCanvas = document.getElementById('accessible-canvas');
+  const stats = { clicks: 0, hits: 0, accessibleHits: 0, focus: 0, blur: 0, focusIn: 0, pointer: 0, keys: 0 };
+  let password;
+
+  function addPassword() {
+    const label = document.createElement('label');
+    label.id = 'password-label';
+    label.inert = mode === 'pending-password';
+    label.append('夹具密码');
+    password = document.createElement('input');
+    password.type = 'password';
+    password.autocomplete = 'off';
+    password.value = 'synthetic-placeholder';
+    label.append(password);
+    document.querySelector('main').append(label);
+    receipt();
+  }
+
+  if (mode === 'password') addPassword();
+  if (['late-password', 'pre-password', 'pending-password'].includes(mode)) {
+    const reveal = document.createElement('button');
+    reveal.type = 'button';
+    reveal.textContent = '夹具显示密码';
+    reveal.addEventListener('click', addPassword, { once: true });
+    document.querySelector('main').append(reveal);
+  }
+  if (mode === 'pending-password') {
+    const expose = document.createElement('button');
+    expose.type = 'button';
+    expose.textContent = '夹具将密码纳入辅助功能';
+    expose.addEventListener('click', () => {
+      document.getElementById('password-label').inert = false;
+      receipt();
+    });
+    document.querySelector('main').append(expose);
+  }
+
+  function draw(surface, hits, color) {
+    const ctx = surface.getContext('2d');
+    ctx.fillStyle = hits % 2 ? '#aece58' : color;
+    ctx.fillRect(0, 0, surface.width, surface.height);
+    ctx.fillStyle = '#fff';
+    ctx.font = '16px system-ui';
+    ctx.fillText('画布点击 ' + hits, 12, 29);
+  }
+
+  function receipt() {
+    const scroll = Math.round(100 * scroller.scrollTop / (scroller.scrollHeight - scroller.clientHeight));
+    const fields = [stats.clicks, text.value === '受控测试文字 42' ? 1 : text.value === '起始文字' ? 0 : 2,
+      list.selectedIndex, combo.selectedIndex, Number(combo.matches(':open')), Number(check.checked), scroll, stats.hits, stats.accessibleHits,
+      Number(Boolean(password)), Number(password?.getClientRects().length > 0),
+      Number(!password || password.value === 'synthetic-placeholder'),
+      Number(document.hasFocus()), stats.focus, stats.blur, stats.focusIn, stats.pointer, stats.keys];
+    const title = 'RCWEB-' + key + '-' + fields.join('.');
+    if (document.title !== title) document.title = title;
+  }
+
+  button.addEventListener('click', () => { stats.clicks++; receipt(); });
+  canvas.addEventListener('click', () => { draw(canvas, ++stats.hits, '#49542e'); receipt(); });
+  accessibleCanvas.addEventListener('click', () => { draw(accessibleCanvas, ++stats.accessibleHits, '#716728'); receipt(); });
+  accessibleCanvas.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      accessibleCanvas.click();
+    }
+  });
+  for (const name of ['input', 'change', 'scroll']) document.addEventListener(name, receipt, true);
+  window.addEventListener('focus', () => { stats.focus++; receipt(); });
+  window.addEventListener('blur', () => { stats.blur++; receipt(); });
+  document.addEventListener('focusin', () => { stats.focusIn++; receipt(); });
+  document.addEventListener('pointerdown', () => { stats.pointer++; receipt(); }, true);
+  document.addEventListener('keydown', () => { stats.keys++; receipt(); }, true);
+  draw(canvas, 0, '#49542e');
+  draw(accessibleCanvas, 0, '#716728');
+  receipt();
+  setInterval(receipt, 300);
+</script>
+</html>

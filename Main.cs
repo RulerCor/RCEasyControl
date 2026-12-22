@@ -8,8 +8,8 @@ using System.Runtime.InteropServices;
 [assembly: System.Reflection.AssemblyTitle("RCEasyControl")]
 [assembly: System.Reflection.AssemblyProduct("RCEasyControl")]
 [assembly: System.Reflection.AssemblyCompany("RulerCor")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
 
 static class Entry
 {
@@ -22,6 +22,15 @@ static class Entry
         SetDefaultDllDirectories(0x00000800 | 0x00000200);
         if (args.Length == 1 && args[0] == "--streaming-worker")
             return StreamingWorker.Run(VoicePack.DirectoryPath);
+        try
+        {
+            return Run(args);
+        }
+        finally { GraphicsBridge.Shutdown(); }
+    }
+
+    static int Run(string[] args)
+    {
         Native.SetProcessDpiAwarenessContext(new IntPtr(-4));
         if (args.Length == 1 && args[0] == "--practice")
         {
@@ -37,12 +46,13 @@ static class Entry
         if (args.Length != 0)
             return 2;
         var app = new Application();
+        using var tray = PanelUI.InstallTray(app);
         var panel = new PanelUI(false);
         app.MainWindow = panel.W;
         app.DispatcherUnhandledException += (s, e) =>
         {
             e.Handled = true;
-            panel.Recover("界面操作未完成，请检查窗口后再试。");
+            (tray?.Primary as PanelUI ?? panel).Recover("界面操作未完成，请检查窗口后再试。");
         };
         return app.Run(panel.W);
     }

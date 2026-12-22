@@ -176,7 +176,7 @@ internal static class VoiceSources
                 }
                 catch (OperationCanceledException) when (online && !cancel.IsCancellationRequested && deadline.IsCancellationRequested)
                 {
-                    throw new IOException("下载语音归档超时。请重试或导入本地归档。");
+                    throw new DownloadUnavailableException("下载语音归档超时。请重试或导入本地归档。");
                 }
             }
             cancel.ThrowIfCancellationRequested();
@@ -463,9 +463,9 @@ internal static class VoiceSources
     {
     }
 
-    private sealed class DownloadUnavailableException : IOException
+    internal sealed class DownloadUnavailableException : IOException
     {
-        internal DownloadUnavailableException() : base("无法从 GitHub 完整下载语音归档。") { }
+        internal DownloadUnavailableException(string message = "无法从 GitHub 完整下载语音归档。") : base(message) { }
     }
 
     private sealed class DownloadOutput : IDisposable

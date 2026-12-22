@@ -472,13 +472,17 @@ sealed partial class PanelUI
                 else
                     Report("语音包校验失败。请核验本机包，或重新选择完整的官方原包或语音 ZIP。");
             }
+            catch (Exception error) when (error is HttpRequestException || error is VoiceSources.DownloadUnavailableException)
+            {
+                if (advanced != null)
+                    advanced.IsExpanded = true;
+                Report(repairExisting
+                    ? "无法从 GitHub 下载增强语音。请重试，或点「备份并离线替换」。"
+                    : "无法从 GitHub 下载增强语音。请重试，或点「离线导入」。");
+            }
             catch (IOException error) when (VoicePack.IsBusy(error))
             {
                 Report("文件正在被占用。关闭正在使用它的程序后再试。");
-            }
-            catch (HttpRequestException)
-            {
-                Report("无法从 GitHub 下载语音包。可重试或离线导入。");
             }
             catch (IOException error) when (repairExisting)
             {

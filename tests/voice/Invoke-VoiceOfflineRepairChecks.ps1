@@ -24,6 +24,7 @@ $exe = Join-Path $build 'VoiceOfflineRepairChecks.exe'
 $files = @(
     (Join-Path $source 'VoicePack.cs')
     (Join-Path $source 'VoiceSources.cs')
+    (Join-Path $source 'UpdateFeed.cs')
     (Join-Path $PSScriptRoot 'VoiceOfflineRepairChecks.cs')
 )
 

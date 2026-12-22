@@ -442,7 +442,7 @@ internal static class VoiceSourcesChecks
 
         using (var unavailable = Script((_, __) => new HttpResponseMessage((HttpStatusCode)429)))
         {
-            Expect<IOException>(() => Run(null, "unavailable", null, unavailable));
+            Expect<VoiceSources.DownloadUnavailableException>(() => Run(null, "unavailable", null, unavailable), "完整下载");
             Require(unavailable.Calls == 6, "Transient failure exceeded its retry limit.");
         }
     }

@@ -1,10 +1,10 @@
 # RCG API（RC Graphics API）
 
-RCG API 是 RCEasyControl 的可选 Windows x64 单窗口采集 ABI，由另行提供的 `RCEasyControl.Graphics.dll` 实现。RCEasyControl 标准版及其 `RCEasyControl.Capture.dll` 可独立构建和运行，通过 Windows Graphics Capture 和 Direct3D 11 采集。[构建标准版](build.md)
+RCG API 是 RCEasyControl 在 Windows x64 上读取单个窗口画面的接口。正式安装版和便携版都带有实现这个接口的 `RCEasyControl.Graphics.dll`。公开源码可以独立构建主程序和 `RCEasyControl.Capture.dll`，通过 Windows Graphics Capture 和 Direct3D 11 采集。[从源码构建](build.md)
 
 ## 独立 SDK 快速开始
 
-保留源码根目录下的文件结构。`FrameApi.h` 定义 ABI，`examples/RcgWindow.cpp` 和 `examples/test-rcg.ps1` 是原生验证示例，`tests/PrivateRun.cs` 用于默认的隔离桌面和离线测试。示例还需要 Windows 10 2004 或更新版本的 x64 系统、PowerShell 7、VS 2022 或 Build Tools 2022 的 x64 MSVC 与 Windows SDK。隔离桌面启动器另需 Roslyn 和 .NET Framework 4.8。取用或分发 SDK 文件和图形 DLL 时，分别向各自的提供方确认适用条款。[接口头文件](../FrameApi.h) · [C++ 示例](../examples/RcgWindow.cpp) · [脚本](../examples/test-rcg.ps1)
+保留源码根目录下的文件结构。`FrameApi.h` 定义 ABI，`examples/RcgWindow.cpp` 和 `examples/test-rcg.ps1` 是原生验证示例，`tests/PrivateRun.cs` 用于默认的隔离桌面和离线测试。示例还需要 Windows 10 2004 或更新版本的 x64 系统、PowerShell 7、VS 2022 或 Build Tools 2022 的 x64 MSVC 与 Windows SDK。隔离桌面启动器另需 Roslyn 和 .NET Framework 4.8。SDK 的接口头文件与示例按 MITNC 非商业许可公开，RCG 加速引擎单独以闭源二进制分发。[接口头文件](../FrameApi.h) · [C++ 示例](../examples/RcgWindow.cpp) · [脚本](../examples/test-rcg.ps1)
 
 从可信发行渠道分别获取图形 DLL 和对应的 SHA-256 清单。在 SDK 根目录运行以下命令。省略 `-GraphicsDll` 时使用 `bin/RCEasyControl.Graphics.dll`。脚本校验摘要后以只读共享方式持有文件句柄，直到子进程退出。在已校验来源的主程序源码包中，默认摘要来自 `GraphicsBridge.cs`。独立 SDK 的默认摘要来自随包的 `graphics.sha256`。你也可通过 `-ExpectedSha256` 指定单独核实的摘要。
 
@@ -22,7 +22,7 @@ $trustedSha256 = Read-Host '输入可信发行清单上的 SHA-256'
 
 `-BuildOnly` 仅编译 C++ 示例。`-Offline` 通过隔离桌面启动器运行纯内存检查，验证行距、跨度和裁切原点。两种模式均无需图形 DLL。产物位于 `bin/rcg-sdk/`。
 
-### RCEasyControl 1.2.0 的默认选择
+### RCEasyControl 1.3.0 的默认选择
 
 应用从应用目录查找 `RCEasyControl.Graphics.dll`，使用应用构建固定的摘要及其加载门槛，包括文件大小、导出、能力和采集尺寸。应用的可用路线还受内部适配策略约束。省略图形 DLL 或启动前设置 `RCEASYCONTROL_CAPTURE=standard` 可使用标准路径。装入 DLL 后应检查应用实际采用的路线，应用加载失败时可回落到标准采集。
 

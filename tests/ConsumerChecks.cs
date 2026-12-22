@@ -85,6 +85,7 @@ static class ConsumerChecks
     {
         [nameof(OnboardingAndProviderSettings)] = OnboardingAndProviderSettings,
         [nameof(CustomHttpModelSettings)] = CustomHttpModelSettings,
+        [nameof(FailedModelWrite)] = FailedModelWrite,
         [nameof(ProviderSettings)] = ProviderSettings,
         [nameof(RememberModelWithoutKey)] = RememberModelWithoutKey,
         [nameof(SavedModelSwitching)] = SavedModelSwitching,
@@ -387,6 +388,78 @@ static class ConsumerChecks
         h.ModelServer.Done(0);
     }
 
+    static async Task FailedModelWrite(Harness h)
+    {
+        var panel = await h.Open();
+        SelectProvider(panel, "custom");
+        const string url = "http://192.0.2.42:8326/v1";
+        const string name = "aggregate/provider-v4-1-flash-instruct";
+        Id<TextBox>(panel, "ServiceUrl").Text = url;
+        Id<PasswordBox>(panel, "ApiKey").Password = Key;
+        panel.DiscoverModels = (options, ct) => Task.FromResult(new[] { "alternate", name });
+        Click(Id<Button>(panel, "Discover"));
+        await h.Wait(() => Named<Button>(panel,"Accept").IsEnabled, "模拟的列表请求没有返回");
+        var models = Id<ComboBox>(panel, "ModelPreset");
+        SelectPreset(models, name);
+        models.IsDropDownOpen = false;
+        var retention = Id<ComboBox>(panel, "Retention");
+        if (!retention.IsVisible) Click(Id<Button>(panel,"SetupOptions"));
+        retention.SelectedIndex = 2;
+        Id<CheckBox>(panel,"ModelSystemProxy").IsChecked = true;
+        Click(Id<Button>(panel,"SetupOptions"));
+        Directory.CreateDirectory(h.Profile);
+        string primary = Path.Combine(h.Profile, "preferences.bin");
+        string oldTemp = primary + ".tmp";
+        File.WriteAllText(oldTemp, "abandoned");
+        using (File.Open(oldTemp, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Click(panel, "Accept");
+            Check(!Sheet(panel) && File.Exists(primary), "遗留的临时文件阻止新设置写入");
+        }
+        Check(File.ReadAllText(oldTemp) == "abandoned", "不应修改其他实例的旧暂存文件");
+        var saved = h.Store.Load(out bool failed);
+        Check(!failed && saved.Model == name && saved.Key == Key && saved.Options().UseSystemProxy,
+            "从列表选择的长模型名、密钥或代理未保存");
+        var original = File.ReadAllBytes(primary);
+        Click(panel, "ModelChoice");
+        Click(panel, "Accept");
+        Id<PasswordBox>(panel, "ApiKey").Password = SeparateKey;
+        Id<CheckBox>(panel,"ModelSystemProxy").IsChecked = false;
+        using (File.Open(primary, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Click(panel, "Accept");
+            Check(Sheet(panel) && SheetText(panel).Contains("占用") && !SheetText(panel).Contains(SeparateKey),
+                "占用时应留在表单，解释实际原因且不回显凭证");
+            var details = Id<Expander>(panel, "ErrorTrace");
+            Check(details.IsVisible, "保存失败后应能直接查看日志");
+            details.IsExpanded = true;
+            panel.W.UpdateLayout();
+            var log = Id<TextBox>(panel, "TracePreview").Text;
+            Check(log.Contains("[ReadPrimary]") && log.Contains("0x80070020") &&
+                log.Contains("[Encrypt]") && !log.Contains(SeparateKey) && !log.Contains(Key) &&
+                !log.Contains("192.0.2") && !log.Contains(name) && !log.Contains(h.Profile),
+                "日志须准确区分加密、保存占用并避免敏感内容");
+            Check(Id<Button>(panel, "TraceExport").IsEnabled && Id<Button>(panel, "TraceCopy").IsEnabled,
+                "错误日志需要支持复制和导出");
+            details.IsExpanded = false;
+            var once = Id<Button>(panel, "UseWithoutSaving");
+            Available(once);
+            Click(once);
+            Check(!Sheet(panel), "仅本次使用又访问了占用中的文件");
+        }
+        var current = (Preferences)typeof(PanelUI).GetField("prefs", Private).GetValue(panel);
+        Check(!current.SaveModel && !current.Remember && current.Model == name && current.Key == SeparateKey &&
+            !current.Options().UseSystemProxy && current.Choices().Single().Key == Key &&
+            File.ReadAllBytes(primary).SequenceEqual(original), "临时选择改写了旧密钥或复用了旧路由");
+        var other = current.Copy();
+        other.Pace = 1;
+        h.Store.Save(other);
+        var after = h.Store.Load(out failed);
+        Check(!failed && after.Model == name && after.Key == Key && after.Options().UseSystemProxy && after.Pace == 1,
+            "无关设置持久化了临时密钥或路由");
+        h.ModelServer.Done(0);
+    }
+
     static async Task CustomHttpModelSettings(Harness h)
     {
         const string address = "http://192.0.2.42:8326/v1";
@@ -595,7 +668,7 @@ static class ConsumerChecks
         EditSaved(3);
         Check(Id<PasswordBox>(panel, "ApiKey").Password == Key, "重开表单未恢复当前模型的密钥。");
         Click(panel, "Decline");
-        OpenSaved(3);
+        CheckSavedModelRows(panel, 3);
         Choose(0, openAi, sol, Key, "fast");
 
         EditSaved(3);
@@ -660,6 +733,8 @@ static class ConsumerChecks
         Check(missingKey.Password.Length == 0, "未保存密钥的云模型复用了其他条目的密钥。");
         Available(Named<Button>(panel, "Decline"));
         CheckModelTextPrivacy(panel);
+        Click(panel, "Decline");
+        CheckSavedModelRows(panel, 5);
         Click(panel, "Decline");
         DraftReturned();
 
@@ -1092,6 +1167,9 @@ static class ConsumerChecks
         Click(panel, "Settings");
         Click(Id<Button>(panel, "VoiceOptions"));
         var advanced = Id<Expander>(panel, "PreferenceVoiceDetails");
+        var route = Id<ComboBox>(panel,"PreferenceAudioRoute");
+        Check(route.IsVisible && route.SelectedIndex == 0, "语音去向应自动匹配当前服务");
+        route.SelectedIndex = 1;
         Check(!advanced.IsExpanded, "请求上限应放在默认折叠的语音高级设置。");
         advanced.IsExpanded = true;
         var budget = Id<ComboBox>(panel, "ListeningBudget");
@@ -1101,7 +1179,7 @@ static class ConsumerChecks
         budget.SelectedIndex = 2;
         Click(panel, "Accept");
         var saved = h.Store.Load(out bool failed);
-        Check(!failed && saved.ListeningBudget == 50, "语音请求上限未写入临时设置。");
+        Check(!failed && saved.LocalSpeechOnly && saved.ListeningBudget == 50, "语音请求上限未写入临时设置。");
 
         var recognition = new SyntheticRecognition();
         int inputOpens = 0;

@@ -12,7 +12,7 @@ sealed class VisualPointer : Canvas
     const double ArrowLength = 13, TipGap = 17;
 
     internal static void Add(Canvas canvas, Rect image, BitmapSource bitmap, PointAction action,
-        bool review, bool animate, Brush ink, Brush paper, Brush signal)
+        bool review, bool animate)
     {
         string verb;
         switch (action.op)
@@ -44,13 +44,14 @@ sealed class VisualPointer : Canvas
         var layer = new VisualPointer { IsHitTestVisible = false, Clip = new RectangleGeometry(image) };
         // 圆环、中心点、拖动路径和用户标注都绘制在指引之上。
         SetZIndex(layer, -1);
-        layer.DrawArrow(image, start, end, animate && review && drag, ink, paper);
-        layer.DrawLabel(image, start, end, (review ? "待确认 · " : "预览 · ") + verb, ink, paper, signal);
+        string accent = review ? "Success" : "Signal";
+        layer.DrawArrow(image, start, end, animate && review && drag, accent);
+        layer.DrawLabel(image, start, end, (review ? "待确认 · " : "预览 · ") + verb, accent);
         if (layer.Children.Count > 0)
             canvas.Children.Add(layer);
     }
 
-    void DrawArrow(Rect image, Point start, Point end, bool animate, Brush ink, Brush paper)
+    void DrawArrow(Rect image, Point start, Point end, bool animate, string accent)
     {
         var travel = end - start;
         double travelRoom = travel.Length - 2 * TipGap - ArrowLength;
@@ -67,7 +68,9 @@ sealed class VisualPointer : Canvas
             if (!Fits(image, points))
                 return;
         }
-        var arrow = new Polygon { Points = points, Fill = paper, Stroke = ink, StrokeThickness = 1.5, StrokeLineJoin = PenLineJoin.Round };
+        var arrow = new Polygon { Points = points, StrokeThickness = 2, StrokeLineJoin = PenLineJoin.Bevel };
+        arrow.SetResourceReference(Shape.FillProperty, accent);
+        arrow.SetResourceReference(Shape.StrokeProperty, "Paper");
         Children.Add(arrow);
         if (animate && approach >= 10)
         {
@@ -86,7 +89,7 @@ sealed class VisualPointer : Canvas
         var normal = new Vector(-towards.Y, towards.X);
         var tip = end - towards * TipGap;
         var tail = tip - towards * ArrowLength;
-        return new PointCollection { tip, tail + normal * 5, tip - towards * 9, tail - normal * 5 };
+        return new PointCollection { tip, tail + normal * 6, tip - towards * 9, tail - normal * 6 };
     }
 
     static bool Fits(Rect image, PointCollection points)
@@ -98,16 +101,18 @@ sealed class VisualPointer : Canvas
         return true;
     }
 
-    void DrawLabel(Rect image, Point start, Point end, string caption, Brush ink, Brush paper, Brush signal)
+    void DrawLabel(Rect image, Point start, Point end, string caption, string accent)
     {
+        var text = new TextBlock { Text = caption, FontSize = 16, FontWeight = FontWeights.SemiBold };
+        text.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         var badge = new Border
         {
-            Background = ink,
-            BorderBrush = signal,
-            BorderThickness = new Thickness(3, 0, 0, 0),
-            Padding = new Thickness(7, 4, 8, 4),
-            Child = new TextBlock { Text = caption, Foreground = paper, FontSize = 13, FontWeight = FontWeights.SemiBold }
+            BorderThickness = new Thickness(3, 1, 1, 1),
+            Padding = new Thickness(10, 5, 14, 5),
+            Child = text
         };
+        badge.SetResourceReference(Border.BackgroundProperty, "Paper");
+        badge.SetResourceReference(Border.BorderBrushProperty, accent);
         badge.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var size = badge.DesiredSize;
         image.Inflate(-6, -6);
@@ -145,8 +150,7 @@ sealed partial class PanelUI
         {
             Header = VisualPointer.OptionLabel,
             IsCheckable = true,
-            IsChecked = showVisualPointer,
-            Padding = new Thickness(8, 5, 16, 5)
+            IsChecked = showVisualPointer
         };
         option.Click += (s, e) =>
         {
@@ -160,7 +164,8 @@ sealed partial class PanelUI
 
     void AddReviewPreview(Review review)
     {
-        var viewport = new Grid { Height = 198, Background = ColorOf("Muted"), ClipToBounds = true };
+        var viewport = new Grid { Height = 198, ClipToBounds = true };
+        viewport.SetResourceReference(Panel.BackgroundProperty, "Muted");
         var img = new Image { Source = review.Snapshot.View.image, Stretch = Stretch.Uniform };
         var marks = new Canvas { IsHitTestVisible = false };
         viewport.Children.Add(img);

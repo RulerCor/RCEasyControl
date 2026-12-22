@@ -16,14 +16,15 @@ sealed partial class PanelUI
 
     void OpenVoiceChoices()
     {
-        ComboBox speech = null, budget = null;
+        ComboBox speech = null, budget = null, audio = null;
         CheckBox global = null;
-        Action<Preferences> applyVoice = null;
         if (!BeginPreferenceChoices("听写与语音", updated =>
         {
             updated.Voice = SelectedPreferenceLanguage(speech);
-            updated.ListeningBudget = Preferences.ListeningBudgets[Math.Max(0, budget.SelectedIndex)];
-            applyVoice(updated);
+            if (audio.SelectedIndex >= 0)
+                updated.LocalSpeechOnly = audio.SelectedIndex == 1;
+            if (budget.SelectedIndex >= 0)
+                updated.ListeningBudget = Preferences.ListeningBudgets[budget.SelectedIndex];
         }, updated =>
         {
             bool enable = global.IsChecked == true;
@@ -49,21 +50,41 @@ sealed partial class PanelUI
         string[] languages;
         try { languages = PilotVoice.Languages(); }
         catch { languages = Array.Empty<string>(); }
-        bool installed = VoicePack.Present;
+        bool installed = voicePackCheck?.Invoke() ?? VoicePack.Present;
         if (installed)
             languages = languages.Concat(new[] { StreamingVoice.Language }).ToArray();
 
+        var route = SpeechRoute.Select(prefs.Options(), false);
+        audio = ConsumerCombo(Body, "说话时的音频", "PreferenceAudioRoute",
+            new[] { route == null ? "自动（当前在本机转写）" : "自动（" + route.Label + "）",
+                "仅在本机转写" }, prefs.LocalSpeechOnly ? 1 : 0);
+        var routeNotice = ConsumerText("");
+        routeNotice.Margin = new Thickness(0,6,0,6);
+        void ExplainAudio()
+        {
+            routeNotice.Text = audio.SelectedIndex == 1 || route == null ?
+                "音频留在本机。转写文字可交给所选模型。" :
+                "音频发给 " + route.Label + "，可能计费。连接失败时改用本机转写。";
+        }
+        audio.SelectionChanged += (s,e) => ExplainAudio();
+        ExplainAudio();
+        Body.Children.Add(routeNotice);
         var advanced = ConsumerDetails(null, "更多语音设置", "PreferenceVoiceDetails", out var details);
         speech = ConsumerLanguage(details, "本机听写语言", "PreferenceVoiceLanguage", prefs.Voice, languages,
             AutomaticVoiceLabel);
-        applyVoice = VoiceOptions(speech, installed, advanced);
-        budget = ConsumerCombo(details, "每次持续对话的模型请求", "ListeningBudget",
+        VoiceOptions(speech, installed, advanced);
+        budget = ConsumerCombo(details, "每次对话的模型请求上限", "ListeningBudget",
             Preferences.ListeningBudgets.Select(n => n == 0 ? "不限次数" : n + " 次").ToArray(),
             Math.Max(0, Array.IndexOf(Preferences.ListeningBudgets, prefs.ListeningBudget)));
-        budget.ToolTip = "按语句判断和任务规划累计，达到上限后自动结束本次对话。";
+        budget.ToolTip = "判断语句和规划任务都计入。达到上限后结束本次对话。";
 
         global = ConsumerCheck(details, "在其他应用中按住 Ctrl + Alt + 空格说话", "PreferenceGlobalVoice", globalVoice);
-        details.Children.Add(ConsumerText("关闭当前任务窗口时，快捷键失效。听写只生成草稿。"));
+        var shortcutNotice = ConsumerText("生成听写草稿。关闭任务窗口后，快捷键失效。");
+        void ExplainShortcut() => shortcutNotice.Visibility = global.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        global.Checked += (s, e) => ExplainShortcut();
+        global.Unchecked += (s, e) => ExplainShortcut();
+        ExplainShortcut();
+        details.Children.Add(shortcutNotice);
         Body.Children.Add(advanced);
     }
 
@@ -92,8 +113,9 @@ sealed partial class PanelUI
         var keyboard = ConsumerGroup(Body);
         shortcut = ConsumerShortcut(keyboard, out route);
 
-        pace = ConsumerCombo(Body, "动作速度", "PreferencePace", Paces, prefs.Pace);
         ConsumerDetails(Body, "更多操作设置", "PreferenceControlDetails", out var details);
+        pace = ConsumerCombo(details, "动作速度", "PreferencePace", Paces, prefs.Pace);
+        pace.ToolTip = "调整操作节奏。模型速度可以在模型页单独设置。";
         rounds = ConsumerSlider(details, "最多规划轮数", "PreferenceRounds", 1, 32, prefs.Rounds, " 轮", 4);
         string[] languages;
         try { languages = LocalOcr.Languages(); }
@@ -258,6 +280,7 @@ sealed partial class PanelUI
         void StopRecording(string message)
         {
             recordingKey = false;
+            stopShortcutCapture = null;
             record.Content = "录制组合键";
             SetConsumerFeedback(feedback, message);
         }
@@ -271,6 +294,7 @@ sealed partial class PanelUI
             if (!record.IsKeyboardFocusWithin && !record.Focus())
                 return;
             recordingKey = true;
+            stopShortcutCapture = () => StopRecording("");
             record.Content = "停止录制";
             SetConsumerFeedback(feedback, "按住 Ctrl、Alt、Shift 或 Windows 键，再按另一个键。");
         };
@@ -346,7 +370,7 @@ sealed partial class PanelUI
         int selected = Array.IndexOf(values, prefs.Directions ?? "");
         var choices = ConsumerCombo(parent, "任务偏好", "PreferenceDirections",
             new[] { "默认", "保留原文档", "保留原排版", "自定义" }, selected < 0 ? values.Length : selected);
-        var note = ConsumerText("同意模型任务后才会发送这项偏好。请勿填写密钥或隐私信息。");
+        var note = ConsumerText("任务偏好会随要求发给模型。请勿填写密钥或隐私信息。");
         note.Margin = new Thickness(0, 8, 0, 8);
         parent.Children.Add(note);
         var custom = new TextBox

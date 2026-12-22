@@ -2,12 +2,64 @@ using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 
 internal enum VoiceModelState
 {
     Cold, Warming, Ready, Failed, Installing
+}
+
+internal enum VoiceMemoryPressure { Normal, Constrained, Critical }
+
+internal static class VoiceMemory
+{
+    private const ulong MiB = 1024 * 1024;
+    internal const int CheckIntervalMs = 10000;
+
+    internal static VoiceMemoryPressure Pressure(ulong availablePhysical, ulong availableCommit, uint load)
+    {
+        if (availablePhysical < 512 * MiB || availableCommit < 512 * MiB)
+            return VoiceMemoryPressure.Critical;
+        if (availablePhysical < 2048 * MiB || availableCommit < 1024 * MiB || load >= 90)
+            return VoiceMemoryPressure.Constrained;
+        return VoiceMemoryPressure.Normal;
+    }
+
+    internal static int IdleSeconds(bool foreground, bool conversation, bool frequent, VoiceMemoryPressure pressure)
+    {
+        if (conversation)
+            return Timeout.Infinite;
+        if (!foreground || pressure == VoiceMemoryPressure.Critical)
+            return 0;
+        if (pressure == VoiceMemoryPressure.Constrained)
+            return 12;
+        return frequent ? 180 : 45;
+    }
+
+    internal static bool Frequent(long previous, long latest, long idleStarted) => previous != 0 &&
+        latest - previous <= 120L * Stopwatch.Frequency && idleStarted - latest <= 120L * Stopwatch.Frequency;
+
+    internal static VoiceMemoryPressure Read()
+    {
+        var status = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
+        return GlobalMemoryStatusEx(ref status)
+            ? Pressure(status.AvailablePhysical, status.AvailableCommit, status.Load)
+            : VoiceMemoryPressure.Constrained;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryStatus
+    {
+        internal uint Length, Load;
+        internal ulong TotalPhysical, AvailablePhysical, CommitLimit, AvailableCommit;
+        internal ulong TotalVirtual, AvailableVirtual, Reserved;
+    }
+
+    [DllImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GlobalMemoryStatusEx(ref MemoryStatus status);
 }
 
 // Shared by local task panels. One live dictation uses the recognizer at a time.
@@ -24,6 +76,10 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
     }
     internal const string Language = "中英混合 · 本机增强";
     internal const int DefaultRetentionSeconds = 60;
+    // Opt-in handshake keeps the existing worker protocol usable for final-only dictation.
+    internal const string HypothesesProtocol = "RCEASYCONTROL_STREAMING_HYPOTHESES_PROTOCOL";
+    internal const int HypothesesSignature = 0x52435632;
+    internal const int BeginContinuousWithHypotheses = -4;
     private const string EngineError = "增强语音未能正常运行。请检查语音包，或在设置中改用 Windows 听写。";
     private readonly object gate = new object();
     private readonly Func<PilotVoice.HoldAudioInput> open;
@@ -41,6 +97,8 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
     internal static bool Ready => ModelState == VoiceModelState.Ready;
     internal static event Action ModelStateChanged;
     internal static Task WarmAsync() => Pool.WarmAsync();
+    internal static void SetAutomaticWarmth(bool foreground, bool conversation) => Pool.SetAutomaticWarmth(foreground, conversation);
+    // Kept for diagnostic and regression callers. Saved preferences no longer select this policy.
     internal static void SetRetention(int seconds) => Pool.SetRetention(seconds);
     internal static Task<IDisposable> HoldForInstallAsync(CancellationToken token) => Pool.HoldForInstallAsync(token);
     internal static void Release() => _ = Pool.ReleaseAsync();
@@ -69,6 +127,7 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
             {
                 input = open();
                 input.Meter = Meter;
+                input.TapPcm = segment != null;
                 if (!canStart() || !Pool.IsCurrent(generation))
                     return false;
                 input.Start();
@@ -120,13 +179,15 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
         }
     }
 
-    // At most 128 s of PCM, including the release tail. Each block is at most 5120 bytes.
+    // Bound the backlog to 128 s of PCM. A healthy continuous session can run longer.
     private async Task RunAsync(bool hold, Action<string> partial, Action<string> segment,
         Action<string, Exception> completed, int generation)
     {
         Exception failure = null;
         string final = "";
         var token = stop.Token;
+        var preview = segment != null && Meter?.Hypothesis != null
+            ? new PilotVoice.HypothesisPreview(Meter) : null;
         using (var queue = new BlockingCollection<byte[]>(800))
         {
             var producer = Task.Factory.StartNew(() =>
@@ -154,11 +215,11 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             try
             {
-                await Task.Run(() => Pool.Use(generation, worker =>
+                await Task.Run(() => Pool.Use(generation, (worker, readToken) =>
                 {
-                    worker.Begin(segment != null);
+                    worker.Begin(segment != null, preview != null);
                     string last = "";
-                    foreach (var block in queue.GetConsumingEnumerable(token))
+                    foreach (var block in queue.GetConsumingEnumerable(readToken))
                     {
                         token.ThrowIfCancellationRequested();
                         bool endpoint;
@@ -168,8 +229,14 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                             throw new OperationCanceledException();
                         if (segment != null)
                         {
-                            if (endpoint && next.Length != 0)
-                                segment(next);
+                            if (endpoint)
+                            {
+                                preview?.Reset();
+                                if (next.Length != 0)
+                                    segment(next);
+                            }
+                            else
+                                preview?.Publish(next);
                             continue;
                         }
                         if (next != last)
@@ -186,8 +253,12 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                     token.ThrowIfCancellationRequested();
                     if (!Pool.IsCurrent(generation))
                         throw new OperationCanceledException();
-                    if (segment != null && final.Length != 0)
-                        segment(final);
+                    if (segment != null)
+                    {
+                        preview?.Reset();
+                        if (final.Length != 0)
+                            segment(final);
+                    }
                 }, token, segment != null)).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { }
@@ -199,7 +270,7 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                     finished = true;
                     try
                     {
-                        input?.Abort();
+                        AbortInput();
                     }
                     catch (Exception error) { failure = PilotVoice.AudioError(error); }
                 }
@@ -209,6 +280,7 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception error) { failure = PilotVoice.AudioError(error); }
+                preview?.Reset();
                 lock (gate)
                 {
                     try
@@ -226,6 +298,14 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
         completed(cancelled ? "" : final, cancelled ? null : failure);
     }
 
+    private void AbortInput()
+    {
+        if (input == null)
+            return;
+        input.TapPcm = false;
+        input.Abort();
+    }
+
     public void Finish()
     {
         lock (gate)
@@ -236,19 +316,23 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
             input.Finish();
         }
     }
-    public void Cancel()
+    public void Cancel() => Cancel(null);
+
+    private void Cancel(Task reservationReleased)
     {
         lock (gate)
         {
+            if (reservationReleased?.IsCompleted == true)
+                return;
             if (started && input == null)
                 return;
             if (disposed && !started)
                 return;
             try
             {
-                input?.Abort();
+                stop.Cancel();
             }
-            finally { stop.Cancel(); }
+            finally { AbortInput(); }
         }
     }
 
@@ -271,9 +355,9 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
             {
                 try
                 {
-                    input.Abort();
+                    stop.Cancel();
                 }
-                finally { stop.Cancel(); }
+                finally { AbortInput(); }
             }
         }
     }
@@ -284,11 +368,13 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
         private static readonly SemaphoreSlim serial = new SemaphoreSlim(1, 1);
         private static Worker shared;
         private static StreamingVoice listener;
+        private static TaskCompletionSource<bool> listenerReleased;
         private static Task warm;
         private static int generation, workerGeneration, warmGeneration;
-        private static int retentionSeconds = DefaultRetentionSeconds;
+        private static int fixedRetentionSeconds = DefaultRetentionSeconds;
+        private static bool automatic, foreground, conversation;
         private static bool installing, shuttingDown;
-        private static long idleSince;
+        private static long idleSince, previousCapture, latestCapture, lastPreloadFailure;
         private static VoiceModelState state;
         private static readonly Timer idle = new Timer(_ => Expire(), null, Timeout.Infinite, Timeout.Infinite);
 
@@ -312,6 +398,8 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                 if (listener != null)
                     throw new InvalidOperationException("另一个会话正在听写或释放麦克风。");
                 listener = owner;
+                listenerReleased = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                idle.Change(Timeout.Infinite, Timeout.Infinite);
                 return generation;
             }
         }
@@ -320,7 +408,13 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
         {
             lock (sync)
                 if (listener == owner)
+                {
                     listener = null;
+                    listenerReleased.SetResult(true);
+                    listenerReleased = null;
+                    if (idleSince != 0)
+                        ScheduleExpiry();
+                }
         }
 
         internal static bool IsCurrent(int expected)
@@ -345,15 +439,32 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
         {
             lock (sync)
             {
-                if (installing || shuttingDown || retentionSeconds == 0 || (state == VoiceModelState.Ready && shared?.Alive == true))
+                if (installing || shuttingDown || !CanPreload() || (state == VoiceModelState.Ready && shared?.Alive == true))
                     return Task.CompletedTask;
                 if (warmGeneration == generation && warm?.IsCompleted == false)
                     return warm;
                 if (listener != null)
                     return Task.CompletedTask;
                 int expected = warmGeneration = generation;
-                SetState(VoiceModelState.Warming);
                 return warm = Task.Run(() => Use(expected, null, CancellationToken.None));
+            }
+        }
+
+        private static bool CanPreload() => automatic
+            ? foreground && state != VoiceModelState.Failed &&
+                (lastPreloadFailure == 0 || Stopwatch.GetTimestamp() - lastPreloadFailure >= 30L * Stopwatch.Frequency)
+            : fixedRetentionSeconds != 0;
+
+        internal static void SetAutomaticWarmth(bool onScreen, bool activeConversation)
+        {
+            lock (sync)
+            {
+                if (shuttingDown || automatic && foreground == onScreen && conversation == activeConversation)
+                    return;
+                automatic = true;
+                foreground = onScreen;
+                conversation = activeConversation;
+                UpdateExpiry();
             }
         }
 
@@ -363,16 +474,25 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                 throw new ArgumentOutOfRangeException(nameof(seconds));
             lock (sync)
             {
-                if (retentionSeconds == seconds)
+                if (shuttingDown || !automatic && fixedRetentionSeconds == seconds)
                     return;
-                retentionSeconds = seconds;
-                if (seconds == 0 && listener == null && state == VoiceModelState.Warming)
-                {
-                    Invalidate(VoiceModelState.Cold);
-                    _ = DrainAsync();
-                }
-                else if (idleSince != 0)
-                    ScheduleExpiry();
+                automatic = false;
+                fixedRetentionSeconds = seconds;
+                UpdateExpiry();
+            }
+        }
+
+        private static void UpdateExpiry()
+        {
+            if (listener != null)
+                return;
+            if (idleSince != 0)
+                ScheduleExpiry();
+            else if (!CanPreload() && (!automatic || !conversation) &&
+                warmGeneration == generation && warm?.IsCompleted == false)
+            {
+                Invalidate(VoiceModelState.Cold);
+                _ = DrainAsync();
             }
         }
 
@@ -384,6 +504,7 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                 if (installing || shuttingDown || listener != null)
                     throw new InvalidOperationException("请结束听写，再导入语音包。");
                 installing = true;
+                lastPreloadFailure = 0;
                 Invalidate(VoiceModelState.Installing);
             }
             var lease = new InstallLease();
@@ -395,6 +516,7 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
             }
             catch
             {
+                _ = DrainAsync();
                 lease.Dispose();
                 throw;
             }
@@ -419,13 +541,15 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
         internal static Task ReleaseAsync()
         {
             StreamingVoice stop;
+            Task drain, released;
             lock (sync)
             {
                 Invalidate(installing ? VoiceModelState.Installing : VoiceModelState.Cold);
                 stop = listener;
+                released = listenerReleased?.Task;
+                drain = DrainAsync();
             }
-            var drain = DrainAsync();
-            return stop == null ? drain : Task.WhenAll(drain, Task.Run(() => stop.Cancel()));
+            return stop == null ? drain : Task.WhenAll(drain, Task.Run(() => stop.Cancel(released)), released);
         }
 
         internal static void Shutdown()
@@ -447,15 +571,20 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
             SetState(next);
         }
 
-        private static Task DrainAsync(CancellationToken token = default) => Task.Run(async () =>
+        private static Task DrainAsync(CancellationToken token = default)
         {
-            await serial.WaitAsync(token).ConfigureAwait(false);
-            try
+            // Join the pipe queue before a new generation can start using it.
+            Task entered = serial.WaitAsync(token);
+            return Task.Run(async () =>
             {
-                RemoveStaleWorker();
-            }
-            finally { serial.Release(); }
-        });
+                await entered.ConfigureAwait(false);
+                try
+                {
+                    RemoveStaleWorker();
+                }
+                finally { serial.Release(); }
+            });
+        }
 
         private static void RemoveStaleWorker()
         {
@@ -466,6 +595,11 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                     return;
                 old = shared;
                 shared = null;
+                if (Available(workerGeneration) && state == VoiceModelState.Ready)
+                {
+                    StopExpiry();
+                    SetState(VoiceModelState.Cold);
+                }
             }
             old.Dispose();
         }
@@ -476,21 +610,56 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
             idle.Change(Timeout.Infinite, Timeout.Infinite);
         }
 
-        private static int RemainingMs()
+        private static int RetentionSeconds()
         {
-            double elapsed = (Stopwatch.GetTimestamp() - idleSince) * 1000.0 / Stopwatch.Frequency;
-            return Math.Max(0, (int)Math.Ceiling(retentionSeconds * 1000 - elapsed));
+            if (!automatic)
+                return fixedRetentionSeconds;
+            if (conversation)
+                return Timeout.Infinite;
+            if (!foreground)
+                return 0;
+            return VoiceMemory.IdleSeconds(foreground, conversation,
+                VoiceMemory.Frequent(previousCapture, latestCapture, idleSince), VoiceMemory.Read());
         }
 
-        private static void ScheduleExpiry() => idle.Change(RemainingMs(), Timeout.Infinite);
+        private static int RemainingMs()
+        {
+            int seconds = RetentionSeconds();
+            if (seconds == Timeout.Infinite)
+                return Timeout.Infinite;
+            double elapsed = (Stopwatch.GetTimestamp() - idleSince) * 1000.0 / Stopwatch.Frequency;
+            return (int)Math.Max(0, Math.Ceiling(seconds * 1000 - elapsed));
+        }
+
+        private static void ScheduleExpiry(int retryDelay = 0)
+        {
+            if (listener != null)
+                return;
+            int remaining = RemainingMs();
+            if (automatic && remaining > VoiceMemory.CheckIntervalMs)
+                remaining = VoiceMemory.CheckIntervalMs;
+            idle.Change(remaining == Timeout.Infinite ? remaining : Math.Max(remaining, retryDelay), Timeout.Infinite);
+        }
+
+        private static void WorkerExited(Worker worker)
+        {
+            lock (sync)
+            {
+                if (shared != worker || idleSince == 0)
+                    return;
+                StopExpiry();
+                SetState(VoiceModelState.Cold);
+                _ = DrainAsync();
+            }
+        }
 
         private static void Expire()
         {
             if (!serial.Wait(0))
             {
                 lock (sync)
-                    if (idleSince != 0)
-                        idle.Change(Math.Max(100, RemainingMs()), Timeout.Infinite);
+                    if (idleSince != 0 && listener == null)
+                        ScheduleExpiry(100);
                 return;
             }
             try
@@ -498,7 +667,7 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                 Worker old;
                 lock (sync)
                 {
-                    if (idleSince == 0)
+                    if (idleSince == 0 || listener != null)
                         return;
                     if (RemainingMs() != 0)
                     {
@@ -511,15 +680,18 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                     SetState(VoiceModelState.Cold);
                 }
                 old?.Dispose();
+                if (old != null)
+                    TraceBook.Mark(TraceEvent.VoiceCold);
             }
             finally { serial.Release(); }
         }
 
-        internal static void Use(int expected, Action<Worker> callback, CancellationToken token, bool interruptOnCancel = false)
+        internal static void Use(int expected, Action<Worker, CancellationToken> callback, CancellationToken token,
+            bool interruptOnCancel = false)
         {
             serial.Wait(token);
             Worker worker = null;
-            bool reusable = false, failed = false;
+            bool usingWorker = false, reusable = false, failed = false;
             try
             {
                 RemoveStaleWorker();
@@ -528,11 +700,17 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                     token.ThrowIfCancellationRequested();
                     if (!Available(expected))
                         throw new OperationCanceledException();
+                    if (callback == null && (listener != null || !CanPreload() || shared?.Ready == true ||
+                        automatic && VoiceMemory.Read() == VoiceMemoryPressure.Critical))
+                        return;
                     StopExpiry();
+                    usingWorker = true;
                     if (shared == null)
                     {
+                        if (callback == null)
+                            TraceBook.Mark(TraceEvent.VoiceWarmup);
                         SetState(VoiceModelState.Warming);
-                        shared = new Worker();
+                        shared = new Worker(WorkerExited);
                         workerGeneration = expected;
                     }
                     worker = shared;
@@ -544,14 +722,27 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                             worker.Connect();
                     lock (sync)
                     {
+                        token.ThrowIfCancellationRequested();
                         if (!Available(expected))
                             throw new OperationCanceledException();
+                        if (!worker.Alive)
+                            throw new EndOfStreamException();
+                        if (callback != null)
+                        {
+                            previousCapture = latestCapture;
+                            latestCapture = Stopwatch.GetTimestamp();
+                            lastPreloadFailure = 0;
+                        }
                         SetState(VoiceModelState.Ready);
                     }
                     try
                     {
                         token.ThrowIfCancellationRequested();
-                        callback?.Invoke(worker);
+                        if (callback != null)
+                        {
+                            using var readStop = CancellationTokenSource.CreateLinkedTokenSource(token, worker.ExitToken);
+                            callback(worker, readStop.Token);
+                        }
                     }
                     catch (OperationCanceledException) when (!interruptOnCancel && token.IsCancellationRequested)
                     {
@@ -561,13 +752,24 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                     if (interruptOnCancel)
                         token.ThrowIfCancellationRequested();
                 }
-                reusable = worker.Alive;
+                reusable = true;
             }
-            catch (Exception)
+            catch (Exception error)
             {
                 if (token.IsCancellationRequested || !IsCurrent(expected))
                     throw new OperationCanceledException();
-                failed = true;
+                TraceBook.Mark(TraceEvent.VoiceFailure, callback == null ? 1 : 2, error);
+                // Background preloading has no recognition result to report.
+                if (callback == null)
+                {
+                    lock (sync)
+                        if (Available(expected))
+                            lastPreloadFailure = Stopwatch.GetTimestamp();
+                    return;
+                }
+                failed = worker?.Ready != true;
+                if (error is OperationCanceledException && worker?.ExitToken.IsCancellationRequested == true)
+                    throw new EndOfStreamException();
                 throw;
             }
             finally
@@ -576,16 +778,19 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                 {
                     lock (sync)
                     {
-                        if (Available(expected) && (worker != null || failed))
+                        if (Available(expected) && usingWorker)
                         {
-                            if (reusable && retentionSeconds != 0)
+                            idleSince = Stopwatch.GetTimestamp();
+                            if (reusable && worker.Alive && (RetentionSeconds() != 0 || (callback == null && listener != null)))
                             {
-                                idleSince = Stopwatch.GetTimestamp();
                                 ScheduleExpiry();
                                 worker = null;
                             }
                             else
+                            {
+                                StopExpiry();
                                 SetState(failed ? VoiceModelState.Failed : VoiceModelState.Cold);
+                            }
                         }
                         if (worker != null)
                             shared = null;
@@ -604,7 +809,10 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
         private readonly BinaryWriter writer;
         private readonly Timer deadline;
         private readonly object processGate = new object();
+        private readonly CancellationTokenSource exited = new CancellationTokenSource();
+        private bool closed;
         private long deadlineAt;
+        private bool supportsHypotheses;
         internal bool Ready
         {
             get; private set;
@@ -614,11 +822,12 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
             get
             {
                 lock (processGate)
-                    return !child.HasExited;
+                    return !closed && !child.HasExited;
             }
         }
+        internal CancellationToken ExitToken => exited.Token;
 
-        internal Worker()
+        internal Worker(Action<Worker> onExit)
         {
             string exe;
             using (var own = Process.GetCurrentProcess())
@@ -632,6 +841,7 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
+            options.EnvironmentVariables[HypothesesProtocol] = "1";
             child = Process.Start(options);
             try
             {
@@ -651,8 +861,26 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                             deadline.Change((int)Math.Ceiling(remaining * 1000.0 / Stopwatch.Frequency), Timeout.Infinite);
                     }
                 }, null, Timeout.Infinite, Timeout.Infinite);
+                // HasExited can raise Exited synchronously. Dispatch before acquiring pool locks.
+                child.Exited += (_, __) => ThreadPool.QueueUserWorkItem(state =>
+                {
+                    lock (processGate)
+                    {
+                        if (closed)
+                            return;
+                        exited.Cancel();
+                    }
+                    onExit(this);
+                });
+                child.EnableRaisingEvents = true;
             }
-            catch { Interrupt(); child.Dispose(); throw; }
+            catch
+            {
+                Interrupt();
+                deadline?.Dispose();
+                CloseProcess();
+                throw;
+            }
         }
         internal void Connect()
         {
@@ -661,7 +889,9 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
             {
                 writer.Write(StreamingWorker.Signature);
                 writer.Flush();
-                if (reader.ReadInt32() != StreamingWorker.Signature)
+                int signature = reader.ReadInt32();
+                supportsHypotheses = signature == HypothesesSignature;
+                if (signature != StreamingWorker.Signature && !supportsHypotheses)
                     throw new InvalidDataException();
                 Ready = true;
             }
@@ -672,9 +902,12 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
             writer.Write(StreamingWorker.Discard);
             writer.Flush();
         }
-        internal void Begin(bool continuous)
+        internal void Begin(bool continuous, bool hypotheses)
         {
-            writer.Write(continuous ? StreamingWorker.BeginContinuous : StreamingWorker.Begin);
+            int command = continuous ? StreamingWorker.BeginContinuous : StreamingWorker.Begin;
+            if (continuous && hypotheses && supportsHypotheses)
+                command = BeginContinuousWithHypotheses;
+            writer.Write(command);
             writer.Flush();
         }
         internal string Push(byte[] bytes, out bool endpoint)
@@ -708,7 +941,7 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
             {
                 try
                 {
-                    if (!child.HasExited)
+                    if (!closed && !child.HasExited)
                         child.Kill();
                 }
                 catch (Exception) { }
@@ -737,8 +970,17 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                 }
             }
             catch (Exception) { }
+            CloseProcess();
+        }
+
+        private void CloseProcess()
+        {
             lock (processGate)
+            {
+                closed = true;
+                exited.Dispose();
                 child.Dispose();
+            }
         }
     }
 }

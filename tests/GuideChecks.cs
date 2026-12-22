@@ -311,13 +311,13 @@ static class GuideChecks
 
             Require(!guide.OperationPreview, "旧引导语义默认开启");
             var legacy = guide.ShowAsync(frame, viaItem);
-            Require(Complete(legacy) && VisibleText() == "在此点击" && !guide.ShowClickFeedback(legacy),
-                "旧引导任务沿用原文字");
+            Require(Complete(legacy) && VisibleText() == "在此点击" && !guide.ShowClickFeedback(legacy) &&
+                !guide.ShowReadBackFeedback(legacy), "旧引导任务沿用原文字且无操作回执");
             guide.OperationPreview = true;
             guide.CaptionTone = 1;
             var click = guide.ShowAsync(frame, viaItem);
             Require(Complete(click) && VisibleText() == "准备点击" && !HasCue(), "减动效下显示准确的点击预告");
-            CheckCaptionPixels(Surfaces().Single(), 0, "准备点击");
+            CheckCaptionPixels(Surfaces().Single(), 0, "准备点击", operation: true);
             SaveSnapshot(fixture, "guide-overlay-click.png", Brushes.White);
             var fillPreview = guide.ShowAsync(frame, fill);
             Require(Complete(fillPreview) && VisibleText() == "准备填写" &&
@@ -334,6 +334,8 @@ static class GuideChecks
             Require(guide.ShowClickFeedback(doubleClick) && VisibleText() == "双击已发出" &&
                 !HasCue() && !guide.ShowClickFeedback(doubleClick), "发出回执只接受一次，减动效下立即呈现");
             SaveSnapshot(fixture, "guide-overlay-receipt.png", Brushes.White);
+            Require(guide.ShowReadBackFeedback(doubleClick) && VisibleText() == "双击结果已回读" &&
+                CursorAt(point) && !HasCue() && !guide.ShowReadBackFeedback(doubleClick), "减动效回读保留静态准确落点");
 
             action.op = "scroll";
             action.delta = -120;
@@ -343,13 +345,15 @@ static class GuideChecks
             action.endX = (int)(end.X - frame.Bounds.X);
             action.endY = (int)(end.Y - frame.Bounds.Y);
             Require(Complete(guide.ShowAsync(frame, action)) && VisibleText() == "拖动终点准备从此拖动" &&
-                DotAt(point) && DotAt(end), "同时标识拖动起点和终点");
+                DotAt(point, operation: true) && DotAt(end, operation: true), "同时标识拖动起点和终点");
             SaveSnapshot(fixture, "guide-overlay-drag.png", new SolidColorBrush(Color.FromRgb(0x24, 0x25, 0x2B)));
             action.endX = action.x + 40;
             action.endY = action.y;
             Require(Complete(guide.ShowAsync(frame, action)), "近距离拖动点");
-            var labels = LayerDrawings().OfType<GeometryDrawing>().Select(d => d.Geometry).OfType<RectangleGeometry>()
-                .Where(rect => rect.RadiusX > 0).Select(rect => rect.Rect).ToArray();
+            var labelBrush = SystemParameters.HighContrast ? SystemColors.WindowBrush : GuideMotion.Plate;
+            var labels = LayerDrawings().OfType<GeometryDrawing>().Where(d => d.Geometry is StreamGeometry &&
+                d.Brush is SolidColorBrush solid && solid.Color == labelBrush.Color && d.Geometry.Bounds.Width > 45)
+                .Select(d => d.Geometry.Bounds).ToArray();
             Require(labels.Length == 2 && !labels[0].IntersectsWith(labels[1]), "近距离拖动的状态文案不互盖");
             Require(GetFocus() == focus && GetActiveWindow() == fixture.Handle, "预告和回执保留原生键盘焦点");
             var last = guide.ShowAsync(frame, viaItem);
@@ -376,10 +380,16 @@ static class GuideChecks
             Require(Complete(secondTask) && CursorAt(first) && !guide.ShowClickFeedback(firstTask),
                 "移动时丢弃已被替换的点击回执");
             var lastTask = guide.ShowAsync(frame, Click(frame, last));
-            Require(Complete(lastTask) && guide.ShowClickFeedback(lastTask) && CursorAt(last) &&
-                VisibleText() == "点击已发出" && HasCue(), "最新回执打断位移并在二次定位处回应");
+            Require(Complete(lastTask) && CursorAt(first) && DotAt(last, operation: true) &&
+                !guide.ShowReadBackFeedback(lastTask), "预告保持轨迹起点，并先标出准确目的地");
+            Require(guide.ShowClickFeedback(lastTask) && CursorAt(first) && !CursorAt(last) &&
+                VisibleText() == "点击已发出" && HasCue(), "快回执更新状态并保留同一帧的光标位置");
+            Require(!guide.ShowReadBackFeedback(secondTask) && guide.ShowReadBackFeedback(lastTask) &&
+                CursorAt(first) && VisibleText() == "点击结果已回读" && !guide.ShowReadBackFeedback(lastTask),
+                "读回须绑定同一已派发步骤，且不改变在途光标");
+            WaitFor(() => CursorAt(last), "同一轨迹最终抵达已验证的落点");
             WaitFor(() => !HasCue(), "点击反馈结束，文字保留");
-            Require(VisibleText() == "点击已发出", "回执内容由事件决定");
+            Require(VisibleText() == "点击结果已回读", "回执内容由事件决定");
         }
     }
 
@@ -756,14 +766,16 @@ static class GuideChecks
         EnumThreadWindows(GetCurrentThreadId(), (h, _) =>
         {
             var source = HwndSource.FromHwnd(h);
-            if (Native.IsWindowVisible(h) && source?.RootVisual is DrawingVisual)
+            var title = new StringBuilder(64);
+            if (Native.IsWindowVisible(h) && source?.RootVisual is DrawingVisual &&
+                GetWindowTextW(h, title, title.Capacity) > 0 && title.ToString() == "桌面引导")
                 result.Add(source);
             return true;
         }, IntPtr.Zero);
         return result.ToArray();
     }
 
-    static bool DotAt(Point point)
+    static bool DotAt(Point point, bool operation = false)
     {
         foreach (var source in Surfaces())
         {
@@ -775,14 +787,15 @@ static class GuideChecks
             var bitmap = Rasterize(source, box);
             var pixel = new byte[4];
             bitmap.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
-            var signal = SystemParameters.HighContrast ? SystemColors.WindowTextColor : Color.FromRgb(0x00, 0x66, 0xCC);
+            var signal = SystemParameters.HighContrast ? SystemColors.WindowTextColor :
+                operation ? GuideMotion.Mint.Color : Color.FromRgb(0x00, 0x66, 0xCC);
             if (MatchesColor(pixel, 0, signal, 36))
                 return true;
         }
         return false;
     }
 
-    static void CheckCaptionPixels(HwndSource source, int tone, string caption)
+    static void CheckCaptionPixels(HwndSource source, int tone, string caption, bool operation = false)
     {
         Require(ReadDrawing(((DrawingVisual)source.RootVisual).Drawing) == caption, "图层文字为" + caption);
         Require(GetWindowRect(source.Handle, out Box box), "读取文字图层边界");
@@ -790,8 +803,10 @@ static class GuideChecks
         int stride = bitmap.PixelWidth * 4;
         var pixels = new byte[stride * bitmap.PixelHeight];
         bitmap.CopyPixels(pixels, stride, 0);
-        var background = SystemParameters.HighContrast ? SystemColors.WindowColor : CaptionBackgrounds[tone];
-        var foreground = SystemParameters.HighContrast ? SystemColors.WindowTextColor : CaptionForegrounds[tone];
+        var background = SystemParameters.HighContrast ? SystemColors.WindowColor :
+            operation ? GuideMotion.Plate.Color : CaptionBackgrounds[tone];
+        var foreground = SystemParameters.HighContrast ? SystemColors.WindowTextColor :
+            operation ? GuideMotion.Paper.Color : CaptionForegrounds[tone];
         Require(CountColor(pixels, background, 2) > 100, "底板像素及透明度，配色 " + tone);
         Require(CountColor(pixels, foreground, 24) > 8, "字形像素，配色 " + tone);
     }
@@ -1002,6 +1017,7 @@ static class GuideChecks
     static extern IntPtr CreateWindowExW(int ex, string cls, string name, int style,
         int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr arg);
     [DllImport("user32")] static extern bool DestroyWindow(IntPtr hwnd);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr hwnd, StringBuilder value, int capacity);
     [DllImport("user32")] static extern bool EnumThreadWindows(uint thread, Visit visit, IntPtr data);
     [DllImport("user32")] static extern IntPtr GetActiveWindow();
     [DllImport("user32")] static extern IntPtr GetWindow(IntPtr hwnd, uint command);

@@ -68,10 +68,16 @@ function Assert-Graphics([string]$TestRoot, [string]$ExpectedHash) {
 }
 
 function Assert-Resources([string]$Exe, [string[]]$Names) {
-    $expected = @('Setup.xaml') + @($Names | ForEach-Object { "Payload.$_" })
-    $manifest = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($Exe)).GetManifestResourceNames()
+    $expected = @('Setup.xaml', 'Setup.Strata.jpg') + @($Names | ForEach-Object { "Payload.$_" })
+    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($Exe))
+    $manifest = $assembly.GetManifestResourceNames()
     $difference = Compare-Object -ReferenceObject $expected -DifferenceObject $manifest -CaseSensitive
     Assert (!$difference) "Unexpected embedded resource list in $Exe."
+    $artwork = $assembly.GetManifestResourceStream('Setup.Strata.jpg')
+    try {
+        $embedded = (Get-FileHash -InputStream $artwork).Hash
+        Assert ($embedded -ceq $artworkHash) "Unexpected embedded artwork in $Exe."
+    } finally { $artwork.Dispose() }
 }
 
 function Invoke-Isolated([string]$Exe, [string]$TestRoot, [string]$Arguments, [int]$Expected, [string]$Case, [string]$ErrorPattern) {
@@ -139,6 +145,7 @@ $secondWithGraphics = Join-Path $work 'RCEasyControl-Setup-1.0.1-graphics-x64.ex
 & $build -Payload $standardPayload -OutFile $standard -Version 1.0.0 -WorkDirectory $work | Out-Null
 & $build -Payload $secondPayload -OutFile $second -Version 1.0.1 -WorkDirectory $work | Out-Null
 & $build -Payload $secondGraphicsPayload -OutFile $secondWithGraphics -Version 1.0.1 -WorkDirectory $work | Out-Null
+$artworkHash = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'assets/strata.jpg')).Hash
 Assert-Resources $first @('RCEasyControl.exe', $captureName, $graphicsName, 'README.md', 'Connect-Codex.cmd')
 Assert-Resources $standard @('RCEasyControl.exe', $captureName)
 Assert-Resources $second @('RCEasyControl.exe', $captureName, 'README.md', 'THIRD-PARTY-NOTICES.txt')

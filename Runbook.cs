@@ -348,6 +348,7 @@ sealed class Runbook
     }
     public async Task Start(CancellationToken ct)
     {
+        using var trace = TraceBook.Begin(TraceEvent.TaskStart, ReadOnly ? 1 : Guide != null ? 2 : 3);
         using var activity = Ledger.Shared.BeginTask(ReadOnly ? ActivityJournal.TaskKind.Read : ActivityJournal.TaskKind.Runbook);
         if (Guide != null)
             Dry = true;
@@ -359,16 +360,30 @@ sealed class Runbook
             activity.RecordPhase(ActivityJournal.PhaseKind.QueueWait, queued.Elapsed, true);
             ct.ThrowIfCancellationRequested();
             Scope.Token.ThrowIfCancellationRequested();
-            await StartCore(ct).ConfigureAwait(false);
-            activity.Complete(Final != "已暂停" && Final != "模型已暂停" && Final != "已到规划上限");
+            try
+            {
+                await StartCore(ct).ConfigureAwait(false);
+                bool success = Final != "已暂停" && Final != "模型已暂停" && Final != "已到规划上限";
+                activity.Complete(success);
+                TraceBook.Mark(success ? TraceEvent.Done : FollowUp ? TraceEvent.AwaitingInput : TraceEvent.TaskFailure,
+                    Steps, ms: queued.ElapsedMilliseconds);
+            }
+            catch (Exception error)
+            {
+                TraceBook.Mark(error is OperationCanceledException ? TraceEvent.Cancelled : TraceEvent.TaskFailure,
+                    Steps, error, queued.ElapsedMilliseconds);
+                throw;
+            }
         }
     }
     Task<bool> Consent(Review review) => Ledger.Measure(Scope.Activity, ActivityJournal.PhaseKind.Consent, () => Ask(review));
     async Task StartCore(CancellationToken ct)
     {
+        if (Consumer && !Demo && (Model != null || ReadOnly)) Scope.OptionalPicture = true;
         if (ReadOnly)
         {
             var seen = await Read(Scope.Picture, ct);
+            if (seen.View.mixedProcesses) Note("窗口含其他进程的内容，已跳过画面，仅显示本窗口控件。");
             Note("已读取 " + seen.View.items.Count + " 项控件，耗时 " + seen.Elapsed + " ms。");
             Final = "已读取";
             return;
@@ -457,6 +472,7 @@ sealed class Runbook
         }
         int count = ai ? ModelLimit : script.Length;
         string prior = null;
+        bool explainedLimit = false, reconsidered = false;
         for (int index = 0; index < count; index++)
         {
             ct.ThrowIfCancellationRequested();
@@ -532,6 +548,20 @@ sealed class Runbook
             var point = ai ? null : cmd.pointer;
             if (ai)
             {
+                if (frame.View.mixedProcesses && !explainedLimit && Scope.Picture)
+                {
+                    Note("窗口含其他进程的内容，已跳过画面，仅使用本窗口控件。");
+                    explainedLimit = true;
+                }
+                if (frame.View.controlsOnly && frame.View.items.Count == 0)
+                {
+                    TraceBook.Mark(TraceEvent.NoControls);
+                    Reply = "这个窗口没有提供可读取的控件，也无法单独取得画面。请打开要操作的具体页面。";
+                    Note(Reply);
+                    Paused = true;
+                    Final = "已暂停";
+                    return;
+                }
                 Phase("等待模型  " + (index + 1) + " / " + count);
                 var planner = new ModelOptions
                 {
@@ -542,8 +572,9 @@ sealed class Runbook
                     Mode = Model.Mode,
                     Key = Model.Key,
                     GuideOnly = Guide != null,
+                    ResolvePermissionQuestion = reconsidered,
                     CanPointOut = PointOut != null && !constrained,
-                    CanRequestView = adaptive && !visual && !usedRoutine && !constrained && index + 1 < count,
+                    CanRequestView = adaptive && !visual && !frame.View.controlsOnly && !usedRoutine && !constrained && index + 1 < count,
                     ReferentId = referenced?.id ?? 0,
                     Directions = Model.Directions,
                     AllowPoint = Scope.Points && frame.PointGrant,
@@ -554,6 +585,7 @@ sealed class Runbook
                 await Scope.CheckDirection(ct).ConfigureAwait(false);
                 CheckDeadline(ct);
                 ReserveRequest?.Invoke();
+                TraceBook.Mark(TraceEvent.Plan, index+1);
                 step = await Ledger.Measure(Scope.Activity, ActivityJournal.PhaseKind.Model,
                     () => Planner.Next(TaskText, frame.View, history, ct, planner, frame.OcrSummary()));
                 await Scope.CheckDirection(ct).ConfigureAwait(false);
@@ -583,9 +615,24 @@ sealed class Runbook
                     ModelTurnCompleted = true;
                     return;
                 }
+                if (step.op == "ask")
+                {
+                    TraceBook.Mark(TraceEvent.ModelAsk);
+                    if (submitted && !reconsidered && index + 1 < count && !constrained &&
+                        Planner.PermissionEcho(OriginalRequest, step.text))
+                    {
+                        // An observation may have resolved the question while the
+                        // model was thinking. Never replay an earlier operation.
+                        reconsidered = true;
+                        TraceBook.Mark(TraceEvent.Reconsider);
+                        frame = await Read(visual, ct);
+                        continue;
+                    }
+                }
                 if (step.op == "done" || step.op == "stop" || step.op == "ask")
                 {
-                    Reply = step.text;
+                    Reply = step.op == "stop" && frame.View.mixedProcesses && Scope.Picture ?
+                        "窗口含其他进程的内容，只能读取本窗口的控件。\n" + step.text : step.text;
                     FollowUp = step.op == "ask";
                     Paused = step.op != "done";
                     Note("模型反馈   " + step.text);

@@ -24,19 +24,22 @@ internal sealed class ReplyBubble : IDisposable
     const uint ExcludeFromCapture = 0x11;
     const uint MoveWithoutActivation = 0x0015; // NOSIZE | NOZORDER | NOACTIVATE
     static readonly TimeSpan ReadTime = TimeSpan.FromSeconds(14);
-    static readonly FontFamily Typeface = new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
-    static readonly Geometry Wave = Geometry.Parse("M 20,8 C 18,3 11,2 6.5,6 C 2.5,9.5 3,16 7.3,19.2 C 11.5,22.4 18,21 20.5,16.4 M 5.7,13 C 8.1,13 8.4,9.6 10.6,9.6 C 12.6,9.6 12.6,15.1 14.5,15.1 C 16.3,15.1 16.9,11.9 19.1,11.9");
-    static readonly Geometry RestingWave = Geometry.Parse("M 20,8 C 18,3 11,2 6.5,6 C 2.5,9.5 3,16 7.3,19.2 C 11.5,22.4 18,21 20.5,16.4 M 8,12 C 10,12 10.5,10.6 12,10.6 C 13.5,10.6 14,12 16,12");
+    static readonly Geometry Wave = Geometry.Parse("M 4,12 H 7 L 9.5,7.4 13,16 15.4,10.2 17,12 H 20");
+    static readonly Geometry Pointer = Geometry.Parse("M 6,4 L 19,11 12.5,13.5 10,20 Z");
+    static readonly Geometry RestingWave = Geometry.Parse("M 7,7 H 17 Q 19,7 19,9 V 14 Q 19,16 17,16 H 11 L 7,19 V 16 Q 5,16 5,14 V 9 Q 5,7 7,7 Z");
 
     [ThreadStatic] static List<ReplyBubble> visible;
 
     readonly Window owner, window;
     readonly Action followUp, reveal, stop;
-    readonly Border card, well;
+    readonly Border card, well, lens;
+    readonly DockPanel header;
+    readonly WrapPanel actions;
     readonly ScrollViewer messageHost;
     readonly TextBlock title;
     readonly TextBox body;
     readonly Path mark, closeIcon;
+    readonly TranslateTransform markArrival = new TranslateTransform();
     readonly Button reply, view, stopButton, copy, expand, close;
     readonly DispatcherTimer expiration, copyFeedback;
     readonly Stopwatch elapsed = new Stopwatch();
@@ -45,10 +48,11 @@ internal sealed class ReplyBubble : IDisposable
     DispatcherOperation pendingLayout;
     TimeSpan remaining;
     double previewHeight = 104;
-    int regionWidth, regionHeight, regionRadius = -1;
+    (int Heading, int Text, int Length, bool FollowUp) finalStamp;
+    bool paletteReady;
     bool disposed, hasEpisode, working, needsReply, dismissWorking, dismissFinal;
     bool expanded, overflowing, reduceMotion, highContrast, captureProtected, copied;
-    SolidColorBrush ink, secondary, signal, success, fill, muted, line, primaryText;
+    SolidColorBrush ink, secondary, signal, success, muted, line, primaryText;
     ControlTemplate primaryTemplate, secondaryTemplate, closeTemplate;
 
     internal ReplyBubble(Window owner, Action followUp, Action reveal, Action stop)
@@ -65,27 +69,33 @@ internal sealed class ReplyBubble : IDisposable
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            LineHeight = 26,
-            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-            MaxHeight = 53,
+            LineHeight = 27,
+            LineStackingStrategy = LineStackingStrategy.MaxHeight,
             VerticalAlignment = VerticalAlignment.Center
         };
         AutomationProperties.SetAutomationId(title, "ReplyBubbleHeading");
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
         AutomationProperties.SetLiveSetting(title, AutomationLiveSetting.Polite);
-        mark = Icon(Wave, 22);
-        mark.Margin = new Thickness(3, 0, 11, 0);
+        mark = Icon(Wave, 14);
+        mark.RenderTransform = markArrival;
+        lens = new Border
+        {
+            Child = mark, Width = 42, Height = 42, CornerRadius = new CornerRadius(21),
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0)
+        };
 
         close = ButtonFor("关闭回信", "Close", 100, Hide);
         closeIcon = Icon(Geometry.Parse("M 3,3 L 15,15 M 15,3 L 3,15"), 11);
         close.Content = closeIcon;
         close.Width = 44;
+        close.Height = 44;
+        close.VerticalAlignment = VerticalAlignment.Top;
         close.Padding = new Thickness(0);
         close.ToolTip = "关闭回信（Esc）";
-        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        DockPanel.SetDock(mark, Dock.Left);
+        header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        DockPanel.SetDock(lens, Dock.Left);
         DockPanel.SetDock(close, Dock.Right);
-        header.Children.Add(mark);
+        header.Children.Add(lens);
         header.Children.Add(close);
         header.Children.Add(title);
 
@@ -123,29 +133,29 @@ internal sealed class ReplyBubble : IDisposable
             e.Handled = true;
         }));
         body.IsKeyboardFocusedChanged += (s, e) => UpdateBodyFocus();
-        well = new Border { Child = body, BorderThickness = new Thickness(2) };
+        well = new Border { Child = body, BorderThickness = new Thickness(1.5) };
 
         reply = ButtonFor("继续说", "FollowUp", 1, () => InvokeAndHide(this.followUp));
-        view = ButtonFor("查看", "Reveal", 2, () => InvokeAndHide(this.reveal));
+        view = ButtonFor("查看任务", "Reveal", 2, () => InvokeAndHide(this.reveal));
         stopButton = ButtonFor("停止", "Stop", 3, () =>
         {
             if (working && window.IsVisible)
                 this.stop?.Invoke();
         });
         copy = ButtonFor("复制", "Copy", 4, CopyText);
-        copy.MinWidth = 79;
+        copy.MinWidth = 84;
         AutomationProperties.SetLiveSetting(copy, AutomationLiveSetting.Polite);
         expand = ButtonFor("展开", "Expand", 5, ToggleExpanded);
         AutomationProperties.SetName(expand, "展开回复");
         expand.Visibility = Visibility.Collapsed;
-        var actions = new WrapPanel { Margin = new Thickness(0, 9, 0, 0) };
+        actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         foreach (var button in new[] { reply, view, stopButton, copy, expand })
         {
             button.Margin = new Thickness(0, 0, 4, 0);
             actions.Children.Add(button);
         }
 
-        var layout = new Grid { Margin = new Thickness(16, 10, 12, 11) };
+        var layout = new Grid { Margin = new Thickness(13, 9, 10, 10) };
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -154,7 +164,10 @@ internal sealed class ReplyBubble : IDisposable
         layout.Children.Add(header);
         layout.Children.Add(well);
         layout.Children.Add(actions);
-        card = new Border { Child = layout, BorderThickness = new Thickness(1) };
+        var surface = new Grid();
+        surface.Children.Add(layout);
+        surface.Children.Add(FloatingGlass.CreateBevel());
+        card = new Border { Child = surface, BorderThickness = new Thickness(1) };
         KeyboardNavigation.SetTabNavigation(card, KeyboardNavigationMode.Cycle);
 
         window = new Window
@@ -162,7 +175,8 @@ internal sealed class ReplyBubble : IDisposable
             Style = null,
             Title = "RCEasyControl 回信",
             Language = XmlLanguage.GetLanguage("zh-CN"),
-            FontFamily = Typeface,
+            FontFamily = FloatingGlass.Typeface,
+            AllowsTransparency = true, Background = Brushes.Transparent,
             Width = 432,
             SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.Manual,
@@ -210,6 +224,7 @@ internal sealed class ReplyBubble : IDisposable
         owner.PreviewKeyDown += OwnerKeyDown;
         owner.Closed += OwnerClosed;
         SystemParameters.StaticPropertyChanged += SystemAppearanceChanged;
+        ApplyTheme();
     }
 
     internal void Present(string heading, string text, bool working, bool needsReply, bool reduceMotion)
@@ -221,6 +236,15 @@ internal sealed class ReplyBubble : IDisposable
         bool phaseChanged = !hasEpisode || this.working != working || this.needsReply != needsReply;
         if (!hasEpisode || (working && !this.working))
             dismissWorking = dismissFinal = false;
+        if (!working)
+        {
+            // Preserve duplicate-suppression across Hide without retaining the hidden reply.
+            var stamp = (StringComparer.Ordinal.GetHashCode(heading ?? ""),
+                StringComparer.Ordinal.GetHashCode(text ?? ""), text?.Length ?? 0, needsReply);
+            if (!finalStamp.Equals(stamp))
+                dismissFinal = false;
+            finalStamp = stamp;
+        }
         hasEpisode = true;
         this.working = working;
         this.needsReply = needsReply;
@@ -231,6 +255,8 @@ internal sealed class ReplyBubble : IDisposable
         bool opening = !window.IsVisible;
         if (opening)
             new WindowInteropHelper(window).EnsureHandle();
+        ReadProtection();
+        var focused = Keyboard.FocusedElement as UIElement;
 
         heading = captureProtected && !string.IsNullOrWhiteSpace(heading)
             ? heading : working ? "正在处理" : needsReply ? "需要回复" : "回信";
@@ -262,6 +288,8 @@ internal sealed class ReplyBubble : IDisposable
         }
 
         ApplyTheme();
+        if (window.IsActive && focused != null && !focused.IsVisible)
+            FocusContent();
         if (opening)
         {
             if (visible == null)
@@ -277,13 +305,8 @@ internal sealed class ReplyBubble : IDisposable
 
         if (!MotionAllowed)
             ResetMotion();
-        else if (opening)
-            RevealOpacity(mark, .6, 190);
-        else if (phaseChanged || headingChanged)
-        {
-            mark.BeginAnimation(UIElement.OpacityProperty, null);
-            RevealOpacity(title, .89, phaseChanged ? 150 : 125);
-        }
+        else if (opening || phaseChanged)
+            AnimateMark();
         if (opening || phaseChanged || headingChanged)
             Announce(title);
         UpdateExpiration();
@@ -305,13 +328,18 @@ internal sealed class ReplyBubble : IDisposable
         if (window.IsVisible)
             window.Hide();
         visible?.Remove(this);
+        ResetExpansion();
+        title.Text = body.Text = "";
+        ReflowVisible();
+    }
+
+    void ResetExpansion()
+    {
         expanded = overflowing = false;
         expand.Visibility = Visibility.Collapsed;
         expand.Content = "展开";
         AutomationProperties.SetName(expand, "展开回复");
         body.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
-        title.Text = body.Text = "";
-        ReflowVisible();
     }
 
     public void Dispose()
@@ -344,6 +372,7 @@ internal sealed class ReplyBubble : IDisposable
         if (source != null && !source.IsDisposed)
             source.RemoveHook(WindowMessage);
         ResetMotion();
+        finalStamp = default;
         title.Text = body.Text = "";
         if (!owner.Dispatcher.HasShutdownStarted)
             ReflowVisible();
@@ -363,6 +392,11 @@ internal sealed class ReplyBubble : IDisposable
         if (e.IsRepeat)
             return;
         window.Activate();
+        FocusContent();
+    }
+
+    void FocusContent()
+    {
         if (well.IsVisible && body.Focus())
             return;
         if (reply.IsVisible && reply.Focus())
@@ -434,7 +468,7 @@ internal sealed class ReplyBubble : IDisposable
 
     void CopyText()
     {
-        if (!window.IsVisible || !captureProtected || body.Text.Length == 0)
+        if (!window.IsVisible || !ReadProtection() || body.Text.Length == 0)
             return;
         string text = body.SelectionLength != 0 ? body.SelectedText : body.Text;
         try
@@ -482,8 +516,28 @@ internal sealed class ReplyBubble : IDisposable
         SetWindowLong(handle, extendedStyle, (style | toolWindow) & ~appWindow);
         source = HwndSource.FromHwnd(handle);
         source.AddHook(WindowMessage);
-        captureProtected = SetWindowDisplayAffinity(handle, ExcludeFromCapture) &&
-            GetWindowDisplayAffinity(handle, out uint affinity) && affinity == ExcludeFromCapture;
+        SetWindowDisplayAffinity(handle, ExcludeFromCapture);
+        ReadProtection();
+    }
+
+    bool ReadProtection()
+    {
+        if (source == null || source.IsDisposed)
+            return false;
+        bool wasProtected = captureProtected;
+        captureProtected = GetWindowDisplayAffinity(source.Handle, out uint affinity) && affinity == ExcludeFromCapture;
+        if (wasProtected && !captureProtected)
+        {
+            bool moveFocus = copy.IsKeyboardFocused || expand.IsKeyboardFocused;
+            ResetCopyFeedback();
+            title.Text = working ? "正在处理" : needsReply ? "需要回复" : "回信";
+            body.Text = "打开任务窗口即可查看。";
+            copy.Visibility = Visibility.Collapsed;
+            ResetExpansion();
+            if (moveFocus) FocusContent();
+            ScheduleLayout();
+        }
+        return captureProtected;
     }
 
     IntPtr WindowMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -493,8 +547,11 @@ internal sealed class ReplyBubble : IDisposable
             handled = true;
             Hide();
         }
-        else if (message == 0x001A || message == 0x007E || message == 0x02E0) // settings, display, DPI
+        else if (message == 0x001A || message == 0x007E || message == 0x02E0 || message == 0x031E)
+        {
+            ReadProtection();
             ScheduleLayout();
+        }
         return IntPtr.Zero;
     }
 
@@ -551,8 +608,14 @@ internal sealed class ReplyBubble : IDisposable
         double heightLimit = maxHeight / scale;
         window.Width = width;
         window.MaxHeight = heightLimit;
-        previewHeight = Math.Max(35, Math.Min(104, heightLimit - 160));
-        body.MaxHeight = expanded ? Math.Max(previewHeight, Math.Min(540, heightLimit * .6 - 104)) : previewHeight;
+        title.MaxHeight = Math.Max(title.FontSize * 1.5, Math.Min(title.FontSize * 4, heightLimit * .4));
+        // Measure the wrapping header and actual controls before reserving the reading viewport.
+        var inner = new Size(Math.Max(1, width - 25), double.PositiveInfinity);
+        header.Measure(inner);
+        actions.Measure(inner);
+        double availableForBody = Math.Max(24, heightLimit - header.DesiredSize.Height - actions.DesiredSize.Height - 25);
+        previewHeight = Math.Min(110, availableForBody);
+        body.MaxHeight = expanded ? Math.Max(previewHeight, Math.Min(520, availableForBody)) : previewHeight;
         card.Measure(new Size(width, heightLimit));
         int w = Math.Min(maxWidth, (int)Math.Ceiling(width * scale));
         int h = Math.Min(maxHeight, Math.Max(1, (int)Math.Ceiling(card.DesiredSize.Height * scale)));
@@ -560,8 +623,7 @@ internal sealed class ReplyBubble : IDisposable
         var location = FindSpace(work, avoid, siblings, w, h, gap);
         if (GetWindowRect(handle, out var actual) && (location.Left != actual.Left || location.Top != actual.Top))
             SetWindowPos(handle, IntPtr.Zero, location.Left, location.Top, 0, 0, MoveWithoutActivation);
-        if (GetWindowRect(handle, out actual))
-            RoundWindow(handle, actual, highContrast ? 0 : (int)Math.Round(22 * scale));
+
         return location;
     }
 
@@ -610,24 +672,6 @@ internal sealed class ReplyBubble : IDisposable
         return best;
     }
 
-    void RoundWindow(IntPtr handle, PixelRect size, int radius)
-    {
-        if (regionWidth == size.Width && regionHeight == size.Height && regionRadius == radius)
-            return;
-        IntPtr region = radius > 0 ? CreateRoundRectRgn(0, 0, size.Width + 1, size.Height + 1, radius * 2, radius * 2) : IntPtr.Zero;
-        if (radius > 0 && region == IntPtr.Zero)
-            return;
-        if (SetWindowRgn(handle, region, true) == 0)
-        {
-            if (region != IntPtr.Zero)
-                DeleteObject(region);
-            return;
-        }
-        regionWidth = size.Width;
-        regionHeight = size.Height;
-        regionRadius = radius;
-    }
-
     void SystemAppearanceChanged(object sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(SystemParameters.HighContrast) &&
@@ -648,44 +692,30 @@ internal sealed class ReplyBubble : IDisposable
 
     void ApplyPalette(bool systemContrast)
     {
-        var sample = owner.TryFindResource("Paper") as SolidColorBrush ?? owner.TryFindResource("Surface") as SolidColorBrush;
-        bool dark = sample != null ? IsDark(sample) :
-            string.Equals(owner.TryFindResource("Theme") as string, "Dark", StringComparison.OrdinalIgnoreCase)
-            || (owner.TryFindResource("IsDark") is bool darkMode && darkMode);
-        var newFill = ThemeBrush("Surface", dark ? 0x24252B : 0xFFFFFF, SystemColors.WindowBrush, systemContrast);
-        var newInk = ThemeBrush("Ink", dark ? 0xF5F5F7 : 0x1D1D1F, SystemColors.WindowTextBrush, systemContrast);
-        var newSecondary = ThemeBrush("Secondary", dark ? 0xBBC0CE : 0x555D6F, SystemColors.WindowTextBrush, systemContrast);
-        var newSignal = ThemeBrush("Signal", 0x0066CC, SystemColors.HighlightBrush, systemContrast);
-        var newMuted = ThemeBrush("Muted", dark ? 0x32343A : 0xECEEF3, SystemColors.ControlBrush, systemContrast);
-        var newLine = ThemeBrush("Line", dark ? 0x41434C : 0xDDE1E8, SystemColors.WindowTextBrush, systemContrast);
-        bool rebuild = primaryTemplate == null || highContrast != systemContrast || Changed(ink, newInk) || Changed(secondary, newSecondary) ||
-            Changed(signal, newSignal) || Changed(muted, newMuted) || Changed(line, newLine);
-        highContrast = systemContrast;
-        fill = newFill;
-        ink = newInk;
-        secondary = newSecondary;
-        signal = newSignal;
-        muted = newMuted;
-        line = newLine;
-        success = ThemeBrush("Success", dark ? 0x81DDB0 : 0x147348, SystemColors.WindowTextBrush, highContrast);
-        primaryText = highContrast ? SystemColors.HighlightTextBrush : Brushes.White;
-        window.Background = card.Background = fill;
-        card.BorderBrush = line;
-        card.CornerRadius = new CornerRadius(highContrast ? 0 : 22);
-        well.Background = ThemeBrush("Paper", dark ? 0x17181C : 0xF6F7FA, SystemColors.WindowBrush, highContrast);
-        well.CornerRadius = new CornerRadius(highContrast ? 0 : 16);
-        UpdateBodyFocus();
-        title.Foreground = body.Foreground = ink;
-        body.SelectionBrush = signal;
-        body.SelectionTextBrush = primaryText;
-        body.SelectionOpacity = 1;
-        closeIcon.Stroke = secondary;
-        mark.Data = working || needsReply ? Wave : RestingWave;
-        mark.Stroke = highContrast ? ink : new LinearGradientBrush(
-            dark ? Color.FromRgb(109, 171, 255) : signal.Color,
-            dark ? Color.FromRgb(191, 163, 255) : Color.FromRgb(114, 74, 201), 46);
-        if (rebuild)
+        if (!paletteReady || highContrast != systemContrast)
         {
+            paletteReady = true;
+            highContrast = systemContrast;
+            ink = highContrast ? SystemColors.WindowTextBrush : FloatingGlass.BrightInk;
+            secondary = highContrast ? SystemColors.WindowTextBrush : FloatingGlass.SecondaryInk;
+            signal = highContrast ? SystemColors.HighlightBrush : FloatingGlass.Blue;
+            muted = highContrast ? SystemColors.WindowBrush : FloatingGlass.Rail;
+            line = highContrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0x6684AA);
+            success = highContrast ? ink : FloatingGlass.Solid(0xAFF3D8);
+            primaryText = highContrast ? SystemColors.HighlightTextBrush : Brushes.White;
+            card.Background = highContrast ? SystemColors.WindowBrush : FloatingGlass.Navy;
+            card.BorderBrush = highContrast ? line : FloatingGlass.Rim;
+            card.CornerRadius = new CornerRadius(highContrast ? 0 : 25);
+            window.Resources["FloatingBevel"] = highContrast ? Brushes.Transparent : FloatingGlass.Bevel;
+            well.Background = highContrast ? SystemColors.WindowBrush : FloatingGlass.Solid(0x13243E);
+            well.CornerRadius = new CornerRadius(highContrast ? 0 : 16);
+            lens.Background = highContrast ? Brushes.Transparent : FloatingGlass.Lens;
+            title.Foreground = body.Foreground = ink;
+            body.SelectionBrush = signal;
+            body.SelectionTextBrush = primaryText;
+            body.SelectionOpacity = 1;
+            closeIcon.Stroke = secondary;
+            mark.Stroke = ink;
             primaryTemplate = ActionTemplate(true, false);
             secondaryTemplate = ActionTemplate(false, false);
             closeTemplate = ActionTemplate(false, true);
@@ -694,30 +724,14 @@ internal sealed class ReplyBubble : IDisposable
             else
                 messageHost.Template = ReadScrollTemplate();
         }
+        mark.Data = working ? Pointer : needsReply ? Wave : RestingWave;
+        UpdateBodyFocus();
         StyleActions();
     }
 
-    void UpdateBodyFocus() => well.BorderBrush = body.IsKeyboardFocused ? signal :
-        (highContrast ? line : Brushes.Transparent);
-
-    SolidColorBrush ThemeBrush(string key, int fallback, SolidColorBrush systemColor, bool useSystem)
-    {
-        if (useSystem)
-            return systemColor;
-        var brush = owner.TryFindResource(key) as SolidColorBrush;
-        if (brush != null)
-            return brush;
-        brush = new SolidColorBrush(Color.FromRgb((byte)(fallback >> 16), (byte)(fallback >> 8), (byte)fallback));
-        brush.Freeze();
-        return brush;
-    }
-
-    static bool Changed(SolidColorBrush before, SolidColorBrush after) => before == null || before.Color != after.Color;
-    static bool IsDark(SolidColorBrush brush)
-    {
-        var color = brush.Color;
-        return (color.R * .2126 + color.G * .7152 + color.B * .0722) < 102;
-    }
+    void UpdateBodyFocus() => well.BorderBrush = body.IsKeyboardFocused
+        ? (highContrast ? signal : FloatingGlass.Solid(0xBDEBFF))
+        : line;
 
     void StyleActions()
     {
@@ -727,8 +741,10 @@ internal sealed class ReplyBubble : IDisposable
             bool main = button == primary;
             button.Background = main ? signal : (button == close ? muted : Brushes.Transparent);
             button.BorderBrush = highContrast ? ink : Brushes.Transparent;
-            button.Foreground = main ? primaryText : (button == copy && copied && (!IsDark(fill) || !IsDark(success)) ? success : ink);
-            button.Template = main ? primaryTemplate : button == close ? closeTemplate : secondaryTemplate;
+            button.Foreground = main ? primaryText : button == copy && copied ? success : ink;
+            var template = main ? primaryTemplate : button == close ? closeTemplate : secondaryTemplate;
+            if (button.Template != template)
+                button.Template = template;
         }
     }
 
@@ -745,13 +761,12 @@ internal sealed class ReplyBubble : IDisposable
         presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         root.AppendChild(presenter);
         var template = new ControlTemplate(typeof(Button)) { VisualTree = root };
-        var hover = primary ? signal : muted;
+        var hover = highContrast ? (primary ? signal : muted) : FloatingGlass.Solid(primary ? 0x0059C8 : 0x233B5D);
         template.Triggers.Add(StateTrigger(UIElement.IsMouseOverProperty, Border.BackgroundProperty, hover));
-        var press = highContrast ? (primary ? signal : SystemColors.WindowBrush) :
-            primary ? new SolidColorBrush(Color.FromRgb(0, 79, 166)) : line;
+        var press = highContrast ? (primary ? signal : muted) : FloatingGlass.Solid(primary ? 0x004FAB : 0x2D476C);
         template.Triggers.Add(StateTrigger(Button.IsPressedProperty, Border.BackgroundProperty, press));
         template.Triggers.Add(StateTrigger(UIElement.IsKeyboardFocusedProperty, Border.BorderBrushProperty,
-            highContrast || primary ? ink : signal));
+            highContrast ? (primary ? primaryText : SystemColors.HighlightBrush) : FloatingGlass.Solid(0xC6F2FF)));
         return template;
     }
 
@@ -843,10 +858,20 @@ internal sealed class ReplyBubble : IDisposable
         }, HandoffBehavior.SnapshotAndReplace);
     }
 
+    void AnimateMark()
+    {
+        double offset = markArrival.Y;
+        markArrival.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(
+            Math.Abs(offset) > .1 ? offset : 2, 0, TimeSpan.FromMilliseconds(160))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        }, HandoffBehavior.SnapshotAndReplace);
+    }
+
     void ResetMotion()
     {
-        mark.BeginAnimation(UIElement.OpacityProperty, null);
-        title.BeginAnimation(UIElement.OpacityProperty, null);
+        markArrival.BeginAnimation(TranslateTransform.YProperty, null);
         well.BeginAnimation(UIElement.OpacityProperty, null);
         copy.BeginAnimation(UIElement.OpacityProperty, null);
     }
@@ -863,7 +888,7 @@ internal sealed class ReplyBubble : IDisposable
             MinHeight = 44,
             MinWidth = 44,
             Padding = new Thickness(9, 0, 9, 0),
-            FontSize = 14,
+            FontSize = 15,
             FontWeight = FontWeights.SemiBold,
             Cursor = Cursors.Hand,
             TabIndex = tab,
@@ -932,10 +957,4 @@ internal sealed class ReplyBubble : IDisposable
     static extern bool GetWindowRect(IntPtr hwnd, out PixelRect rect);
     [DllImport("user32.dll")]
     static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
-    [DllImport("user32.dll")]
-    static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
-    [DllImport("gdi32.dll")]
-    static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int ellipseWidth, int ellipseHeight);
-    [DllImport("gdi32.dll")]
-    static extern bool DeleteObject(IntPtr handle);
 }

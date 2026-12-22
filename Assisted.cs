@@ -103,6 +103,14 @@ sealed partial class Session
             if (!await Ledger.Measure(Activity, ActivityJournal.PhaseKind.Consent, () => ask(check)).ConfigureAwait(false))
                 throw new OperationCanceledException();
             op.Check();
+            await CheckDirection(ct).ConfigureAwait(false);
+            op.Check();
+            using var permit = Strict || EnterForeground == null ? null :
+                await EnterForeground(true, ct).ConfigureAwait(false);
+            op.Check();
+            if (MayDispatch != null && !MayDispatch()) throw new OperationCanceledException(ct);
+            permit?.Verify();
+            ReportOperation(expected, e, null, false);
             var before = Native.GetForegroundWindow();
             var clock = Stopwatch.StartNew();
             await Task.Run(() => TargetKeys.EditSelection(expected, id, chord, ct, beforeDispatch: () =>
@@ -110,14 +118,20 @@ sealed partial class Session
                 lock (gate)
                 {
                     op.Check();
+                    permit?.Verify();
+                    if (MayDispatch != null && !MayDispatch()) throw new OperationCanceledException(ct);
                     unverified = "选区调整";
                 }
             }), ct).ConfigureAwait(false);
+            permit?.Dispose();
+            ReportOperation(expected, e, null, true);
             op.Check();
             var f = await ReadFresh(image, ocr, ct, false).ConfigureAwait(false);
             f.FocusChanged = before != Target.H && Native.GetForegroundWindow() == Target.H;
             f.Elapsed = clock.ElapsedMilliseconds;
-            return op.FinishAction(f, expected, true);
+            var result = op.FinishAction(f, expected, true);
+            ReportReadBack(expected, e, null);
+            return result;
         }
     }
 }

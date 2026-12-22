@@ -44,9 +44,11 @@ sealed partial class PanelUI
             !scope.Active || closingPanel || !W.IsLoaded || companion?.IsVisible == true) return;
         try
         {
+            groupBar?.Dispose();
+            groupBar = null;
             taskBar = new ResidentBar(W, () => { }, () =>
             {
-                if (scope == task && working) Stop("已停止，已发出的动作无法撤回。");
+                if (scope == task && working) StopEverythingHere();
             }, () =>
             {
                 if (task != scope || practiceOnly) return;
@@ -84,7 +86,9 @@ sealed partial class PanelUI
             ProgressIndicator("正在查看", "只查看所选窗口。");
         else if (text.StartsWith("等待操作", StringComparison.Ordinal))
             ProgressIndicator("正在核对", "正在核对目标位置。");
-        else if (text.StartsWith("等待同一", StringComparison.Ordinal))
+        else if (text.StartsWith("前台", StringComparison.Ordinal) || text.StartsWith("后台", StringComparison.Ordinal))
+            ProgressIndicator(text);
+        else if (text == WindowQueue.Waiting || text.StartsWith("等待同一", StringComparison.Ordinal))
             ProgressIndicator("正在等待", "同一窗口的任务会依次进行。");
     }
     static string Verb(Item item, PointAction point)
@@ -105,9 +109,17 @@ sealed partial class PanelUI
         }
     }
 
+    void OperationTitle(Session scope, string label)
+    {
+        if (!ConsumerMode || !working || InSheet || scope != task || closingPanel) return;
+        var target = scope.Target?.Exe;
+        SetMoment(Pulse.Stage.Acting, label);
+        T("Heading").Text = string.IsNullOrEmpty(target) ? label : label + "  ·  " + target;
+        ShowActivity();
+    }
     void TraceOperation(Session scope, Frame frame, Item item, PointAction point, bool sent)
     {
-        if (task != scope || !scope.Active || !working || closingPanel || current?.IsCancellationRequested != false) return;
+        if (task != scope || !scope.Active || !working || closingPanel || (liveCancel ?? current)?.IsCancellationRequested != false) return;
         string verb = Verb(item, point);
         if (sent)
         {
@@ -116,6 +128,7 @@ sealed partial class PanelUI
             ProgressIndicator(lastDispatch, "正在读取应用返回的结果。");
         }
         else ProgressIndicator("准备" + verb, "第 " + (scope.CompletedActions + 1) + " 步");
+        OperationTitle(scope, sent ? lastDispatch : "准备" + verb);
         // Never move the user's pointer. Placement and hit-testing are checked on each frame.
         try
         {
@@ -135,6 +148,20 @@ sealed partial class PanelUI
             operationPresentation = null;
             operationSource = null;
         }
+    }
+    void ReadBackIndicator(Session scope, Frame frame, Item item, PointAction point)
+    {
+        if (task != scope || !working || closingPanel || (liveCancel ?? current)?.IsCancellationRequested != false) return;
+        try
+        {
+            if (operationSource == frame && operationPresentation != null)
+                operationCursor?.ShowReadBackFeedback(operationPresentation);
+        }
+        catch { /* A disappearing hint cannot change the dispatch result. */ }
+        lastDispatch = "已读回窗口";
+        lastDispatchAt = stopwatch.ElapsedMilliseconds;
+        ProgressIndicator(lastDispatch, "正在核对" + Verb(item, point) + "结果。");
+        OperationTitle(scope, "已读回窗口，正在核对" + Verb(item,point) + "结果");
     }
     void PromptReview()
     {

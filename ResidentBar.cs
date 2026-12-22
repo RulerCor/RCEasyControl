@@ -20,6 +20,8 @@ internal sealed class ResidentBar : IDisposable
     const int ExtendedStyle = -20, NoActivate = 0x08000000, ToolWindow = 0x80, AppWindow = 0x40000;
     const uint MoveOnly = 0x0015; // SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE
     const string NoTarget = "当前应用";
+    const double GripFace = 44;
+    const double GripWidth = 52;
     enum Fold { Closed, Input, Detail }
 
     readonly Window owner, window;
@@ -29,28 +31,34 @@ internal sealed class ResidentBar : IDisposable
     readonly Action mute, stop, reveal, interrupt;
     readonly Func<string, bool> submit;
     readonly Border statusDot;
+    readonly Border gripWave, shell;
     readonly Border controlRail;
-    readonly StackPanel expanded;
-    readonly Grid inputField;
-    readonly TextBlock inputHint;
+    readonly WrapPanel headerControls;
+    readonly StackPanel expanded, identity;
+    readonly Grid inputField, stateLine;
+    readonly TextBlock inputHint, inputFeedback;
     readonly ScaleTransform statusScale = new ScaleTransform(1, 1);
     readonly ResourceDictionary templates;
-    readonly TextBlock statusText, scopeText, usageText, protectionNotice, previewText;
+    readonly TextBlock statusText, audioText, scopeText, taskTargetText, usageText, protectionNotice, previewText;
     readonly TextBox editor, detailText;
     readonly Button muteButton, inputButton, stopButton, endButton, panelButton, reviewButton, sendButton, detailsButton;
-    readonly Border previewRow, detailSection;
+    readonly Border previewRow, detailSection, lower;
     readonly Wave wave;
     HwndSource source;
     IntPtr foregroundBeforeEdit;
     DispatcherOperation pendingLayout;
     string target = "", usage = "";
     string state = "";
+    string audioCaption = "";
+    bool audioRemote, audioPaused;
     bool protectedContent, muteState, working, awaitingReview, reduceMotion;
     bool disposed, programClose, positioned, moved, composing, focusTransition, canInterrupt;
+    bool targetInitialized, dragMoving, submitting, highContrast;
     Fold fold;
     Point dragStart;
     PixelRect dragRect;
     long latestUpdate, appliedUpdate, appliedDetail;
+    long latestAudioRoute, appliedAudioRoute;
     int targetVersion;
     static readonly bool CanExcludeCapture = SupportsCaptureExclusion();
     static readonly Geometry MicIcon = Icon("M9,10 V6 A3,3 0 0 1 15,6 V10 A3,3 0 0 1 9,10 Z M6.5,10 A5.5,5.5 0 0 0 17.5,10 M12,15.5 V20 M9,20 H15");
@@ -62,7 +70,9 @@ internal sealed class ResidentBar : IDisposable
     static readonly Geometry DetailsIcon = Icon("M6,12 H6.15 M11.92,12 H12.08 M17.85,12 H18");
     static readonly Geometry FoldIcon = Icon("M6.5,14 L12,8.5 L17.5,14");
     int pendingLevel, levelPosted;
-    bool MayAnimate => window.IsVisible && !reduceMotion && !SystemParameters.HighContrast && SystemParameters.ClientAreaAnimation;
+    bool MayAnimate => window.IsVisible && !reduceMotion && !highContrast && SystemParameters.ClientAreaAnimation;
+    bool HasAudioRoute => audioCaption.Length != 0;
+    bool CapturingAudio => !muteState && !audioPaused && !audioCaption.StartsWith("连接中", StringComparison.Ordinal);
 
     internal ResidentBar(Window owner, Action mute, Action stop, Action reveal, Func<string, bool> submit, bool taskOnly = false, int slot = 0, Action interrupt = null)
     {
@@ -86,22 +96,31 @@ internal sealed class ResidentBar : IDisposable
             AllowsTransparency = true, Background = Brushes.Transparent,
             WindowStartupLocation = WindowStartupLocation.Manual, SizeToContent = SizeToContent.Height,
             Width = 328, UseLayoutRounding = true,
-            FontFamily = new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI"),
+            FontFamily = FloatingGlass.Typeface,
             FontSize = 15, Language = XmlLanguage.GetLanguage("zh-CN")
         };
         AutomationProperties.SetAutomationId(window, "ResidentBar");
 
         var contents = new StackPanel();
-        var shell = new Border { Child = contents, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(24) };
+        var surface = new Grid();
+        surface.Children.Add(new ScrollViewer
+        {
+            Content = contents, Focusable = false,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        });
+        surface.Children.Add(FloatingGlass.CreateBevel());
+        shell = new Border { Child = surface, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(25) };
         Use(shell, Border.BackgroundProperty, "ResidentPlate");
         Use(shell, Border.BorderBrushProperty, "ResidentLine");
         window.Content = shell;
         KeyboardNavigation.SetTabNavigation(shell, KeyboardNavigationMode.Cycle);
 
-        var overview = new Grid { Margin = new Thickness(7, 4, 7, 4) };
+        var overview = new Grid { Margin = new Thickness(8, 6, 8, 6) };
         overview.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         overview.ColumnDefinitions.Add(new ColumnDefinition());
         overview.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        overview.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         overview.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         overview.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         contents.Children.Add(overview);
@@ -109,22 +128,34 @@ internal sealed class ResidentBar : IDisposable
         wave = new Wave { Width = 34, Height = 30, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         Use(wave, Wave.StrokeProperty, "ResidentWave");
         Use(wave, Wave.GlowProperty, "ResidentGlow");
-        var gripWave = new Border
+        gripWave = new Border
         {
-            Width = 36, MinHeight = 36, Margin = new Thickness(0, 0, 6, 0), CornerRadius = new CornerRadius(18),
-            Child = taskOnly ? ActionGlyph() : wave, Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center
+            Width = GripFace, MinHeight = GripFace, Margin = new Thickness(0, 0, GripWidth - GripFace, 0), CornerRadius = new CornerRadius(18),
+            Child = taskOnly ? ActionGlyph() : wave, VerticalAlignment = VerticalAlignment.Center
         };
+        Use(gripWave, Border.BackgroundProperty, "ResidentLens");
         InstallDrag(gripWave);
         overview.Children.Add(gripWave);
 
-        var identity = new StackPanel
+        audioText = Text(16, true);
+        audioText.Margin = new Thickness(0, 3, 8, 3);
+        audioText.VerticalAlignment = VerticalAlignment.Center;
+        audioText.Background = Brushes.Transparent;
+        AutomationProperties.SetAutomationId(audioText, "ResidentAudioRoute");
+        AutomationProperties.SetLiveSetting(audioText, AutomationLiveSetting.Polite);
+        Grid.SetColumn(audioText, 1);
+        Grid.SetColumnSpan(audioText, 2);
+        InstallDrag(audioText);
+        overview.Children.Add(audioText);
+
+        identity = new StackPanel
         {
             Margin = new Thickness(0, 0, 6, 0), Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center
         };
         Grid.SetColumn(identity, 1);
         InstallDrag(identity);
         overview.Children.Add(identity);
-        var stateLine = new Grid();
+        stateLine = new Grid();
         stateLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         stateLine.ColumnDefinitions.Add(new ColumnDefinition());
         identity.Children.Add(stateLine);
@@ -135,18 +166,25 @@ internal sealed class ResidentBar : IDisposable
             RenderTransform = statusScale, RenderTransformOrigin = new Point(.5, .5)
         };
         stateLine.Children.Add(statusDot);
-        statusText = Text(15, true);
+        statusText = Text(16);
         statusText.TextWrapping = TextWrapping.NoWrap;
         statusText.TextTrimming = TextTrimming.CharacterEllipsis;
         Grid.SetColumn(statusText, 1);
         AutomationProperties.SetAutomationId(statusText, "ResidentStatus");
         AutomationProperties.SetLiveSetting(statusText, AutomationLiveSetting.Polite);
+        Use(statusText, TextBlock.ForegroundProperty, "ResidentStatusInk");
         stateLine.Children.Add(statusText);
+        taskTargetText = Text(15);
+        taskTargetText.TextWrapping = TextWrapping.NoWrap;
+        taskTargetText.TextTrimming = TextTrimming.CharacterEllipsis;
+        taskTargetText.Margin = new Thickness(11, 0, 0, 0);
+        AutomationProperties.SetAutomationId(taskTargetText, "ResidentTaskTarget");
+        identity.Children.Add(taskTargetText);
         protectionNotice = Text(14);
         protectionNotice.Text = "仅显示基本状态";
         identity.Children.Add(protectionNotice);
 
-        var headerControls = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        headerControls = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         controlRail = new Border { Child = headerControls, CornerRadius = new CornerRadius(20), VerticalAlignment = VerticalAlignment.Center };
         Use(controlRail, Border.BackgroundProperty, "ResidentControl");
         Grid.SetColumn(controlRail, 2);
@@ -154,14 +192,15 @@ internal sealed class ResidentBar : IDisposable
         muteButton = Button("ResidentMute", "静音", () => mute(), icon: MicIcon, inRail: true);
         inputButton = Button("ResidentInput", "打字", ToggleInput, icon: TypeIcon, inRail: true);
         reviewButton = Button("ResidentReview", "去确认", RevealOwner, primary: true);
+        DescribeButton(reviewButton, "在主面板核对这一步");
         panelButton = Button("ResidentPanel", "回到主面板", RevealOwner, icon: HomeIcon);
         stopButton = Button("ResidentStop", "停止", () =>
         {
-            if (taskOnly) window.Close();
+            if (taskOnly) CloseFromControl();
             else interrupt?.Invoke();
         }, icon: StopIcon, inRail: true);
         DescribeButton(stopButton, taskOnly ? "停止本次任务" : "停止当前操作，保留对话");
-        endButton = Button("ResidentEnd", "结束对话", () => window.Close(), icon: EndIcon, inRail: true);
+        endButton = Button("ResidentEnd", "结束对话", CloseFromControl, icon: EndIcon, inRail: true);
         DescribeButton(endButton, "结束对话并关闭麦克风");
         detailsButton = Button("ResidentDetails", "查看详情", ToggleDetails, icon: DetailsIcon, inRail: true);
         AutomationProperties.SetAcceleratorKey(muteButton, "Ctrl+D");
@@ -170,7 +209,7 @@ internal sealed class ResidentBar : IDisposable
             headerControls.Children.Add(button);
 
         previewText = Text(15);
-        previewText.Margin = new Thickness(4, 8, 4, 0);
+        previewText.Margin = new Thickness(3, 8, 3, 0);
         previewText.TextWrapping = TextWrapping.NoWrap;
         previewText.TextTrimming = TextTrimming.CharacterEllipsis;
         AutomationProperties.SetAutomationId(previewText, "ResidentPreview");
@@ -178,23 +217,33 @@ internal sealed class ResidentBar : IDisposable
         {
             Child = previewText, BorderThickness = new Thickness(0, 1, 0, 0), Margin = new Thickness(12, 0, 12, 11)
         };
-        Use(previewRow, Border.BorderBrushProperty, "ResidentLine");
+        Use(previewRow, Border.BorderBrushProperty, "ResidentDivider");
         contents.Children.Add(previewRow);
 
-        expanded = new StackPanel { Margin = new Thickness(12, 2, 12, 11) };
-        contents.Children.Add(expanded);
-        var details = new StackPanel { Margin = new Thickness(4, 9, 4, 0) };
+        expanded = new StackPanel();
+        lower = new Border
+        {
+            Child = expanded, Padding = new Thickness(10),
+            Margin = new Thickness(8, 0, 8, 8), BorderThickness = new Thickness(1)
+        };
+        Use(lower, Border.BackgroundProperty, "ResidentPaper");
+        Use(lower, Border.BorderBrushProperty, "ResidentPaperRim");
+        Use(lower, Border.CornerRadiusProperty, "ResidentInnerRadius");
+        contents.Children.Add(lower);
+        var details = new StackPanel();
         scopeText = Text(16, true);
         AutomationProperties.SetAutomationId(scopeText, "ResidentTarget");
-        details.Children.Add(scopeText);
+        Use(scopeText, TextBlock.ForegroundProperty, "ResidentPaperInk");
+        scopeText.Margin = new Thickness(2, 0, 2, 8);
+        expanded.Children.Add(scopeText);
         usageText = Text(15);
-        usageText.Margin = new Thickness(0, 3, 0, 0);
+        usageText.Margin = new Thickness(2, 0, 2, 0);
+        Use(usageText, TextBlock.ForegroundProperty, "ResidentPaperInk");
         details.Children.Add(usageText);
         detailText = Field("ResidentDetailBody", "最近一条回复或草稿", true);
         detailText.Margin = new Thickness(0, 9, 0, 0);
         details.Children.Add(detailText);
-        detailSection = new Border { Child = details, BorderThickness = new Thickness(0, 1, 0, 0) };
-        Use(detailSection, Border.BorderBrushProperty, "ResidentLine");
+        detailSection = new Border { Child = details };
         expanded.Children.Add(detailSection);
 
         editor = Field("ResidentEditor", "输入要求", false);
@@ -207,22 +256,38 @@ internal sealed class ResidentBar : IDisposable
         inputField.Children.Add(editor);
         inputHint = Text(15);
         inputHint.Text = "写下你想做的事";
+        Use(inputHint, TextBlock.ForegroundProperty, "ResidentPaperInk");
         inputHint.Margin = new Thickness(13, 10, 13, 8);
         inputHint.VerticalAlignment = VerticalAlignment.Top;
         inputHint.IsHitTestVisible = false;
         inputField.Children.Add(inputHint);
         expanded.Children.Add(inputField);
+        inputFeedback = Text(15);
+        Use(inputFeedback, TextBlock.ForegroundProperty, "ResidentPaperInk");
+        inputFeedback.Margin = new Thickness(2, 6, 2, 0);
+        inputFeedback.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetLiveSetting(inputFeedback, AutomationLiveSetting.Polite);
+        expanded.Children.Add(inputFeedback);
 
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 7, 0, 0) };
         sendButton = Button("ResidentSubmit", "发送", Send, primary: true);
         actions.Children.Add(panelButton);
-        actions.Children.Add(Button("ResidentFold", "收起", () => SetFold(Fold.Closed)));
+        var foldButton = Button("ResidentFold", "收起", () => SetFold(Fold.Closed));
+        actions.Children.Add(foldButton);
         actions.Children.Add(sendButton);
         expanded.Children.Add(actions);
-        editor.TextChanged += (s, e) => PresentEditor();
+        ColorPaperButton(panelButton, primary: false);
+        ColorPaperButton(foldButton, primary: false);
+        ColorPaperButton(sendButton, primary: true);
+        editor.TextChanged += (s, e) =>
+        {
+            inputFeedback.Visibility = Visibility.Collapsed;
+            PresentEditor();
+        };
 
         ApplyPalette(SystemParameters.HighContrast);
         Present();
+        ArrangeHeader(window.Width);
         window.Activated += OnActivated;
         window.Deactivated += OnDeactivated;
         window.PreviewKeyDown += OnKey;
@@ -257,7 +322,7 @@ internal sealed class ResidentBar : IDisposable
     {
         var button = new Button
         {
-            Name = id, Content = label, MinHeight = 40, MinWidth = 40, Cursor = Cursors.Hand,
+            Name = id, Content = label, MinHeight = 44, MinWidth = 44, Cursor = Cursors.Hand,
             Padding = icon == null ? new Thickness(11, 0, 11, 0) : new Thickness(8, 0, 8, 0),
             Margin = new Thickness(1, 0, 1, 0), FontSize = 15, FontWeight = FontWeights.SemiBold,
             FocusVisualStyle = null,
@@ -281,6 +346,14 @@ internal sealed class ResidentBar : IDisposable
         Use(button, Control.ForegroundProperty, primary ? "ResidentOnSignal" : "ResidentInk");
         if (inRail && !primary) button.Background = Brushes.Transparent;
         else Use(button, Control.BackgroundProperty, primary ? "ResidentSignal" : "ResidentControl");
+        Use(button, Control.BorderBrushProperty, "ResidentFocus");
+    }
+
+    static void ColorPaperButton(Button button, bool primary)
+    {
+        Use(button, Control.ForegroundProperty, primary ? "ResidentOnSignal" : "ResidentPaperInk");
+        Use(button, Control.BackgroundProperty, primary ? "ResidentSignal" : "ResidentField");
+        Use(button, Control.BorderBrushProperty, primary ? "ResidentOnSignal" : "ResidentPaperFocus");
     }
 
     static void DescribeButton(Button button, string hint)
@@ -291,7 +364,11 @@ internal sealed class ResidentBar : IDisposable
 
     static void ShowAction(Button button, string label, Geometry icon, string hint, bool primary)
     {
-        if (ReferenceEquals(button.Tag, icon) && Equals(button.ToolTip, hint)) return;
+        if (ReferenceEquals(button.Tag, icon) && Equals(button.ToolTip, hint))
+        {
+            ColorButton(button, primary, inRail: true);
+            return;
+        }
         button.Content = label;
         button.Tag = icon;
         AutomationProperties.SetName(button, label);
@@ -310,8 +387,8 @@ internal sealed class ResidentBar : IDisposable
             Template = (ControlTemplate)templates["Text"]
         };
         Use(box, Control.BackgroundProperty, "ResidentField");
-        Use(box, Control.ForegroundProperty, "ResidentInk");
-        Use(box, TextBox.CaretBrushProperty, "ResidentInk");
+        Use(box, Control.ForegroundProperty, "ResidentPaperInk");
+        Use(box, TextBox.CaretBrushProperty, "ResidentPaperInk");
         Use(box, TextBox.SelectionBrushProperty, "ResidentSignal");
         ContextMenuService.SetIsEnabled(box, false);
         CommandManager.AddPreviewCanExecuteHandler(box, (s, e) =>
@@ -340,27 +417,29 @@ internal sealed class ResidentBar : IDisposable
     </DataTemplate>
     <ControlTemplate x:Key=""Button"" TargetType=""Button"">
         <Grid Background=""Transparent"">
-            <Border Background=""{TemplateBinding Background}"" CornerRadius=""20""/>
-            <Border x:Name=""Feedback"" Background=""{TemplateBinding Foreground}"" CornerRadius=""20"" Opacity=""0"" IsHitTestVisible=""False""/>
-            <ContentPresenter x:Name=""Face"" Margin=""{TemplateBinding Padding}"" VerticalAlignment=""Center"" HorizontalAlignment=""Center"" RenderTransformOrigin="".5,.5""/>
-            <Border x:Name=""Focus"" BorderBrush=""{DynamicResource ResidentFocus}"" BorderThickness=""2"" CornerRadius=""20"" Visibility=""Collapsed"" IsHitTestVisible=""False""/>
+            <Border Background=""{TemplateBinding Background}"" CornerRadius=""{DynamicResource ResidentButtonRadius}""/>
+            <Border x:Name=""Feedback"" Background=""{TemplateBinding Foreground}"" CornerRadius=""{DynamicResource ResidentButtonRadius}"" Opacity=""0"" IsHitTestVisible=""False""/>
+            <ContentPresenter Margin=""{TemplateBinding Padding}"" VerticalAlignment=""Center"" HorizontalAlignment=""Center""/>
+            <Border x:Name=""Focus"" Margin=""2"" BorderBrush=""{TemplateBinding BorderBrush}"" BorderThickness=""2"" CornerRadius=""{DynamicResource ResidentButtonRadius}"" Visibility=""Collapsed"" IsHitTestVisible=""False""/>
         </Grid>
         <ControlTemplate.Triggers>
             <Trigger Property=""IsMouseOver"" Value=""True""><Setter TargetName=""Feedback"" Property=""Opacity"" Value="".10""/></Trigger>
             <Trigger Property=""IsPressed"" Value=""True"">
                 <Setter TargetName=""Feedback"" Property=""Opacity"" Value="".20""/>
-                <Setter TargetName=""Face"" Property=""RenderTransform""><Setter.Value><ScaleTransform ScaleX="".93"" ScaleY="".93""/></Setter.Value></Setter>
             </Trigger>
             <Trigger Property=""IsKeyboardFocused"" Value=""True""><Setter TargetName=""Focus"" Property=""Visibility"" Value=""Visible""/></Trigger>
-            <Trigger Property=""IsEnabled"" Value=""False""><Setter Property=""Opacity"" Value="".52""/></Trigger>
+            <Trigger Property=""IsEnabled"" Value=""False"">
+                <Setter Property=""Foreground"" Value=""{DynamicResource ResidentPaperInk}""/>
+                <Setter Property=""Background"" Value=""{DynamicResource ResidentField}""/>
+            </Trigger>
         </ControlTemplate.Triggers>
     </ControlTemplate>
     <ControlTemplate x:Key=""Text"" TargetType=""TextBox"">
-        <Border x:Name=""Edge"" Background=""{TemplateBinding Background}"" CornerRadius=""13"" BorderThickness=""1"" BorderBrush=""{DynamicResource ResidentLine}"">
+        <Border x:Name=""Edge"" Background=""{TemplateBinding Background}"" CornerRadius=""{DynamicResource ResidentInnerRadius}"" BorderThickness=""2"" BorderBrush=""{DynamicResource ResidentFieldOutline}"">
             <ScrollViewer x:Name=""PART_ContentHost"" Focusable=""False"" Margin=""{TemplateBinding Padding}""/>
         </Border>
         <ControlTemplate.Triggers>
-            <Trigger Property=""IsKeyboardFocusWithin"" Value=""True""><Setter TargetName=""Edge"" Property=""BorderBrush"" Value=""{DynamicResource ResidentFocus}""/></Trigger>
+            <Trigger Property=""IsKeyboardFocusWithin"" Value=""True""><Setter TargetName=""Edge"" Property=""BorderBrush"" Value=""{DynamicResource ResidentPaperFocus}""/></Trigger>
         </ControlTemplate.Triggers>
     </ControlTemplate>
 </ResourceDictionary>");
@@ -414,15 +493,16 @@ internal sealed class ResidentBar : IDisposable
     void ApplyTarget(string targetName)
     {
         var nextTarget = protectedContent ? (targetName ?? "").Trim() : "";
-        if (!string.Equals(target, nextTarget, StringComparison.Ordinal))
+        if (targetInitialized && !string.Equals(target, nextTarget, StringComparison.Ordinal))
         {
             Interlocked.Increment(ref targetVersion);
-            target = nextTarget;
             state = "";
             detailText.Clear();
             editor.Clear();
             SetFold(Fold.Closed);
         }
+        target = nextTarget;
+        targetInitialized = true;
         Present();
     }
 
@@ -457,14 +537,65 @@ internal sealed class ResidentBar : IDisposable
             this.awaitingReview = awaitingReview;
             this.state = protectedContent ? (state ?? "").Trim() : "";
             if (awaitingReview && fold == Fold.Input) SetFold(Fold.Closed);
-            if (muted || !protectedContent) wave.SetLevel(0, MayAnimate && protectedContent);
+            if (muted || !protectedContent) ResetLevel();
             Present();
 
             if (reviewStarted || workStarted || micChanged || oldTitle != statusText.Text)
                 AnimateStatus(reviewStarted, workStarted);
-            if (oldTitle != statusText.Text && UIElementAutomationPeer.FromElement(statusText) is AutomationPeer peer)
-                peer.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            if (oldTitle != statusText.Text) RaiseLiveRegion(statusText);
         });
+    }
+
+    // Captions are fixed status labels from the audio session, safe to show without capture exclusion.
+    internal void AudioRoute(string caption, bool remote)
+    {
+        if (taskOnly) return;
+        var next = (caption ?? "").Trim();
+        var version = Interlocked.Increment(ref latestAudioRoute);
+        OnUi(() =>
+        {
+            if (disposed || version <= appliedAudioRoute) return;
+            appliedAudioRoute = version;
+            if (audioCaption == next && audioRemote == remote) return;
+
+            var hadRoute = HasAudioRoute;
+
+            audioCaption = next;
+            audioRemote = remote;
+            audioPaused = next == "已静音" || next == "语音已暂停" || next == "正在恢复收音";
+            bool remoteRoute = HasAudioRoute && audioRemote && !audioPaused;
+            Use(wave, Wave.StrokeProperty, remoteRoute ? "ResidentRemoteAudio" : "ResidentWave");
+            Use(audioText, TextBlock.ForegroundProperty, remoteRoute ? "ResidentRemoteAudio" : "ResidentInk");
+            ResetLevel();
+            if (hadRoute != HasAudioRoute) ArrangeHeader(window.Width);
+            Present();
+        });
+    }
+
+    void PresentAudio()
+    {
+        audioText.Visibility = HasAudioRoute ? Visibility.Visible : Visibility.Collapsed;
+        if (wave.SetQuiet(!CapturingAudio)) ResetLevel();
+        if (!HasAudioRoute)
+        {
+            audioText.Text = "";
+            AutomationProperties.SetName(audioText, "");
+            return;
+        }
+
+        var capture = audioPaused ? "" : CapturingAudio ? "收音中" : "未收音";
+        var text = capture.Length == 0 ? audioCaption : capture + " · " + audioCaption;
+        if (audioText.Text == text) return;
+        audioText.Text = text;
+        var spokenRoute = audioCaption.Replace(" → ", "发送至 ").Replace(" · ", "，");
+        AutomationProperties.SetName(audioText, capture.Length == 0 ? spokenRoute : capture + "，" + spokenRoute);
+        RaiseLiveRegion(audioText);
+    }
+
+    static void RaiseLiveRegion(TextBlock text)
+    {
+        if (AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            UIElementAutomationPeer.CreatePeerForElement(text)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     internal void Usage(long seconds, int requests, int limit)
@@ -480,6 +611,9 @@ internal sealed class ResidentBar : IDisposable
     void RefreshScope()
     {
         scopeText.Text = !protectedContent ? "仅显示基本状态" : target.Length == 0 ? NoTarget : target;
+        bool showTaskTarget = taskOnly && protectedContent && target.Length != 0 && fold != Fold.Detail;
+        taskTargetText.Text = showTaskTarget ? target : "";
+        taskTargetText.Visibility = showTaskTarget ? Visibility.Visible : Visibility.Collapsed;
         usageText.Text = protectedContent ? usage : "";
         usageText.Visibility = usageText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -491,9 +625,15 @@ internal sealed class ResidentBar : IDisposable
             OnUi(() =>
             {
                 Interlocked.Exchange(ref levelPosted, 0);
-                if (!disposed && protectedContent && !muteState)
+                if (!disposed && protectedContent && CapturingAudio)
                     wave.SetLevel(Volatile.Read(ref pendingLevel) / 100.0, MayAnimate);
             });
+    }
+
+    void ResetLevel()
+    {
+        Interlocked.Exchange(ref pendingLevel, 0);
+        wave.SetLevel(0, false);
     }
 
     void OnUi(Action action)
@@ -517,10 +657,12 @@ internal sealed class ResidentBar : IDisposable
 
     void Present()
     {
+        PresentAudio();
         statusText.Text = awaitingReview ? "需要确认" : state.Length > 0 ? state :
+            HasAudioRoute ? (working ? "正在处理" : "等待输入") :
             taskOnly ? "正在处理" : muteState ? "已静音" : working ? "正在处理" : "正在听";
         Use(statusDot, Border.BackgroundProperty, awaitingReview ? "ResidentReviewDot" :
-            muteState ? "ResidentInk" : working ? "ResidentWorkDot" : "ResidentListenDot");
+            working ? "ResidentWorkDot" : muteState ? "ResidentInk" : "ResidentListenDot");
         protectionNotice.Visibility = source != null && !protectedContent ? Visibility.Visible : Visibility.Collapsed;
         RefreshScope();
         var detail = protectedContent ? detailText.Text : "";
@@ -531,24 +673,28 @@ internal sealed class ResidentBar : IDisposable
             (statusText.Text == "已静音" && (detail == "可以继续打字。点「恢复收音」继续说。" ||
                 detail == "点击浮窗上的「恢复收音」。"));
         previewRow.Visibility = hasDetail && !idleHint && fold != Fold.Detail ? Visibility.Visible : Visibility.Collapsed;
-        if (muteState) ShowAction(muteButton, "恢复收音", MutedIcon, "恢复收音  ·  Ctrl+D", primary: true);
+        if (muteState) ShowAction(muteButton, "恢复收音", MutedIcon, "恢复收音  ·  Ctrl+D",
+            primary: !awaitingReview && fold != Fold.Input);
         else ShowAction(muteButton, "静音", MicIcon, "静音  ·  Ctrl+D", primary: false);
         muteButton.Visibility = taskOnly ? Visibility.Collapsed : Visibility.Visible;
         if (taskOnly || !protectedContent)
             ShowAction(inputButton, "主面板", HomeIcon, taskOnly ? "回到主面板" : "回到主面板  ·  F9", primary: false);
-        else if (fold == Fold.Input) ShowAction(inputButton, "收起输入", FoldIcon, "收起输入  ·  F9", primary: true);
+        else if (fold == Fold.Input) ShowAction(inputButton, "收起输入", FoldIcon, "收起输入  ·  F9", primary: false);
         else ShowAction(inputButton, "打字", TypeIcon, "打字  ·  F9", primary: false);
-        if (fold == Fold.Detail) ShowAction(detailsButton, "收起详情", FoldIcon, "收起详情", primary: true);
+        if (fold == Fold.Detail) ShowAction(detailsButton, "收起详情", FoldIcon, "收起详情", primary: !awaitingReview);
         else ShowAction(detailsButton, "查看详情", DetailsIcon,
             taskOnly ? "查看当前应用与任务详情" : "查看当前应用、用量与回复", primary: false);
         inputButton.Visibility = awaitingReview ? Visibility.Collapsed : Visibility.Visible;
         reviewButton.Visibility = awaitingReview ? Visibility.Visible : Visibility.Collapsed;
         detailsButton.Visibility = protectedContent ? Visibility.Visible : Visibility.Collapsed;
         panelButton.Visibility = fold == Fold.Detail && !taskOnly && !awaitingReview ? Visibility.Visible : Visibility.Collapsed;
-        stopButton.Visibility = taskOnly || canInterrupt || working || awaitingReview ? Visibility.Visible : Visibility.Collapsed;
+        stopButton.Visibility = taskOnly || interrupt != null && (canInterrupt || working || awaitingReview)
+            ? Visibility.Visible : Visibility.Collapsed;
         endButton.Visibility = taskOnly ? Visibility.Collapsed : Visibility.Visible;
         expanded.Visibility = fold == Fold.Closed ? Visibility.Collapsed : Visibility.Visible;
+        lower.Visibility = expanded.Visibility;
         inputField.Visibility = fold == Fold.Input ? Visibility.Visible : Visibility.Collapsed;
+        if (fold != Fold.Input) inputFeedback.Visibility = Visibility.Collapsed;
         sendButton.Visibility = inputField.Visibility;
         detailSection.Visibility = fold == Fold.Detail ? Visibility.Visible : Visibility.Collapsed;
         detailText.Visibility = hasDetail && fold == Fold.Detail ? Visibility.Visible : Visibility.Collapsed;
@@ -576,7 +722,7 @@ internal sealed class ResidentBar : IDisposable
         detailText.Clear();
         previewText.Text = "";
         editor.Clear();
-        wave.SetLevel(0, false);
+        ResetLevel();
         SetFold(Fold.Closed);
         Present();
     }
@@ -602,15 +748,36 @@ internal sealed class ResidentBar : IDisposable
         reveal();
     }
 
+    void CloseFromControl()
+    {
+        SetFold(Fold.Closed);
+        window.Close();
+    }
+
     void Send()
     {
         RefreshProtection(false);
-        if (!protectedContent || fold != Fold.Input || awaitingReview || composing) return;
+        if (!protectedContent || fold != Fold.Input || awaitingReview || composing || submitting) return;
         var message = editor.Text.Trim();
         if (message.Length == 0) return;
-        if (!submit(message) || disposed) return;
-        editor.Clear();
-        SetFold(Fold.Closed);
+        submitting = true;
+        var scope = targetVersion;
+        bool accepted;
+        try { accepted = submit(message); }
+        finally { submitting = false; }
+        if (disposed || scope != targetVersion) return;
+        if (accepted)
+        {
+            editor.Clear();
+            SetFold(Fold.Closed);
+        }
+        else if (fold == Fold.Input)
+        {
+            inputFeedback.Text = "未发送，草稿已保留。";
+            inputFeedback.Visibility = Visibility.Visible;
+            RaiseLiveRegion(inputFeedback);
+            editor.Focus();
+        }
     }
 
     void SetFold(Fold next, bool restoreFocus = true)
@@ -623,12 +790,13 @@ internal sealed class ResidentBar : IDisposable
         composing = false;
         // Keep an unfinished draft on blur. Sending, Escape, a scope change or losing protection clears it.
         Present();
-        expanded.BeginAnimation(UIElement.OpacityProperty, null);
+        lower.BeginAnimation(Border.OpacityProperty, null);
         if (fold == Fold.Closed)
         {
             SetPassive(true);
             if (Keyboard.FocusedElement is DependencyObject focused && Window.GetWindow(focused) == window)
                 Keyboard.ClearFocus();
+            FocusManager.SetFocusedElement(window, null);
             if (restoreFocus && wasForeground && IsOnCurrentDesktop(foregroundBeforeEdit))
                 SetForegroundWindow(foregroundBeforeEdit);
             foregroundBeforeEdit = IntPtr.Zero;
@@ -644,8 +812,12 @@ internal sealed class ResidentBar : IDisposable
         try
         {
             SetPassive(false);
-            if (MayAnimate) expanded.BeginAnimation(UIElement.OpacityProperty, Ease(.52, 1, 150));
-            window.Activate();
+            if (MayAnimate) lower.BeginAnimation(Border.OpacityProperty, Ease(.82, 1, 160));
+            if (window.IsVisible)
+            {
+                window.UpdateLayout();
+                window.Activate();
+            }
             FocusFold();
         }
         finally { focusTransition = false; }
@@ -653,7 +825,11 @@ internal sealed class ResidentBar : IDisposable
 
     void FocusFold()
     {
-        if (fold == Fold.Input) editor.Focus();
+        if (fold == Fold.Input)
+        {
+            FocusManager.SetFocusedElement(window, editor);
+            editor.Focus();
+        }
         if (fold == Fold.Detail)
         {
             if (detailText.Visibility == Visibility.Visible) detailText.Focus();
@@ -723,6 +899,7 @@ internal sealed class ResidentBar : IDisposable
         {
             if (source == null || !GetWindowRect(source.Handle, out dragRect)) return;
             dragStart = grip.PointToScreen(e.GetPosition(grip));
+            dragMoving = false;
             grip.CaptureMouse();
             e.Handled = true;
         };
@@ -731,8 +908,8 @@ internal sealed class ResidentBar : IDisposable
             if (source == null || !grip.IsMouseCaptured || e.LeftButton != MouseButtonState.Pressed) return;
             var current = grip.PointToScreen(e.GetPosition(grip));
             var offset = current - dragStart;
-            if (Math.Abs(offset.X) < 3 && Math.Abs(offset.Y) < 3 && !moved) return;
-            moved = true;
+            if (!dragMoving && Math.Abs(offset.X) < 3 && Math.Abs(offset.Y) < 3) return;
+            dragMoving = moved = true;
             Move(dragRect.Left + (int)offset.X, dragRect.Top + (int)offset.Y);
         };
         grip.MouseLeftButtonUp += (s, e) =>
@@ -751,19 +928,38 @@ internal sealed class ResidentBar : IDisposable
 
     void ArrangeHeader(double width)
     {
+        bool routed = HasAudioRoute;
+        Grid.SetRow(identity, routed ? 1 : 0);
+        Grid.SetColumn(identity, routed ? 0 : 1);
+        gripWave.MinHeight = GripFace;
+        stateLine.ColumnDefinitions[0].Width = routed ? new GridLength(GripWidth) : GridLength.Auto;
+        protectionNotice.Margin = routed ? new Thickness(GripWidth, 0, 0, 0) : new Thickness(0);
+        statusText.TextWrapping = TextWrapping.Wrap;
+        statusText.TextTrimming = TextTrimming.None;
+
         double minimum = taskOnly ? 214 : 302 + (stopButton.Visibility == Visibility.Visible ? 42 : 0);
         if (awaitingReview) minimum += 12;
-        bool shortRow = width < minimum;
-        Grid.SetRow(controlRail, shortRow ? 1 : 0);
+        bool shortRow = width < (routed ? 390 : minimum);
+        double gap = width < 246 ? 0 : 1;
+        foreach (Button button in headerControls.Children)
+        {
+            button.Margin = new Thickness(gap, 0, gap, 0);
+            button.MinWidth = width < 246 ? 40 : 44;
+            button.MinHeight = 44;
+        }
+        Grid.SetColumnSpan(identity, routed ? (shortRow ? 3 : 2) : 1);
+        int actionRow = routed ? 1 : 0;
+        Grid.SetRow(controlRail, shortRow ? actionRow + 1 : actionRow);
         Grid.SetColumn(controlRail, shortRow ? 0 : 2);
         Grid.SetColumnSpan(controlRail, shortRow ? 3 : 1);
         controlRail.HorizontalAlignment = shortRow ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         controlRail.Margin = shortRow ? new Thickness(0, 4, 0, 0) : new Thickness(0);
+        if (!routed && shortRow) Grid.SetColumnSpan(identity, 2);
     }
 
     double PreferredWidth()
     {
-        if (fold != Fold.Closed || previewRow.Visibility == Visibility.Visible) return 400;
+        if (HasAudioRoute || fold != Fold.Closed || previewRow.Visibility == Visibility.Visible) return 400;
         double width = taskOnly ? 264 : (protectedContent ? 328 : 316) + (stopButton.Visibility == Visibility.Visible ? 42 : 0);
         return awaitingReview ? width + 12 : width;
     }
@@ -787,6 +983,7 @@ internal sealed class ResidentBar : IDisposable
         if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info)) return;
         var dpi = source.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
         double available = Math.Max(1, (info.Work.Right - info.Work.Left) / dpi.M11 - 24);
+        window.MaxHeight = Math.Max(1, (info.Work.Bottom - info.Work.Top) / dpi.M22 - 24);
         var width = Math.Min(PreferredWidth(), available);
         if (Math.Abs(window.Width - width) >= 1) window.Width = width;
         ArrangeHeader(width);
@@ -832,7 +1029,7 @@ internal sealed class ResidentBar : IDisposable
 
     void FinishMotion()
     {
-        expanded.BeginAnimation(UIElement.OpacityProperty, null);
+        lower.BeginAnimation(Border.OpacityProperty, null);
         statusDot.BeginAnimation(UIElement.OpacityProperty, null);
         statusScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
         statusScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
@@ -854,25 +1051,38 @@ internal sealed class ResidentBar : IDisposable
 
     void ApplyPalette(bool highContrast)
     {
+        this.highContrast = highContrast;
         var resources = window.Resources;
-        resources["ResidentPlate"] = highContrast ? (Brush)SystemColors.WindowBrush :
-            new LinearGradientBrush(Color.FromArgb(237, 22, 43, 74), Color.FromArgb(247, 7, 15, 30), 65);
-        resources["ResidentInk"] = highContrast ? SystemColors.WindowTextBrush : Solid(0xF3F8FF);
-        resources["ResidentLine"] = highContrast ? SystemColors.WindowTextBrush : Solid(0x425D84);
-        resources["ResidentWave"] = highContrast ? SystemColors.WindowTextBrush : Solid(0x8BE1FF);
-        resources["ResidentGlow"] = highContrast ? (Brush)Brushes.Transparent :
-            new RadialGradientBrush(Color.FromArgb(129, 29, 161, 255), Color.FromArgb(0, 29, 161, 255));
-        resources["ResidentControl"] = highContrast ? SystemColors.WindowBrush : Solid(0x1A365A);
-        resources["ResidentField"] = highContrast ? SystemColors.WindowBrush : Solid(0x112541);
-        resources["ResidentSignal"] = highContrast ? SystemColors.HighlightBrush : Solid(0x145FC4);
+        var text = SystemColors.WindowTextBrush;
+        var background = SystemColors.WindowBrush;
+        shell.CornerRadius = new CornerRadius(highContrast ? 0 : 25);
+        resources["ResidentPlate"] = highContrast ? background : FloatingGlass.Navy;
+        resources["ResidentInk"] = highContrast ? text : FloatingGlass.BrightInk;
+        resources["ResidentStatusInk"] = highContrast ? text : FloatingGlass.SecondaryInk;
+        resources["ResidentLine"] = highContrast ? text : FloatingGlass.Rim;
+        resources["ResidentDivider"] = highContrast ? text : FloatingGlass.Solid(0x49668A);
+        resources["FloatingBevel"] = highContrast ? Brushes.Transparent : FloatingGlass.Bevel;
+        resources["ResidentWave"] = highContrast ? text : FloatingGlass.Solid(0xCFF5FF);
+        resources["ResidentRemoteAudio"] = highContrast ? text : FloatingGlass.Solid(0xBEE9FF);
+        resources["ResidentGlow"] = highContrast ? Brushes.Transparent : FloatingGlass.LensGlow;
+        resources["ResidentLens"] = highContrast ? Brushes.Transparent : FloatingGlass.Lens;
+        resources["ResidentControl"] = highContrast ? background : FloatingGlass.Rail;
+        resources["ResidentPaper"] = highContrast ? background : FloatingGlass.Porcelain;
+        resources["ResidentPaperRim"] = highContrast ? text : FloatingGlass.PorcelainRim;
+        resources["ResidentPaperInk"] = highContrast ? text : FloatingGlass.Ink;
+        resources["ResidentPaperFocus"] = highContrast ? SystemColors.HighlightBrush : FloatingGlass.Blue;
+        resources["ResidentField"] = highContrast ? background : Brushes.White;
+        resources["ResidentFieldOutline"] = highContrast ? text : FloatingGlass.Solid(0x8298B7);
+        resources["ResidentInnerRadius"] = new CornerRadius(highContrast ? 0 : 16);
+        resources["ResidentButtonRadius"] = new CornerRadius(highContrast ? 0 : 22);
+        resources["ResidentSignal"] = highContrast ? SystemColors.HighlightBrush : FloatingGlass.Blue;
         resources["ResidentOnSignal"] = highContrast ? SystemColors.HighlightTextBrush : Brushes.White;
-        resources["ResidentFocus"] = highContrast ? SystemColors.WindowTextBrush : Solid(0xA6E7FF);
-        resources["ResidentReviewDot"] = highContrast ? SystemColors.WindowTextBrush : Solid(0xFFD389);
-        resources["ResidentWorkDot"] = highContrast ? SystemColors.WindowTextBrush : Solid(0x83ACFF);
-        resources["ResidentListenDot"] = highContrast ? SystemColors.WindowTextBrush : Solid(0x8BE1FF);
+        resources["ResidentFocus"] = highContrast ? text : FloatingGlass.Solid(0xBDEBFF);
+        resources["ResidentReviewDot"] = highContrast ? text : FloatingGlass.Solid(0xFFDBA3);
+        resources["ResidentWorkDot"] = highContrast ? text : FloatingGlass.Solid(0x91B4FF);
+        resources["ResidentListenDot"] = highContrast ? text : FloatingGlass.Solid(0xA0F2EF);
+        if (highContrast) FinishMotion();
     }
-
-    static SolidColorBrush Solid(int rgb) => new SolidColorBrush(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
 
     void OnOwnerClosed(object sender, EventArgs e) => Dispose();
 
@@ -888,8 +1098,9 @@ internal sealed class ResidentBar : IDisposable
         FinishMotion();
         editor.Clear();
         detailText.Clear();
-        previewText.Text = scopeText.Text = usageText.Text = statusText.Text = "";
-        target = state = usage = "";
+        previewText.Text = scopeText.Text = taskTargetText.Text = usageText.Text = statusText.Text = audioText.Text = "";
+        AutomationProperties.SetName(audioText, "");
+        target = state = usage = audioCaption = "";
         foregroundBeforeEdit = IntPtr.Zero;
         if (!programClose) stop();
     }
@@ -915,6 +1126,15 @@ internal sealed class ResidentBar : IDisposable
         static readonly DependencyProperty AmplitudeProperty = DependencyProperty.Register(
             "Amplitude", typeof(double), typeof(Wave), new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
         double level;
+        bool quiet;
+
+        internal bool SetQuiet(bool value)
+        {
+            if (quiet == value) return false;
+            quiet = value;
+            InvalidateVisual();
+            return true;
+        }
 
         internal void SetLevel(double value, bool animate)
         {
@@ -934,6 +1154,14 @@ internal sealed class ResidentBar : IDisposable
             var level = (double)GetValue(AmplitudeProperty);
             var stroke = (Brush)GetValue(StrokeProperty);
             var center = new Point(RenderSize.Width / 2, RenderSize.Height / 2);
+            if (quiet)
+            {
+                var outline = new Pen(stroke, 1.7) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                drawing.PushTransform(new TranslateTransform(center.X - 12, center.Y - 12));
+                drawing.DrawGeometry(null, outline, MutedIcon);
+                drawing.Pop();
+                return;
+            }
             if (level > .02)
             {
                 drawing.PushOpacity(level * .72);
@@ -992,4 +1220,82 @@ internal sealed class ResidentBar : IDisposable
     [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint thread);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr handle);
+}
+
+internal static class FloatingGlass
+{
+    internal static readonly FontFamily Typeface = new FontFamily("Microsoft YaHei UI, Segoe UI");
+    internal static readonly SolidColorBrush Ink = Solid(0x10223D);
+    internal static readonly SolidColorBrush BrightInk = Solid(0xF3FAFF);
+    internal static readonly SolidColorBrush SecondaryInk = Solid(0xD6E8FF);
+    internal static readonly SolidColorBrush Blue = Solid(0x0064DB);
+    internal static readonly SolidColorBrush Rail = Solid(0x192B48);
+
+    internal static readonly Brush Navy = Gradient(new Point(.09, 0), new Point(.72, 1),
+        Stop(0, 0xFA233B5E), Stop(.16, 0xF8203452), Stop(.45, 0xF8101D33),
+        Stop(.82, 0xFA101D33), Stop(1, 0xFC151F39));
+    internal static readonly Brush Rim = Gradient(new Point(.11, 0), new Point(.75, 1),
+        Stop(0, 0xFFE2F8FF), Stop(.18, 0xFF90C6F2), Stop(.45, 0xBD4D6A99),
+        Stop(.75, 0xAF4C67A4), Stop(1, 0xFFA4A9FF));
+    internal static readonly Brush Bevel = Gradient(new Point(.12, 0), new Point(.82, 1),
+        Stop(0, 0x70BDEBFF), Stop(.2, 0x2984C1FF), Stop(.49, 0x00361E72),
+        Stop(.81, 0x13356AA6), Stop(1, 0x477979E4));
+    internal static readonly Brush Porcelain = Gradient(new Point(.13, 0), new Point(.78, 1),
+        Stop(0, 0xFFFFFFFF), Stop(.67, 0xFFF4FAFF), Stop(1, 0xFFDFEEFF));
+    internal static readonly Brush PorcelainRim = Gradient(new Point(.15, 0), new Point(.76, 1),
+        Stop(0, 0xFFFFFFFF), Stop(.52, 0xFFD7F3FF), Stop(1, 0xFFA2C7F5));
+    internal static readonly Brush LensGlow = Frozen(new RadialGradientBrush(
+        Color.FromArgb(104, 41, 190, 255), Color.FromArgb(0, 41, 190, 255)));
+    internal static readonly Brush Lens = CreateLens();
+
+    internal static Border CreateBevel()
+    {
+        var border = new Border
+        {
+            Margin = new Thickness(1), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(23), IsHitTestVisible = false
+        };
+        border.SetResourceReference(Border.BorderBrushProperty, "FloatingBevel");
+        return border;
+    }
+
+    static Brush CreateLens()
+    {
+        // A curved face, its back edge and two partial specular curves share one light direction.
+        // The artwork is a retained drawing; the audio glyph is rendered independently.
+        var drawing = new DrawingGroup();
+        using (var dc = drawing.Open())
+        {
+            dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, 44, 44));
+            dc.DrawEllipse(Gradient(new Point(0, 0), new Point(.8, 1),
+                Stop(0, 0xFF263C60), Stop(1, 0xFF0B1529)), null, new Point(22, 22), 19.6, 19.6);
+            dc.DrawGeometry(Gradient(new Point(.13, 0), new Point(.87, .90),
+                Stop(0, 0xFFE9FFFF), Stop(.12, 0xFFA5E8FF), Stop(.28, 0xFF256DD7),
+                Stop(.49, 0xFF233F8E), Stop(.71, 0xFF75DDFF), Stop(.81, 0xFFD4F9FF),
+                Stop(.91, 0xFF7C8CFC), Stop(1, 0xFF283B77)), null,
+                Geometry.Parse("M 36,9 C 26,0 9,3 4.8,16 C 0.6,27 7.8,40 20,41 C 28.9,42.1 36,36.2 38.4,29.1 C 32.5,35.7 25.9,38.6 18.8,36.2 C 9.4,33 6.3,23.9 9.3,16 C 13.7,5.4 26.5,4.4 36,9 Z"));
+            dc.DrawGeometry(null, new Pen(Solid(0xEDFBFF), .7),
+                Geometry.Parse("M 32.6,7 C 21.5,1.9 10.1,6.5 6.4,15.5"));
+            dc.DrawGeometry(null, new Pen(Solid(0x80D2FF), .65),
+                Geometry.Parse("M 8.5,30.5 C 14.6,40.8 27.2,42 34.4,34.7"));
+            dc.DrawGeometry(null, new Pen(Solid(0x526ED8), .75),
+                Geometry.Parse("M 39.6,13.6 C 42,18.3 42.2,24.2 40.2,28.9"));
+        }
+        return Frozen(new DrawingBrush(drawing));
+    }
+
+    internal static SolidColorBrush Solid(int rgb) => Frozen(new SolidColorBrush(
+        Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb)));
+
+    static GradientStop Stop(double offset, uint argb) => new GradientStop(
+        Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb), offset);
+
+    static Brush Gradient(Point from, Point to, params GradientStop[] stops) =>
+        Frozen(new LinearGradientBrush(new GradientStopCollection(stops), from, to));
+
+    static T Frozen<T>(T resource) where T : Freezable
+    {
+        resource.Freeze();
+        return resource;
+    }
 }

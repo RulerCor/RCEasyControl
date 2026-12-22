@@ -18,8 +18,7 @@ sealed partial class PanelUI
         pauseLink = create("HoldLive", "暂停本轮", HoldLive);
         refreshLink = create("RefreshLive", "补充画面", () => _ = SendLive("", true, pictureOnly: true));
         followLink = create("FollowLive", "停止跟随", ToggleFollow);
-        refreshLink.ToolTip = "为当前文字指令重新读取并发送一张窗口画面，将产生新一轮用量。";
-        followLink.ToolTip = "只为尚未提交的指令补充变化图。关闭后仍会按原授权附上首次画面。";
+        followLink.ToolTip = "为当前指令补发变化图。关闭后仍会按本次授权发送首次画面。";
         liveCommands.Children.Add(pauseLink);
         liveCommands.Children.Add(refreshLink);
         liveCommands.Children.Add(followLink);
@@ -35,8 +34,9 @@ sealed partial class PanelUI
         liveCalloutLink.IsEnabled = liveCallout != null && !locatingLiveCallout && !liveReviewing && !InSheet;
         pauseLink.IsEnabled = !InSheet && !liveReviewing && !liveLimitReached;
         pauseLink.Content = liveLimitReached ? "用量已满" : liveHalfPending ? "过半，继续" : livePaused ? "继续协作" : "暂停本轮";
-        pauseLink.ToolTip = livePaused ? "保留草稿。继续后需要手动发出下一条指令并重新开启收音。" :
-            "中止当前回复，停止收音与画面跟随，保留连接和输入框内容。";
+        pauseLink.ToolTip = liveLimitReached ? "本次连接已达到用量阈值。" :
+            livePaused ? "继续后可发送下一条指令，收音需手动开启。" :
+            "暂停回复、收音和画面跟随，保留连接与草稿。";
         refreshLink.Visibility = livePictureAllowed ? Visibility.Visible : Visibility.Collapsed;
         followLink.Visibility = liveFollowAllowed ? Visibility.Visible : Visibility.Collapsed;
         RefreshSupplementControls();
@@ -54,7 +54,7 @@ sealed partial class PanelUI
         string caption = anchor == null ? "请先发送新的文字指令。" :
             "沿用本轮文字指令　" + (anchor.Length <= 44 ? anchor : anchor.Substring(0, 44) + "…");
         talkHintButton.ToolTip = caption + (livePictureAllowed ? "\n会按授权重新读窗，附上可分享的画面。" : "");
-        refreshLink.ToolTip = caption + "\n仅重新读取和发送获准的窗口画面，不提交编辑框的草稿。";
+        refreshLink.ToolTip = caption + "\n补发获准的窗口画面会计入用量。草稿保留在输入框。";
     }
     void HoldLive()
     {
@@ -121,7 +121,7 @@ sealed partial class PanelUI
             LiveSession.PictureFollowState.Waiting => "等待补图",
             _ => "跟随已关"
         };
-        return stage + "    已补 " + state.SentPictures + " 张";
+        return stage + " · 已补 " + state.SentPictures + " 张";
     }
     void ResetLiveControls()
     {

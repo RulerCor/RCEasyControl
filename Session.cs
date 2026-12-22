@@ -158,6 +158,8 @@ sealed partial class Session
 {
     public readonly Target Target;
     public readonly bool Strict, Picture, Ocr, Points;
+    internal bool OptionalPicture { get; set; }
+    bool controlsOnly;
     // Automatic always prefers a direct background action. Any foreground fallback
     // is separately reviewed and uses an exclusive, interruptible input lease.
     internal bool BackgroundFirst => Strict || Policy == InputPolicy.Automatic;
@@ -174,8 +176,29 @@ sealed partial class Session
 
     // These optional hooks belong to one grant. Rendering never blocks or authorizes input.
     internal Action<Frame, Item, PointAction, bool> OperationFeedback { get; set; }
+    internal Action<Frame, Item, PointAction> OperationReadBack { get; set; }
+    void ReportReadBack(Frame frame, Item control, PointAction point)
+    {
+        try { OperationReadBack?.Invoke(frame, control, point); }
+        catch (Exception) { } // Feedback is best effort after a real observation.
+    }
     internal Func<CancellationToken, Task> WaitForDirection { get; set; }
     internal Func<bool> MayDispatch { get; set; }
+    // Set only for interactive, explicitly submitted desktop work. A permit
+    // covers a single dispatch, never a provider call, a readback or a dialog.
+    internal sealed class DispatchPermit : IDisposable
+    {
+        IDisposable owner;
+        readonly Action check;
+        internal DispatchPermit(IDisposable owner, Action check)
+        {
+            this.owner = owner;
+            this.check = check ?? throw new ArgumentNullException(nameof(check));
+        }
+        internal void Verify() => check();
+        public void Dispose() => Interlocked.Exchange(ref owner, null)?.Dispose();
+    }
+    internal Func<bool,CancellationToken,Task<DispatchPermit>> EnterForeground { get; set; }
     internal Task CheckDirection(CancellationToken token) => WaitForDirection?.Invoke(token) ?? Task.CompletedTask;
     void ReportOperation(Frame frame, Item control, PointAction point, bool sent)
     {
@@ -383,7 +406,34 @@ sealed partial class Session
         {
             Check(ct);
             var sw = Stopwatch.StartNew();
-            var f = new Frame { View = Desktop.Scan(Target, image, ct, Points && allowPoint, Active) };
+            // Retry observation only. An action has its own receipt, and must
+            // never be replayed if the window changes during readback.
+            View view;
+            bool optional = OptionalPicture && Picture;
+            if (optional && controlsOnly) image = false;
+            try
+            {
+                view = Desktop.Scan(Target, image, ct, Points && allowPoint, Active, optionalPicture: optional);
+            }
+            catch (CaptureUnavailable) when (optional && image)
+            {
+                Check(ct);
+                Target.Check();
+                view = Desktop.Scan(Target, false, ct);
+                view.controlsOnly = true;
+            }
+            if (optional && (controlsOnly || view.controlsOnly))
+            {
+                view.controlsOnly = true;
+                if (!controlsOnly) TraceBook.Mark(view.mixedProcesses ? TraceEvent.MixedWindow : TraceEvent.NoPicture);
+                if (!controlsOnly) Progress?.Invoke(view.mixedProcesses ?
+                    "窗口含其他进程的内容，已跳过画面，使用本窗口控件。" : "画面暂不可用，已改用窗口控件。");
+                controlsOnly = true;
+                image = ocr = false;
+            }
+            var f = new Frame { View = view };
+            TraceBook.Mark(TraceEvent.ReadControls, view.items.Count, ms: sw.ElapsedMilliseconds);
+            if (image) TraceBook.Mark(TraceEvent.ReadPicture, (int)view.frameRoute, ms: sw.ElapsedMilliseconds);
             Activity.RecordPhase(ActivityJournal.PhaseKind.Read, sw.Elapsed, true);
             if (image && f.View.frameRoute != 0)
                 Activity.RecordPhase(ActivityJournal.PhaseKind.Graphics, TimeSpan.FromTicks(f.View.copyUs * 10L), true);
@@ -574,8 +624,9 @@ sealed partial class Session
             }
         }
         Check(ct);
-        bool foreground = NeedsForeground(direct);
-        Desktop.Require(!checkAfter.HasValue || direct || foreground, "这个复选框需要切到前台后单独确认。");
+        var turn = publish && !Strict && ask != null ? EnterForeground : null;
+        bool foreground = turn == null && NeedsForeground(direct);
+        Desktop.Require(!checkAfter.HasValue || direct || foreground || turn != null, "这个复选框需要切到前台后单独确认。");
         if (foreground)
         {
             Desktop.Require(ask != null, "前台协作需要单独确认。");
@@ -596,6 +647,13 @@ sealed partial class Session
         op.Check();
         await CheckDirection(ct).ConfigureAwait(false);
         op.Check();
+        using var permit = turn == null ? null :
+            await turn(direct && point == null, ct).ConfigureAwait(false);
+        op.Check();
+        // New speech or a stop may have arrived while this request waited for focus.
+        // Never wait for another voice turn with the desktop reserved.
+        if (MayDispatch != null && !MayDispatch()) throw new OperationCanceledException(ct);
+        permit?.Verify();
         ReportOperation(expected, i, point, false);
         var before = Native.GetForegroundWindow();
         var clock = Stopwatch.StartNew();
@@ -611,6 +669,7 @@ sealed partial class Session
             {
                 op.Check();
                 VerifyLease();
+                permit?.Verify();
                 op.Check();
                 if (MayDispatch != null && !MayDispatch()) throw new OperationCanceledException(ct);
                 unverified = ActionName(step, point);
@@ -622,6 +681,7 @@ sealed partial class Session
             // This check may reject the foreground lease. No action has been sent yet.
             op.Check();
             VerifyLease();
+            permit?.Verify();
             op.Check();
         }
         try
@@ -635,7 +695,9 @@ sealed partial class Session
                 else
                     Desktop.Apply(v, step, ct, directOnly, BeforeDispatch, verifyObservation);
             }, ct).ConfigureAwait(false);
+            permit?.Dispose();
             delivered = attempted;
+            if (delivered) TraceBook.Mark(TraceEvent.Dispatch, point != null ? 3 : direct ? 1 : 2, ms: clock.ElapsedMilliseconds);
             if (delivered) ReportOperation(expected, i, point, true);
             Activity.RecordPhase(ActivityJournal.PhaseKind.Control, clock.Elapsed, true);
             op.Check();
@@ -661,6 +723,8 @@ sealed partial class Session
             f.Elapsed = clock.ElapsedMilliseconds;
             var result = op.FinishAction(f, expected, publish, VerifyLease);
             Interlocked.Increment(ref completedActions);
+            if (delivered) ReportReadBack(expected, i, point);
+            TraceBook.Mark(TraceEvent.Receipt, ms: clock.ElapsedMilliseconds);
             Activity.RecordPhase(ActivityJournal.PhaseKind.Step, clock.Elapsed, true);
             return result;
         }

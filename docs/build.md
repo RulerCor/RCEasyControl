@@ -19,6 +19,8 @@ Copy-Item .\docs\portable.md .\bin\README.md
 
 `FrameApi.h` 定义可选图形模块的接口。带 RCG API 的安装包和便携包附带 `RCEasyControl.Graphics.dll` 的二进制。仅在文件与 `GraphicsBridge.cs` 中固定的 SHA-256 匹配时加载。可将匹配此版本的 DLL 复制到 `bin` 进行对照测试，或保持目录里没有该文件。用 `RCEASYCONTROL_CAPTURE=standard` 启动应用也能切回标准路径。
 
+源码按 [MITNC](../LICENSE) 非商业许可公开。主程序图标、安装器插画及第三方组件的范围见随包声明。完整安装器构建需要 `assets/strata.jpg` 与 `RCEasyControl.ico`。发布版内附已校验的专有图形二进制。加速引擎的实现不在公开代码树中。
+
 ## 运行测试
 
 在可交互的普通 Windows 会话中安装 Node.js 24、Windows 中英文 OCR、桌面语音识别与语音合成语言组件。图形组需要支持 Windows Graphics Capture 和 Direct3D 11 的桌面。测试会打开自建表单和遮挡窗口。涉及前台和鼠标采样的检查建议在空闲测试机上运行。部分组使用独立桌面。测试目录保留在 `bin` 下供诊断。
@@ -26,6 +28,9 @@ Copy-Item .\docs\portable.md .\bin\README.md
 ```powershell
 .\test.ps1
 .\test.ps1 -ManagedOnly -Only ProviderProxyChecks,RealtimeProxyChecks,ConsumerChecks,ListeningChecks,DirectRequestChecks
+.\test.ps1 -ManagedOnly -Only NavigationChecks,ContextHintChecks,GlassBackdropChecks,AcrylicCompanionChecks,GuideMotionChecks,SharingPanelChecks,AuxVisualChecks
+.\test.ps1 -ManagedOnly -Only ParallelRequestChecks,ForegroundTurnChecks,TraceBookChecks,VoiceMemoryChecks
+.\test.ps1 -ManagedOnly -Only SpeechRouteChecks,SpeechTurnChecks,SpeechIntakeChecks,GeminiSpeechProtocolChecks,OpenAiSpeechProtocolChecks
 .\test.ps1 -ManagedOnly -Only BackgroundChecks,ParallelChecks,TargetSignalsChecks
 .\test.ps1 -ManagedOnly -Codex -Installer -Benchmark -SpeechPack "$env:LOCALAPPDATA\RCEasyControl\Voice\zh-en-1"
 ```

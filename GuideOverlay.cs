@@ -32,13 +32,9 @@ sealed class GuideOverlay : IDisposable
     static readonly SolidColorBrush Ink = Paint(0x10, 0x18, 0x2C);
     static readonly SolidColorBrush Signal = Paint(0x00, 0x66, 0xCC);
     static readonly SolidColorBrush Rim = Paint(0x9E, 0xEA, 0xFF);
-    static readonly LinearGradientBrush CursorFill = CreateCursorFill();
-    static readonly Geometry CursorShape = CreateCursorShape();
-    static readonly CaptionPalette OperationPalette = new CaptionPalette(
-        Paint(0x10, 0x1A, 0x31, 0xF2), Paint(0xF5, 0xF5, 0xF7), Paint(0x80, 0xAF, 0xFF, 0x90));
     static readonly CaptionPalette[] CaptionPalettes =
     {
-        OperationPalette,
+        new CaptionPalette(Paint(0x10, 0x1A, 0x31, 0xF2), Paint(0xF5, 0xF5, 0xF7), Paint(0x80, 0xAF, 0xFF, 0x90)),
         new CaptionPalette(Paint(0xF6, 0xF7, 0xFA), Paint(0x1D, 0x1D, 0x1F), Paint(0xDD, 0xE1, 0xE8)),
         new CaptionPalette(Brushes.Black, Paint(0xFF, 0xDE, 0x57), Paint(0xFF, 0xDE, 0x57)),
         new CaptionPalette(Paint(0x10, 0x27, 0x45), Brushes.White, Paint(0x60, 0x8D, 0xCA))
@@ -58,6 +54,9 @@ sealed class GuideOverlay : IDisposable
     Placement placement;
     SafeWaitHandle process;
     Aim aim, sampledAim;
+    Aim cornerAttempt;
+    Surface windowCorner;
+    bool cornerLeft, cornerTop, cornerQueued;
     Task<bool> sample;
     long sampleDeadline;
     int captionTone;
@@ -166,7 +165,9 @@ sealed class GuideOverlay : IDisposable
             (!IsChildOrSelf(itemWindow, receiver) || !NativeItem(itemWindow, itemBox))))
             return RejectAim();
         bool preview = OperationPreview;
-        var next = new Aim(Mark.Pointer(point, locationOnly ? "建议位置" : ItemCaption(item.op, preview), preview),
+        var gesture = locationOnly ? GuideMotion.Gesture.Locate : GuideMotion.ForItem(item.op);
+        var next = new Aim(Mark.Pointer(point, locationOnly ? "建议位置" : ItemCaption(item.op, preview), preview,
+                gesture: gesture, control: itemBox),
             null, receiver, IntPtr.Zero, frame.View.created, preview && !locationOnly && item.op == "press" ? 1 : 0)
         {
             Receipt = preview && !locationOnly ? Delivered(item.op) : null,
@@ -229,10 +230,25 @@ sealed class GuideOverlay : IDisposable
                 return RejectAim();
             dragEnd = endPoint;
         }
-        var start = Mark.Pointer(point, caption, preview, dragEnd);
-        var end = dragEnd.HasValue ? new Mark(Kind.Endpoint, new[] { dragEnd.Value }, "拖动终点", preview, point, start) : null;
-        return StartAim(new Aim(start, end, receiver, endReceiver,
-            frame.View.created, preview ? clicks : 0) { Receipt = preview ? Delivered(action.op) : null });
+        var gesture = action.op == "drag" ? GuideMotion.Gesture.Drag :
+            action.op == "scroll" ? (action.delta > 0 ? GuideMotion.Gesture.Up : GuideMotion.Gesture.Down) :
+            clicks == 2 ? GuideMotion.Gesture.Double : GuideMotion.Gesture.Click;
+        var start = Mark.Pointer(point, caption, preview, dragEnd, gesture);
+        var end = dragEnd.HasValue
+            ? new Mark(Kind.Endpoint, new[] { dragEnd.Value }, "拖动终点", preview, point, start, gesture)
+            : null;
+        var next = new Aim(start, end, receiver, endReceiver, frame.View.created, preview ? clicks : 0)
+        {
+            Receipt = preview ? Delivered(action.op) : null
+        };
+        if (preview && end != null)
+        {
+            var monitor = ScreenAt(point);
+            if (monitor != null && Contains(monitor.Clip, end.Point) &&
+                (end.Point - point).Length <= GuideMotion.MaxRoute * ScaleFor(monitor))
+                next.Route = new Mark(Kind.Route, new[] { point, end.Point }, null, preview);
+        }
+        return StartAim(next);
     }
 
     static string Delivered(string action)
@@ -276,9 +292,32 @@ sealed class GuideOverlay : IDisposable
             return false;
         }
         current.ReceiptAt = clock.ElapsedMilliseconds;
-        current.Start = Mark.Pointer(current.Start.Point, current.Receipt, true, current.End?.Point);
-        current.From = current.Start.Point;
-        return current.Presented == null || RefreshAim(current, current.ReceiptAt, true);
+        current.Start.SetCaption(current.Receipt);
+        if (current.Presented == null)
+            return true;
+        if (!RefreshAim(current, current.ReceiptAt, true, advance: false))
+            return false;
+        current.ReceiptAt = clock.ElapsedMilliseconds;
+        return true;
+    }
+
+    // The caller reports a completed read-back for the same dispatched step.
+    internal bool ShowReadBackFeedback(Task<bool> presentation)
+    {
+        dispatcher.VerifyAccess();
+        var current = aim;
+        if (current == null || current.Ready.Task != presentation || current.ReceiptAt < 0 || current.Start.ReadBack)
+            return false;
+        if (!StillPlaced())
+            return false;
+        if (!AimValid(current))
+        {
+            Clear();
+            return false;
+        }
+        current.Start.ReadBack = true;
+        current.Start.SetCaption(current.ReadBackCaption);
+        return current.Presented == null || RefreshAim(current, clock.ElapsedMilliseconds, true, advance: false);
     }
 
     // Annotation coordinates are physical pixels from the top left of the current client area.
@@ -333,6 +372,8 @@ sealed class GuideOverlay : IDisposable
         ForgetAim();
         ink.Clear();
         visible.Clear();
+        RemoveWindowCorner();
+        cornerAttempt = null;
         if (screens != null)
             foreach (var screen in screens)
                 screen.Surface?.Dispose();
@@ -488,8 +529,27 @@ sealed class GuideOverlay : IDisposable
         Mark previous = aim?.Presented;
         ForgetAim();
         aim = next;
-        next.From = previous != null && SameScreen(previous.Point, next.Start.Point) &&
-            MotionEnabled ? previous.Point : next.Start.Point;
+        next.From = next.Start.Point;
+        if (previous != null && MotionEnabled && SameScreen(previous.Point, next.Start.Point))
+        {
+            if (!next.Start.Preview)
+                next.From = previous.Point;
+            else
+            {
+                var monitor = ScreenAt(next.Start.Point);
+                double scale = ScaleFor(monitor);
+                double distance = (next.Start.Point - previous.Point).Length;
+                if (distance > 0 && distance <= GuideMotion.MaxFlight * scale)
+                {
+                    next.From = previous.Point;
+                    next.MoveDuration = GuideMotion.FlightDuration(distance, scale);
+                    var bend = GuideMotion.Bend(next.From, next.Start.Point, monitor.Clip, scale);
+                    Point control = next.From + (next.Start.Point - next.From) * 0.5 + bend * 2;
+                    if (Contains(monitor.Clip, control))
+                        next.Bend = bend;
+                }
+            }
+        }
         if (!AimValid(next))
             return RejectAim();
         var result = next.Ready.Task;
@@ -508,11 +568,23 @@ sealed class GuideOverlay : IDisposable
 
     void PresentAim(Aim next)
     {
-        next.Presented = Mark.Cursor(next.From);
+        next.Presented = Mark.Cursor(next.From, next.Start.Preview);
         next.Began = clock.ElapsedMilliseconds;
         next.NextSample = next.Began + ProbeInterval;
+        if (next.ReceiptAt >= 0)
+            next.ReceiptAt = next.Began;
         if (RefreshAim(next, next.Began, true))
+        {
+            // Visual time starts when the native surface is ready, independent of dispatch.
+            long placedAt = clock.ElapsedMilliseconds;
+            if (next.Travelling)
+                next.Began = placedAt;
+            else if (next.Start.Preview)
+                next.LocatedAt = placedAt;
+            if (next.ReceiptAt >= 0)
+                next.ReceiptAt = placedAt;
             next.Ready.TrySetResult(true);
+        }
     }
 
     void ForgetAim()
@@ -615,32 +687,46 @@ sealed class GuideOverlay : IDisposable
             RefreshAim(current, now, SystemColorsChanged);
     }
 
-    bool RefreshAim(Aim current, long now, bool redraw)
+    bool RefreshAim(Aim current, long now, bool redraw, bool advance = true)
     {
         bool animate = MotionEnabled;
-        Point targetPoint = current.Start.Point;
+        bool clicked = current.ReceiptAt >= 0;
+        bool preview = current.Start.Preview;
         double elapsed = Math.Max(0, now - current.Began);
-        bool travelling = animate && current.LocatedAt < 0 && current.ReceiptAt < 0 &&
-            current.From != targetPoint && elapsed < MoveMs;
-        Point position = travelling
-            ? current.From + (targetPoint - current.From) * (1 - Math.Pow(1 - elapsed / MoveMs, 3))
-            : targetPoint;
+        bool travelling = animate && (advance
+            ? current.LocatedAt < 0 && current.From != current.Start.Point && elapsed < current.MoveDuration
+            : current.Travelling);
+        Point position = clicked && current.End != null ? current.End.Point : current.Start.Point;
+        if (travelling)
+        {
+            double progress = GuideMotion.Ease(elapsed / current.MoveDuration);
+            position = advance ? GuideMotion.Flight(current.From, current.Start.Point, current.Bend, progress) :
+                current.Presented.Point;
+        }
         if (travelling && Receiver(position) == IntPtr.Zero)
         {
             Clear();
             return false;
         }
-        if (current.Presented.Point != position)
+        if (current.Presented.Point != position || current.Presented.Clicked != clicked)
         {
-            current.Presented = Mark.Cursor(position);
+            current.Presented = Mark.Cursor(position, preview);
+            current.Presented.Clicked = clicked;
+            redraw = true;
+        }
+        if (travelling != current.Travelling)
+        {
+            current.Travelling = travelling;
             redraw = true;
         }
         if (!travelling && current.LocatedAt < 0)
             current.LocatedAt = now;
 
-        bool clicked = current.ReceiptAt >= 0;
         long cueTime = clicked ? current.ReceiptAt : current.LocatedAt;
-        double phase = animate && cueTime >= 0 ? (double)Math.Max(0, now - cueTime) / (clicked ? ClickMs : LocateMs) : 1;
+        int duration = preview ? (clicked
+            ? (current.Clicks == 2 ? GuideMotion.DoubleDeliveryMs : GuideMotion.DeliveryMs) : GuideMotion.LandingMs)
+            : (clicked ? ClickMs : LocateMs);
+        double phase = animate && cueTime >= 0 ? (double)Math.Max(0, now - cueTime) / duration : 1;
         double pulse = phase < 1 ? phase : -1;
         if (current.Start.Pulse != pulse)
         {
@@ -648,6 +734,17 @@ sealed class GuideOverlay : IDisposable
             redraw = true;
         }
         current.Start.Clicked = clicked;
+        // A drag receipt marks the destination. The route remains visible even with motion disabled.
+        if (current.End != null)
+        {
+            current.End.Clicked = clicked;
+            current.End.Pulse = clicked ? pulse : -1;
+        }
+        if (current.Route != null)
+        {
+            current.Route.Clicked = clicked;
+            current.Route.Pulse = clicked ? pulse : -1;
+        }
         var cadence = travelling || pulse >= 0 ? DrawCadence : WatchCadence;
         if (timer.Interval != cadence)
             timer.Interval = cadence;
@@ -736,8 +833,10 @@ sealed class GuideOverlay : IDisposable
         Rect client = Rect.Intersect(window.Client.Rect, frame.Rect);
         if (!Usable(client))
             return false;
+        const int resizableCaption = 0x00C40000;
+        bool framed = (window.Style & resizableCaption) == resizableCaption && !IsZoomed(target.H);
         live = new Placement(window.Client.Rect, client, frame.Rect, window.Window.Rect, GetDpiForWindow(target.H), thread,
-            (window.ExStyle & ExTopmost) != 0);
+            (window.ExStyle & ExTopmost) != 0, framed);
         return true;
     }
 
@@ -756,7 +855,15 @@ sealed class GuideOverlay : IDisposable
 
     bool OnScreen(Point point) => screens.Any(s => Contains(s.Clip, point));
 
-    bool SameScreen(Point a, Point b) => screens.Any(s => Contains(s.Clip, a) && Contains(s.Clip, b));
+    Screen ScreenAt(Point point) => screens.Find(s => Contains(s.Clip, point));
+
+    bool SameScreen(Point a, Point b)
+    {
+        var screen = ScreenAt(a);
+        return screen != null && Contains(screen.Clip, b);
+    }
+
+    double ScaleFor(Screen screen) => screen.Surface?.Scale ?? placement.Dpi / 96.0;
 
     static bool SameReceiverBox(IntPtr hwnd, Box baseline) => GetWindowRect(hwnd, out Box live) && live.Rect == baseline.Rect;
 
@@ -769,13 +876,20 @@ sealed class GuideOverlay : IDisposable
             Clear();
             return false;
         }
+        bool operationVisible = aim?.Presented != null && aim.Start.Preview;
+        if (!operationVisible)
+            RemoveWindowCorner();
         var marks = new List<Mark>(ink);
         if (aim != null && aim.Presented != null)
         {
+            if (aim.Route != null)
+                marks.Add(aim.Route);
             if (aim.End != null)
                 marks.Add(aim.End);
             marks.Add(aim.Start);
-            marks.Add(aim.Presented);
+            var landingScreen = ScreenAt(aim.Start.Point);
+            if (aim.Travelling || !aim.Start.HasEditOutline(landingScreen.Clip, ScaleFor(landingScreen)))
+                marks.Add(aim.Presented);
         }
         var layout = new List<Surface>();
         double pixels = 0;
@@ -797,12 +911,20 @@ sealed class GuideOverlay : IDisposable
                 }
             }
             var extent = Extent(marks, screen.Clip, surface.Scale);
+            var operation = operationVisible ? aim : null;
+            if (operation?.Receipt != null && surface.NeedsStageBounds(operation))
+                extent.Union(operation.StageBounds(screen.Clip, surface.Scale));
+            if (operation != null && operation.From != operation.Start.Point && Contains(screen.Clip, operation.Start.Point))
+            {
+                var path = GuideMotion.FlightExtent(operation.From, operation.Start.Point, operation.Bend, surface.Scale);
+                extent.Union(Rect.Intersect(path, screen.Clip));
+            }
             if (!Usable(extent))
             {
                 surface.Hide();
                 continue;
             }
-            surface.Next = Rect.Intersect(screen.Clip, RoundOut(extent));
+            surface.Plan(Rect.Intersect(screen.Clip, RoundOut(extent)), operation);
             pixels += surface.Next.Width * surface.Next.Height;
             layout.Add(surface);
         }
@@ -812,6 +934,7 @@ sealed class GuideOverlay : IDisposable
             return false;
         }
         var palette = CaptionPalettes[captionTone];
+        bool changeColors = SystemColorsChanged;
         renderedHighContrast = SystemParameters.HighContrast;
         if (renderedHighContrast)
         {
@@ -821,7 +944,7 @@ sealed class GuideOverlay : IDisposable
         foreach (var surface in layout)
         {
             surface.Draw(marks, palette, renderedHighContrast);
-            if (!surface.Place(above))
+            if (!surface.Place(above, placement.Topmost))
             {
                 Clear();
                 return false;
@@ -833,18 +956,133 @@ sealed class GuideOverlay : IDisposable
             Clear();
             return false;
         }
+        if (operationVisible)
+        {
+            if (windowCorner != null && changeColors)
+                windowCorner.DrawCorner(cornerLeft, cornerTop, renderedHighContrast);
+            QueueWindowCorner();
+        }
         return true;
+    }
+
+    void QueueWindowCorner()
+    {
+        if (!placement.Framed || windowCorner != null || cornerAttempt == aim || cornerQueued)
+            return;
+        cornerQueued = true;
+        dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            cornerQueued = false;
+            var current = aim;
+            if (current?.Presented == null || !current.Start.Preview || current == cornerAttempt ||
+                placement == null || !placement.Framed || !StillPlaced() || !AimValid(current))
+                return;
+            cornerAttempt = current;
+            TryShowWindowCorner();
+        }));
+    }
+
+    void TryShowWindowCorner()
+    {
+        var frame = placement.Frame;
+        var client = placement.Client;
+        double scale = placement.Dpi / 96.0;
+        double inset = Math.Ceiling(13 * scale);
+        double width = Math.Floor(30 * scale);
+        if (frame.Width < 2 * inset + 2 * width)
+            return;
+        var budget = Stopwatch.StartNew();
+        // Prefer the bottom resize border, away from the title and caption buttons.
+        foreach (bool top in new[] { false, true })
+            foreach (bool left in new[] { true, false })
+            {
+                double x = left ? frame.Left + inset : frame.Right - inset - width;
+                double edge = top ? frame.Top + Math.Ceiling(scale) : frame.Bottom;
+                double available = top ? client.Top - edge : edge - client.Bottom;
+                double height = Math.Min(Math.Ceiling(2 * scale), available);
+                if (height < 1)
+                    continue;
+                var rect = new Rect(x, top ? edge : edge - height, width, height);
+                var screen = screens.Find(s => s.Bounds.Contains(rect));
+                if (screen == null)
+                    continue;
+                if (!CheckZ(visible, true, out _, rect, out bool safe) || !safe || !IsResizeCorner(rect, top, budget))
+                {
+                    if (height == 1)
+                        continue;
+                    rect = new Rect(x, top ? edge : edge - 1, width, 1);
+                    if (!CheckZ(visible, true, out _, rect, out safe) || !safe || !IsResizeCorner(rect, top, budget))
+                        continue;
+                }
+                try
+                {
+                    var markerScreen = new Screen(screen.Handle, screen.Bounds, rect);
+                    windowCorner = new Surface(markerScreen, () => displayChanged = true, "桌面引导窗口角");
+                    windowCorner.Plan(rect, null);
+                    windowCorner.DrawCorner(left, top, SystemParameters.HighContrast);
+                    cornerLeft = left;
+                    cornerTop = top;
+                    if (!StillPlaced() || !CheckZ(visible, true, out IntPtr above, rect, out safe) || !safe ||
+                        !windowCorner.Place(above, placement.Topmost) || !windowCorner.IsPlaced() || !StillPlaced() ||
+                        !CheckZ(visible, true, out _, rect, out safe) || !safe)
+                        RemoveWindowCorner();
+                }
+                catch (Exception e) when (e is InvalidOperationException || e is System.ComponentModel.Win32Exception)
+                {
+                    RemoveWindowCorner();
+                }
+                return;
+            }
+    }
+
+    bool IsResizeCorner(Rect box, bool top, Stopwatch budget)
+    {
+        // A custom caption or a client-drawn frame may occupy this strip. Require native sizing hits.
+        foreach (var point in new[] { box.TopLeft, new Point(box.Right - 1, box.Top),
+            new Point(box.Left, box.Bottom - 1), new Point(box.Right - 1, box.Bottom - 1),
+            new Point(box.Left + box.Width / 2, box.Top + box.Height / 2) })
+        {
+            int timeout = 16 - (int)budget.ElapsedMilliseconds;
+            var px = new Pixel(point);
+            if (timeout <= 0 || px.X < short.MinValue || px.X > short.MaxValue ||
+                px.Y < short.MinValue || px.Y > short.MaxValue || WindowFromPoint(px) != target.H)
+                return false;
+            var packed = new IntPtr(unchecked((px.Y << 16) | (px.X & 0xFFFF)));
+            if (SendMessageTimeoutW(target.H, 0x0084, IntPtr.Zero, packed, 0x23, (uint)timeout, out IntPtr hit) == IntPtr.Zero)
+                return false;
+            long edge = hit.ToInt64();
+            if (top ? edge < 12 || edge > 14 : edge < 15 || edge > 17)
+                return false;
+        }
+        return true;
+    }
+
+    void RemoveWindowCorner()
+    {
+        windowCorner?.Dispose();
+        windowCorner = null;
     }
 
     bool CheckZ(List<Surface> layout, bool placed, out IntPtr insertAfter)
     {
+        var marker = windowCorner;
+        bool ok = CheckZ(layout, placed, out insertAfter, marker?.Next ?? Rect.Empty, out bool cornerSafe);
+        if (marker != null && (!cornerSafe || !marker.IsPlaced()))
+            RemoveWindowCorner();
+        return ok;
+    }
+
+    bool CheckZ(List<Surface> layout, bool placed, out IntPtr insertAfter, Rect corner, out bool cornerSafe)
+    {
         insertAfter = IntPtr.Zero;
+        cornerSafe = false;
         if (layout.Count == 0)
             return true;
+        bool cornerClear = !corner.IsEmpty, cornerInZ = false;
         IntPtr above = IntPtr.Zero;
         int count = 0, hosts = 0;
         var covered = layout.Select(s => s.Next).ToList();
-        if (aim?.Presented != null && aim.Presented.Point != aim.Start.Point)
+        if (aim?.Presented != null && aim.Travelling)
         {
             foreach (var screen in screens)
             {
@@ -857,6 +1095,11 @@ sealed class GuideOverlay : IDisposable
         {
             if (++count > 512)
                 return false;
+            if (windowCorner?.Handle == hwnd)
+            {
+                cornerInZ = true;
+                continue;
+            }
             if (screens.Any(s => s.Surface?.Handle == hwnd))
             {
                 if (layout.Any(s => s.Handle == hwnd))
@@ -865,9 +1108,13 @@ sealed class GuideOverlay : IDisposable
             }
             if (above == IntPtr.Zero)
                 above = hwnd;
-            if (Native.IsWindowVisible(hwnd) && !Native.IsIconic(hwnd) && !Native.Cloaked(hwnd) &&
-                (!TryWindowBox(hwnd, out Rect box) || covered.Any(r => Overlaps(r, box))))
-                return false;
+            if (Native.IsWindowVisible(hwnd) && !Native.IsIconic(hwnd) && !Native.Cloaked(hwnd))
+            {
+                if (!TryWindowBox(hwnd, out Rect box) || covered.Any(r => Overlaps(r, box)))
+                    return false;
+                if (cornerClear && Overlaps(corner, box))
+                    cornerClear = false;
+            }
         }
         if (placed && hosts != layout.Count)
             return false;
@@ -876,15 +1123,21 @@ sealed class GuideOverlay : IDisposable
             (aboveTopmost ? IntPtr.Zero : above);
         // A foreign child can be embedded below the root in Z order.
         foreignChild = false;
+        checkingCorner = corner;
+        cornerChild = false;
         childChecks = 0;
         checking = covered;
         if (GetWindow(target.H, 5) != IntPtr.Zero)
             EnumChildWindows(target.H, childFilter, IntPtr.Zero);
         checking = null;
+        cornerSafe = cornerClear && !cornerChild && (cornerInZ || windowCorner == null ||
+            !Native.IsWindowVisible(windowCorner.Handle));
         return !foreignChild;
     }
 
     List<Rect> checking;
+    Rect checkingCorner;
+    bool cornerChild;
     int childChecks;
     bool CheckChild(IntPtr hwnd, IntPtr unused)
     {
@@ -892,7 +1145,11 @@ sealed class GuideOverlay : IDisposable
             foreignChild = true;
         else if (Native.IsWindowVisible(hwnd) &&
             (Native.GetWindowThreadProcessId(hwnd, out int pid) == 0 || pid != target.Pid))
+        {
             foreignChild = !TryWindowBox(hwnd, out Rect box) || checking.Any(r => Overlaps(r, box));
+            if (!checkingCorner.IsEmpty && Overlaps(checkingCorner, box))
+                cornerChild = true;
+        }
         return !foreignChild;
     }
 
@@ -947,28 +1204,11 @@ sealed class GuideOverlay : IDisposable
         return pen;
     }
 
-    static LinearGradientBrush CreateCursorFill()
-    {
-        var brush = new LinearGradientBrush(Color.FromRgb(0x33, 0x9E, 0xFF), Color.FromRgb(0x6C, 0x44, 0xDD),
-            new Point(0, 0), new Point(0.85, 1));
-        brush.Freeze();
-        return brush;
-    }
-
-    static Geometry CreateCursorShape()
-    {
-        // The original silhouette points at the center of the reticle.
-        var shape = Geometry.Parse("M 4.5,4.5 Q 4,3.8 5.2,4.15 L 23.8,11.15 Q 25.4,11.8 23.8,12.5 " +
-            "L 17.9,14.65 L 21.2,20.6 Q 21.7,21.5 20.8,22 L 17.9,23.6 Q 17,24.05 16.55,23.25 " +
-            "L 13.25,17.15 L 9.35,21.35 Q 8.3,22.45 8.05,20.95 Z");
-        shape.Freeze();
-        return shape;
-    }
-
     sealed class Aim
     {
-        public Mark Start;
+        public readonly Mark Start;
         public readonly Mark End;
+        public Mark Route;
         public readonly IntPtr Receiver, EndReceiver;
         public readonly Box ReceiverBounds, EndReceiverBounds;
         public readonly DateTime Created;
@@ -977,8 +1217,12 @@ sealed class GuideOverlay : IDisposable
         public IntPtr ItemWindow;
         public Rect ItemBounds;
         public string RuntimeId, Receipt;
+        public string ReadBackCaption => Receipt.Replace("已发出", "结果已回读");
         public AutomationElement Node;
         public Point From;
+        public Vector Bend;
+        public int MoveDuration = MoveMs;
+        public bool Travelling;
         public Mark Presented;
         public long Began, NextSample, LocatedAt = -1, ReceiptAt = -1;
 
@@ -994,15 +1238,33 @@ sealed class GuideOverlay : IDisposable
             if (endReceiver != IntPtr.Zero)
                 GetWindowRect(endReceiver, out EndReceiverBounds);
         }
+
+        public Rect StageBounds(Rect clip, double scale)
+        {
+            string initial = Start.Caption;
+            try
+            {
+                Start.SetCaption(Receipt);
+                Rect reserve = Start.CaptionExtent(clip, scale);
+                if (End != null)
+                    reserve.Union(End.CaptionExtent(clip, scale));
+                Start.SetCaption(ReadBackCaption);
+                reserve.Union(Start.CaptionExtent(clip, scale));
+                if (End != null)
+                    reserve.Union(End.CaptionExtent(clip, scale));
+                return reserve;
+            }
+            finally { Start.SetCaption(initial); }
+        }
     }
 
     sealed class Placement
     {
         public readonly Rect Client, VisibleClient, Frame, Outer;
         public readonly uint Dpi, Thread;
-        public readonly bool Topmost;
+        public readonly bool Topmost, Framed;
 
-        public Placement(Rect client, Rect visibleClient, Rect frame, Rect outer, uint dpi, uint thread, bool topmost)
+        public Placement(Rect client, Rect visibleClient, Rect frame, Rect outer, uint dpi, uint thread, bool topmost, bool framed)
         {
             Client = client;
             VisibleClient = visibleClient;
@@ -1011,10 +1273,11 @@ sealed class GuideOverlay : IDisposable
             Dpi = dpi;
             Thread = thread;
             Topmost = topmost;
+            Framed = framed;
         }
 
         public bool Same(Placement other) => Client == other.Client && Frame == other.Frame && Outer == other.Outer &&
-            Dpi == other.Dpi && Thread == other.Thread && Topmost == other.Topmost;
+            Dpi == other.Dpi && Thread == other.Thread && Topmost == other.Topmost && Framed == other.Framed;
     }
 
     sealed class Screen
@@ -1033,7 +1296,7 @@ sealed class GuideOverlay : IDisposable
 
     enum Kind
     {
-        Pointer, Cursor, Endpoint, Stroke, Arrow, Box, Note
+        Pointer, Cursor, Endpoint, Stroke, Arrow, Box, Note, Route
     }
 
     readonly struct CaptionPalette
@@ -1050,9 +1313,7 @@ sealed class GuideOverlay : IDisposable
 
     sealed class Mark
     {
-        const double CaptionWidth = 248, FontSize = 15, LabelRadius = 16, PointerSize = 27;
-        static readonly Pen CursorOutline = StrokePen(Ink, 3.5);
-        static readonly Pen CursorEdge = StrokePen(Rim, 1.4);
+        const double CaptionWidth = 248, LabelRadius = 16;
         readonly Kind kind;
         readonly Point[] points;
         readonly Rect bounds;
@@ -1060,23 +1321,33 @@ sealed class GuideOverlay : IDisposable
         readonly bool preview;
         readonly Point? otherPoint;
         readonly Mark otherCaption;
+        readonly GuideMotion.Gesture gesture;
+        readonly Rect control;
         FormattedText labelText;
         Size labelLimit;
         double labelScale;
-        public readonly string Caption;
+        string caption;
         public double Pulse = -1;
-        public bool Clicked;
+        public bool Clicked, ReadBack;
+        public bool Preview => preview;
+        public string Caption => caption;
         public Point Point => points[0];
         Point LabelAnchor => kind == Kind.Arrow ? points[1] : Point;
+        double FontSize => preview ? 14 : 15;
+        double IconWidth => preview ? 16 : 0;
+        double SidePadding => preview ? 10 : 12;
 
-        public Mark(Kind kind, Point[] points, string caption, bool preview = false, Point? otherPoint = null, Mark otherCaption = null)
+        public Mark(Kind kind, Point[] points, string caption, bool preview = false, Point? otherPoint = null,
+            Mark otherCaption = null, GuideMotion.Gesture gesture = GuideMotion.Gesture.Locate, Rect control = default(Rect))
         {
             this.kind = kind;
             this.points = points;
-            Caption = caption;
+            this.caption = caption;
             this.preview = preview;
             this.otherPoint = otherPoint;
             this.otherCaption = otherCaption;
+            this.gesture = gesture;
+            this.control = control;
             bounds = new Rect(points[0], points[0]);
             foreach (Point point in points)
                 bounds.Union(point);
@@ -1093,11 +1364,34 @@ sealed class GuideOverlay : IDisposable
             }
         }
 
-        public static Mark Pointer(Point p, string caption, bool preview, Point? otherPoint = null) =>
-            new Mark(Kind.Pointer, new[] { p }, caption, preview, otherPoint);
-        public static Mark Cursor(Point p) => new Mark(Kind.Cursor, new[] { p }, null);
+        public static Mark Pointer(Point p, string caption, bool preview, Point? otherPoint = null,
+            GuideMotion.Gesture gesture = GuideMotion.Gesture.Locate, Rect control = default(Rect)) =>
+            new Mark(Kind.Pointer, new[] { p }, caption, preview, otherPoint, gesture: gesture, control: control);
+        public static Mark Cursor(Point p, bool preview) => new Mark(Kind.Cursor, new[] { p }, null, preview);
 
-        bool HasLabel(Rect clip) => Caption != null && Contains(clip, LabelAnchor);
+        public void SetCaption(string value)
+        {
+            caption = value;
+            labelText = null;
+        }
+
+        bool HasLabel(Rect clip) => caption != null && Contains(clip, LabelAnchor);
+
+        public Rect CaptionExtent(Rect clip, double scale) => HasLabel(clip) ? Label(clip, scale) : Rect.Empty;
+
+        Rect TargetOutline(Rect clip, double scale)
+        {
+            if (!preview || !Usable(control) || control.Width < 14 * scale || control.Height < 12 * scale ||
+                (gesture != GuideMotion.Gesture.Type && (control.Width > 280 * scale || control.Height > 92 * scale)) ||
+                !clip.Contains(control))
+                return Rect.Empty;
+            var area = control;
+            area.Inflate(-2 * scale, -2 * scale);
+            return area;
+        }
+
+        public bool HasEditOutline(Rect clip, double scale) =>
+            gesture == GuideMotion.Gesture.Type && !TargetOutline(clip, scale).IsEmpty;
 
         Rect Label(Rect clip, double scale)
         {
@@ -1106,27 +1400,30 @@ sealed class GuideOverlay : IDisposable
             if (clip.Width > 32 * scale && clip.Height > 40 * scale)
                 space.Inflate(-6 * scale, -6 * scale);
             var limit = new Size(Math.Min(CaptionWidth * scale, space.Width), space.Height);
-            double padX = Math.Min(12 * scale, limit.Width / 4), padY = Math.Min(7 * scale, limit.Height / 8);
-            if (limit.Width - 2 * padX < FontSize * scale || limit.Height - 2 * padY < 20 * scale)
+            double padX = Math.Min(SidePadding * scale, limit.Width / 4);
+            double padY = Math.Min((preview ? 5 : 7) * scale, limit.Height / 8);
+            double icon = IconWidth * scale;
+            double lineHeight = (preview ? 17 : 20) * scale;
+            if (limit.Width - 2 * padX - icon < FontSize * scale || limit.Height - 2 * padY < lineHeight)
                 return Rect.Empty;
             if (labelText == null || labelScale != scale || labelLimit != limit)
             {
                 labelScale = scale;
                 labelLimit = limit;
-                labelText = new FormattedText(Caption, LabelLanguage, FlowDirection.LeftToRight, kind == Kind.Note ? NoteFont : LabelFont,
+                labelText = new FormattedText(caption, LabelLanguage, FlowDirection.LeftToRight, kind == Kind.Note ? NoteFont : LabelFont,
                     FontSize * scale, Brushes.White, 1)
                 {
-                    LineHeight = 20 * scale,
-                    MaxTextWidth = limit.Width - 2 * padX,
+                    LineHeight = lineHeight,
+                    MaxTextWidth = limit.Width - 2 * padX - icon,
                     MaxTextHeight = limit.Height - 2 * padY,
                     Trimming = TextTrimming.CharacterEllipsis
                 };
             }
-            double width = Math.Min(limit.Width, Math.Ceiling(labelText.WidthIncludingTrailingWhitespace + 2 * padX));
+            double width = Math.Min(limit.Width, Math.Ceiling(labelText.WidthIncludingTrailingWhitespace + 2 * padX + icon));
             double height = Math.Min(limit.Height, Math.Ceiling(labelText.Height + 2 * padY));
             double gap = (kind == Kind.Pointer ? 29 : 16) * scale;
             double x = anchor.X + gap, y = anchor.Y - height / 2;
-            if (x + width > space.Right)
+            if (!preview && x + width > space.Right)
                 x = anchor.X - width - gap;
             if (x < space.Left)
             {
@@ -1139,37 +1436,45 @@ sealed class GuideOverlay : IDisposable
                 Math.Max(space.Left, Math.Min(left, space.Right - width)),
                 Math.Max(space.Top, Math.Min(top, space.Bottom - height)), width, height);
             var preferred = Place(x, y);
-            if (!otherPoint.HasValue || !Contains(clip, otherPoint.Value))
+            bool hasOther = otherPoint.HasValue && Contains(clip, otherPoint.Value);
+            if (!preview && !hasOther)
                 return preferred;
-            var ownPoint = new Rect(anchor, new Size(0, 0));
-            ownPoint.Inflate(10 * scale, 10 * scale);
-            var avoidPoint = new Rect(otherPoint.Value, new Size(0, 0));
-            avoidPoint.Inflate(11 * scale, 11 * scale);
+            var ownPoint = TargetOutline(clip, scale);
+            if (ownPoint.IsEmpty)
+                ownPoint = new Rect(anchor, new Size(0, 0));
+            ownPoint.Inflate(11 * scale, 11 * scale);
+            var avoidPoint = Rect.Empty;
+            if (hasOther)
+            {
+                avoidPoint = new Rect(otherPoint.Value, new Size(0, 0));
+                avoidPoint.Inflate(11 * scale, 11 * scale);
+            }
             Rect avoidCaption = otherCaption != null && otherCaption.HasLabel(clip) ? otherCaption.Label(clip, scale) : Rect.Empty;
             if (!avoidCaption.IsEmpty)
                 avoidCaption.Inflate(5 * scale, 5 * scale);
-            bool ClearOfTargets(Rect box) => !Overlaps(box, ownPoint) && !Overlaps(box, avoidPoint) &&
+            bool ClearOfTargets(Rect box) => !Overlaps(box, ownPoint) && (avoidPoint.IsEmpty || !Overlaps(box, avoidPoint)) &&
                 (avoidCaption.IsEmpty || !Overlaps(box, avoidCaption));
             if (ClearOfTargets(preferred))
                 return preferred;
             foreach (var alternative in new[]
             {
-                Place(anchor.X + gap, anchor.Y - height / 2),
-                Place(anchor.X - width - gap, anchor.Y - height / 2),
-                Place(anchor.X - width / 2, anchor.Y + gap),
-                Place(anchor.X - width / 2, anchor.Y - height - gap)
+                Place(Math.Max(anchor.X + gap, ownPoint.Right), anchor.Y - height / 2),
+                Place(Math.Min(anchor.X - width - gap, ownPoint.Left - width), anchor.Y - height / 2),
+                Place(anchor.X - width / 2, Math.Max(anchor.Y + gap, ownPoint.Bottom)),
+                Place(anchor.X - width / 2, Math.Min(anchor.Y - height - gap, ownPoint.Top - height))
             })
                 if (ClearOfTargets(alternative))
                     return alternative;
-            return preferred;
+            return preview ? Rect.Empty : preferred;
         }
 
         Vector CursorDirection(Rect clip, double scale)
         {
             double left = Point.X - clip.Left, right = clip.Right - Point.X;
             double above = Point.Y - clip.Top, below = clip.Bottom - Point.Y;
-            return new Vector(right < PointerSize * scale && left > right ? -1 : 1,
-                below < PointerSize * scale && above > below ? -1 : 1);
+            double size = GuideMotion.CursorSize;
+            return new Vector(right < size * scale && left > right ? -1 : 1,
+                below < size * scale && above > below ? -1 : 1);
         }
 
         public Rect Extent(Rect clip, double scale)
@@ -1177,16 +1482,26 @@ sealed class GuideOverlay : IDisposable
             if ((kind == Kind.Pointer || kind == Kind.Cursor || kind == Kind.Endpoint || kind == Kind.Note) &&
                 !Contains(clip, Point))
                 return Rect.Empty;
+            if (kind == Kind.Route && (!Contains(clip, Point) || !Contains(clip, points[1])))
+                return Rect.Empty;
             var extent = Rect.Empty;
             if (kind == Kind.Cursor)
             {
-                extent = new Rect(Point, Point + CursorDirection(clip, scale) * (PointerSize * scale));
+                double size = GuideMotion.CursorSize;
+                extent = new Rect(Point, Point + CursorDirection(clip, scale) * (size * scale));
             }
             else if (kind != Kind.Note)
             {
                 extent = bounds;
-                double margin = (Pulse >= 0 ? 23 : 10) * scale;
+                double margin = (kind == Kind.Route ? GuideMotion.RouteMargin :
+                    preview ? GuideMotion.TargetMargin : Pulse >= 0 ? 23 : 10) * scale;
                 extent.Inflate(margin, margin);
+            }
+            var controlOutline = TargetOutline(clip, scale);
+            if (!controlOutline.IsEmpty)
+            {
+                controlOutline.Inflate(2 * scale, 2 * scale);
+                extent.Union(controlOutline);
             }
             if (HasLabel(clip))
                 extent.Union(Label(clip, scale));
@@ -1202,17 +1517,22 @@ sealed class GuideOverlay : IDisposable
             {
                 var direction = CursorDirection(clip, scale);
                 dc.PushTransform(new MatrixTransform(direction.X * scale, 0, 0, direction.Y * scale, Point.X, Point.Y));
-                if (highContrast)
-                {
-                    dc.DrawGeometry(SystemColors.WindowBrush, StrokePen(SystemColors.WindowBrush, 4), CursorShape);
-                    dc.DrawGeometry(null, StrokePen(SystemColors.WindowTextBrush, 2), CursorShape);
-                }
-                else
-                {
-                    dc.DrawGeometry(CursorFill, CursorOutline, CursorShape);
-                    dc.DrawGeometry(null, CursorEdge, CursorShape);
-                }
+                GuideMotion.DrawCursor(dc, Clicked, highContrast);
                 dc.Pop();
+            }
+            else if (kind == Kind.Route)
+            {
+                GuideMotion.DrawRoute(dc, Point, points[1], scale, Clicked, Pulse, highContrast);
+            }
+            else if (preview)
+            {
+                var controlOutline = TargetOutline(clip, scale);
+                bool edit = gesture == GuideMotion.Gesture.Type;
+                if (!controlOutline.IsEmpty)
+                    GuideMotion.DrawBrackets(dc, controlOutline, scale, edit, Clicked, Pulse, highContrast);
+                double phase = Clicked && kind == Kind.Pointer && otherPoint.HasValue ? -1 : Pulse;
+                if (!edit || controlOutline.IsEmpty)
+                    GuideMotion.DrawTarget(dc, Point, scale, gesture, kind == Kind.Endpoint, Clicked, phase, highContrast);
             }
             else if (kind == Kind.Pointer || kind == Kind.Endpoint)
             {
@@ -1263,16 +1583,23 @@ sealed class GuideOverlay : IDisposable
             Rect label = Label(clip, scale);
             if (!Usable(label))
                 return;
-            if (preview && !highContrast)
-                palette = OperationPalette;
             double inset = (highContrast ? 1 : 0.5) * scale;
             var edge = label;
             edge.Inflate(-inset, -inset);
-            dc.DrawRoundedRectangle(palette.Background, StrokePen(palette.Edge, 2 * inset), edge,
-                LabelRadius * scale, LabelRadius * scale);
+            if (preview)
+            {
+                if (!highContrast)
+                    palette = new CaptionPalette(GuideMotion.Plate, GuideMotion.Paper, Clicked ? GuideMotion.Lime : GuideMotion.Mint);
+                dc.DrawGeometry(palette.Background, StrokePen(palette.Edge, 2 * inset), GuideMotion.CutPlate(edge, 4 * scale));
+            }
+            else
+                dc.DrawRoundedRectangle(palette.Background, StrokePen(palette.Edge, 2 * inset), edge,
+                    LabelRadius * scale, LabelRadius * scale);
             labelText.SetForegroundBrush(palette.Foreground);
             dc.PushClip(new RectangleGeometry(label));
-            dc.DrawText(labelText, new Point(label.Left + Math.Min(12 * scale, labelLimit.Width / 4),
+            if (preview)
+                GuideMotion.DrawCaption(dc, edge, scale, gesture, Clicked, ReadBack, highContrast);
+            dc.DrawText(labelText, new Point(label.Left + Math.Min(SidePadding * scale, labelLimit.Width / 4) + IconWidth * scale,
                 label.Top + (label.Height - labelText.Height) / 2));
             dc.Pop();
         }
@@ -1286,16 +1613,18 @@ sealed class GuideOverlay : IDisposable
         readonly Action changed;
         readonly Pen outline, signal, rim;
         Rect placed = Rect.Empty;
+        IntPtr placedAfter;
+        Aim plannedAim;
         public readonly uint Dpi;
         public double Scale => Dpi / 96.0;
-        public Rect Next;
+        public Rect Next { get; private set; }
         public IntPtr Handle => source.Handle;
 
-        public Surface(Screen screen, Action changed)
+        public Surface(Screen screen, Action changed, string windowName = "桌面引导")
         {
             this.screen = screen;
             this.changed = changed;
-            var parameters = new HwndSourceParameters("桌面引导")
+            var parameters = new HwndSourceParameters(windowName)
             {
                 PositionX = (int)screen.Clip.Left,
                 PositionY = (int)screen.Clip.Top,
@@ -1340,12 +1669,33 @@ sealed class GuideOverlay : IDisposable
             }
         }
 
-        public bool Place(IntPtr after)
+        public void Plan(Rect next, Aim operation)
         {
+            // Updating pixels on an existing layered HWND avoids a synchronous native resize per frame.
+            if (operation != null && operation == plannedAim && !placed.IsEmpty)
+                next.Union(placed);
+            Next = next;
+            plannedAim = operation;
+        }
+
+        public void DrawCorner(bool left, bool top, bool highContrast)
+        {
+            using (var dc = visual.RenderOpen())
+                GuideMotion.DrawWindowCorner(dc, new Size(Next.Width / Scale, Next.Height / Scale), left, top, highContrast);
+        }
+
+        public bool NeedsStageBounds(Aim operation) => operation != plannedAim;
+
+        public bool Place(IntPtr after, bool topmost)
+        {
+            if (placed == Next && placedAfter == after &&
+                ((GetWindowLongW(Handle, ExStyle) & ExTopmost) != 0) == topmost)
+                return true;
             if (!SetWindowPos(Handle, after, (int)Next.Left, (int)Next.Top, (int)Next.Width, (int)Next.Height,
                 ShowWithoutActivation) || !GetWindowRect(Handle, out Box now) || now.Rect != Next)
                 return false;
             placed = Next;
+            placedAfter = after;
             return true;
         }
 
@@ -1369,11 +1719,12 @@ sealed class GuideOverlay : IDisposable
             if (!placed.IsEmpty)
                 Native.ShowWindow(Handle, 0);
             placed = Rect.Empty;
+            plannedAim = null;
         }
 
         public void Dispose()
         {
-            Hide();
+            // HwndSource destroys its HWND. A separate synchronous hide can stall on a pending WPF frame.
             source.Dispose();
         }
     }
@@ -1434,6 +1785,9 @@ sealed class GuideOverlay : IDisposable
     [DllImport("user32")] static extern bool GetWindowInfo(IntPtr hwnd, ref WindowInfo info);
     [DllImport("user32")] static extern bool GetGUIThreadInfo(uint thread, ref GuiInfo info);
     [DllImport("user32")] static extern bool GetWindowDisplayAffinity(IntPtr hwnd, out uint affinity);
+    [DllImport("user32")] static extern bool IsZoomed(IntPtr hwnd);
+    [DllImport("user32", SetLastError = true)] static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint message,
+        IntPtr wp, IntPtr lp, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32")] static extern IntPtr WindowFromPoint(Pixel point);
     [DllImport("user32")] static extern uint GetDpiForWindow(IntPtr hwnd);
     [DllImport("user32")] static extern IntPtr GetThreadDpiAwarenessContext();

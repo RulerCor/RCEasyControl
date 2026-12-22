@@ -57,8 +57,8 @@ internal static class TargetResolverChecks
         Matches(windows, "Notepad++", editor);
         Matches(windows, "浏览器");
         Matches(windows, "微信和企业微信");
-        Matches(windows, "微 信");
-        Matches(windows, "记 事 本");
+        Matches(windows, "微 信", wechat);
+        Matches(windows, "记 事 本", note2, note1, note3);
         Matches(new[] { chrome }, "记事本");
         Matches(new[] { workChat, fakeHost }, "微信");
         Matches(new[] { Window(11, "fakecalc", "计算器") }, "计算器");

@@ -147,6 +147,7 @@ static class StorageChecks
             Remember = true,
             Key = ModelKey,
             Model = "saved-model",
+            LocalSpeechOnly = true,
             Url = "https://stored.example.invalid",
             Responses = true,
             Voice = "en-US"
@@ -154,6 +155,8 @@ static class StorageChecks
         SaveTask(store, p, "first");
         SaveTask(store, p, "second");
         SaveTask(store, p, "third");
+        Require(p.Copy().LocalSpeechOnly && Read(store, "first", "second", "third").LocalSpeechOnly,
+            "Local speech preference lost when cloning or saving.");
         Require(Read(store, "first", "second", "third").Key == ModelKey, "Opt-in key did not round-trip.");
         Require(!File.ReadAllBytes(Primary(root)).ContainsSequence(Encoding.UTF8.GetBytes(ModelKey)),
             "The primary contains a plaintext key.");

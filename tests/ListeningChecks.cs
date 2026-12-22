@@ -19,12 +19,15 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Map = System.Collections.Generic.Dictionary<string, object>;
+using Forms = System.Windows.Forms;
 
 internal static class ListeningChecks
 {
     const string Model = "listening-fixture";
     const int WaitMs = 3600;
     const int NoFrames = 0;
+    const string VoiceA = "行程甲号", VoiceB = "行程乙号", VoiceC = "旅行中心账本";
+    const string Destination = "目的地";
     static readonly TimeSpan ProcessLimit = TimeSpan.FromSeconds(64);
     static int typingFallbacks;
 
@@ -48,7 +51,13 @@ internal static class ListeningChecks
             Demo.Fixture();
             return 0;
         }
-        if (args.Length != 0)
+        if (args.Length == 1 && (args[0] == "--voice-windows" || args[0] == "--voice-ledger"))
+        {
+            RunVoiceWindows(args[0] == "--voice-ledger");
+            return 0;
+        }
+        string group = args.Length == 1 ? args[0] : "";
+        if (args.Length > 1 || args.Length == 1 && group != "--parallel-input" && group != "--parallel-stop")
             return 2;
 
         Console.OutputEncoding = Encoding.UTF8;
@@ -71,6 +80,13 @@ internal static class ListeningChecks
             {
                 ("点击说话直接进入、浮窗及主窗最小化", OpenAndMinimize),
                 ("收音不可用时就地恢复或继续打字", NoMicrophone),
+                ("实时任务栏指令、浮条打字和新发音取消投递", SpokenTaskbar),
+                ("实时听取、预选窗口、结束前不读窗口、只规划一次", LiveVoice),
+                ("实时连接失败后本机接续、文字模型只收一份", LiveFallback),
+                ("原始声音抢停和静音清理", LocalPreemption),
+                ("自定义网关只接收本机转写", LocalPrivateGateway),
+                ("设备中断后重新连接、旧回调隔离、退出阻止重开", Reconnect),
+                ("识别器反复中断后安静停止、保留打字", PersistentLoss),
                 ("被拒草稿保留、长文字完整提交", ResidentDraft),
                 ("连续听写、合句、忽略、澄清与回复", SpeechTurns),
                 ("待判断语句被新片段取代", SupersededJudgement),
@@ -88,6 +104,33 @@ internal static class ListeningChecks
                 ("浮窗停止判断与在途任务而不退出，迟到动作失效", StopKeepsRoom),
                 ("本地停止词优先于挂起的判断和任务", EmergencyFirst)
             };
+            if (group == "--parallel-input")
+                checks = new (string, Func<Rig, Task>)[]
+                {
+                    ("连续说另外一项，两个同进程窗口独立回读", rig => IndependentVoice(rig, VoiceB, "另外", false)),
+                    ("连续说点名的自然命令，同进程两个窗口并行", rig => IndependentVoice(rig, VoiceB, "", false)),
+                    ("连续说不同应用的明确命令，主任务仍在途", rig => IndependentVoice(rig, VoiceC, "", false)),
+                    ("另外指定乙窗改为新值，即使模型判接续也并行", rig => IndependentVoice(rig, VoiceB, "另外", false, fieldEdit: true)),
+                    ("自然点名另一个应用改为新值，保留甲窗任务", rig => IndependentVoice(rig, VoiceC, "", false, fieldEdit: true)),
+                    ("浮条打字，引用里的并行词和停止词按原文写入", rig => IndependentVoice(rig, VoiceB, "", true)),
+                    ("两窗口等待模型时改口，旧操作作废且新要求执行", ParallelCorrection)
+                };
+            if (group == "--parallel-stop")
+                checks = new (string, Func<Rig, Task>)[]
+                {
+                    ("单项停止仅撤销对应窗口的迟到写入", StopOneVoiceTask),
+                    ("在主面板停止首项，第二窗口继续执行且保留对话", StopPrimaryVoiceTask),
+                    ("说停抢占两窗口规划与第三条在途判断，下一句可恢复", StopAllVoiceTasks),
+                    ("拒绝另一个任务的窗口快照令牌", RejectOtherWindowToken),
+                    ("拒绝敏感草稿，保留在途判断及两窗口任务", RejectVoiceDraft),
+                    ("同一窗口的第二句等待，取消后仍可执行首句", StopQueuedVoiceTask),
+                    ("实时语音另窗改为新值，合成起音暂缓两个写入且停优先", LiveParallelStop),
+                    ("语音起音抢占并行任务栏定位，不触发迟到的打开或备用启动", ParallelSurfaceStop),
+                    ("实时明确改口晚于两次写入响应，保留本机完整改口", rig => LiveVoiceCorrection(rig, true)),
+                    ("明确改口只出现在实时预览时，拒绝矛盾终稿并阻止全部写入", rig => LiveVoiceCorrection(rig, false)),
+                    ("实时预览已听见改口，空终稿也不能恢复旧写入", rig => LiveVoiceCorrection(rig, false, emptyFinal: true)),
+                    ("清除指引释放暂停并清空指代，不能点击旧目标", ClearVoiceGuide)
+                };
             int passed = 0;
             foreach (var check in checks)
             {
@@ -110,8 +153,8 @@ internal static class ListeningChecks
                 module.ModuleName.Equals("RCEasyControl.Graphics.dll", StringComparison.OrdinalIgnoreCase));
             if (loadedCapture)
                 Console.Error.WriteLine("控件回归意外加载了原生采集 DLL。");
-            Console.WriteLine("ListeningChecks {0}/{1}，隔离桌面浮窗打字回退 {2} 次，原生采集加载 {3}",
-                passed, checks.Length, typingFallbacks, loadedCapture);
+            Console.WriteLine("ListeningChecks{4} {0}/{1}，隔离桌面浮窗打字回退 {2} 次，原生采集加载 {3}",
+                passed, checks.Length, typingFallbacks, loadedCapture, group.Length == 0 ? "" : " " + group);
             app.Shutdown(passed == checks.Length && !loadedCapture ? 0 : 1);
         }));
         return app.Run();
@@ -333,6 +376,256 @@ internal static class ListeningChecks
         await rig.Ended(input);
         Must(closed == 1 && !window.IsVisible && rig.Panel.TestRoomResourcesReleased &&
             !rig.Working && rig.Server.Count == 1, "关闭主面板后还有未释放的资源或发出了迟到请求");
+    }
+
+    sealed class FakeTurn : ISpeechTurn
+    {
+        internal readonly Func<CancellationToken, Task> Before;
+        internal readonly Action<string> Preview;
+        internal bool Committed, Disposed;
+        internal int Received;
+        internal readonly TaskCompletionSource<SpeechDecision> Answer = Signal<SpeechDecision>();
+        internal FakeTurn(Func<CancellationToken, Task> before, Action<string> preview)
+        { Before = before; Preview = preview; }
+        public Task<SpeechDecision> Completion => Answer.Task;
+        public bool Feed(byte[] pcm)
+        {
+            Must(!Committed && !Disposed && pcm.Length == 640, "错误的实时语音帧");
+            Received++;
+            return true;
+        }
+        public void Commit() { Must(!Committed && !Disposed, "重复提交语音"); Committed = true; }
+        public void Dispose() { Disposed = true; }
+    }
+
+    static List<FakeTurn> StubAudio(Rig rig, bool google)
+    {
+        var turns = new List<FakeTurn>();
+        rig.Panel.ChooseSpeechRoute = (model, localOnly) =>
+        {
+            Must(!localOnly && model.Model == Model, "应保留原来的文字模型");
+            return SpeechRoute.Select(new ModelOptions {
+                Url = ModelCatalog.All.First(service => service.Id == (google ? "gemini" : "openai")).Endpoint,
+                Model = "offline-test", Key = "non-secret-fixture-value", UseSystemProxy = true
+            }, false);
+        };
+        rig.Panel.OpenSpeechTurn = (route, before, preview) =>
+        {
+            Must(route.Google == google && route.UseSystemProxy, "实时模型未继承所选服务代理");
+            var turn = new FakeTurn(before, preview);
+            turns.Add(turn);
+            return turn;
+        };
+        return turns;
+    }
+    static string AudioLabel(Rig rig) => Find<TextBlock>(rig.Bar, "ResidentAudioRoute").Text;
+
+    static async Task SpokenTaskbar(Rig rig)
+    {
+        const string words = "点击任务栏上面的微信";
+        rig.Picker.SelectedItem = null;
+        var turns = StubAudio(rig, true);
+        bool wrong = false;
+        int calls = 0;
+        var deferred = new TaskCompletionSource<TaskbarButtons.Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken pending = default;
+        rig.Panel.AppPlatform = new PanelUI.ApplicationPlatform
+        {
+            Verify = () => { },
+            Icon = (name, token, tray) =>
+            {
+                wrong |= name != "微信" || tray;
+                if (++calls == 1) return Task.FromResult(TaskbarButtons.Result.Invoked);
+                pending = token;
+                return deferred.Task;
+            },
+            Launch = (name, token) => { wrong = true; throw new Exception(); },
+            Minimized = name => { wrong = true; throw new Exception(); }
+        };
+        var input = await rig.Start();
+        var first = turns.Single();
+        input.Pcm(true);
+        await first.Before(CancellationToken.None);
+        first.Preview(words);
+        await Drain();
+        Must(calls == 0 && rig.Server.Count == 0, "意图未完成时操作了任务栏");
+        input.Emit(words);
+        input.Pcm(false);
+        await Until(() => first.Committed, "语音尚未提交");
+        Must(calls == 0, "提交后未等最终意图就点击了图标");
+        first.Answer.SetResult(new SpeechDecision(words, new ListeningIntent("act", "", "任务栏")));
+        await Until(() => calls == 1 && rig.Answer.Contains("发送点击"), "没有执行实时模型的任务栏指令");
+        Must(!wrong && rig.Panel.TestRoomListening && rig.Panel.TestRoomFrame == null && rig.Server.Count == 0 && rig.Reviews == 0,
+            "任务栏的明确请求不应获取控件、请求额外判断或确认");
+        rig.Panel.TextDecision = (model,text,prior,working,token) => Task.FromResult(new ListeningIntent("act","","任务栏"));
+        rig.SubmitResidentText("从任务栏打开微信");
+        await Until(() => pending.CanBeCanceled && calls == 2, "浮条任务栏请求未开始");
+        input.Pcm(true);
+        await Until(() => pending.IsCancellationRequested, "检测到新发音后未立即阻止投递");
+        deferred.SetResult(TaskbarButtons.Result.Unavailable);
+        input.Emit("停");
+        input.Pcm(false);
+        await Until(() => rig.RoomState == "已停止操作", "本机停止指令未处理");
+        Must(!wrong && calls == 2 && rig.Panel.TestRoomListening && rig.Server.Count == 0, "停下后仍触发启动或重试");
+    }
+
+    static async Task LiveVoice(Rig rig)
+    {
+        var example = await rig.SpawnPractice();
+        var chat = new Target { H = example.H, Pid = example.Pid, Start = example.Start, Exe = "Weixin", Title = "微信" };
+        rig.Candidates.Add(rig.Target);
+        rig.Candidates.Add(chat);
+        rig.Picker.SelectedItem = null;
+        var turns = StubAudio(rig, true);
+        var input = await rig.Start();
+        var turn = turns.Single();
+        Must(turn.Received == 0 && AudioLabel(rig).Contains("本机转写"), "连接空闲期不应发音频");
+        const string words = "在微 信里查看目的地";
+        input.Pcm(true);
+        await turn.Before(CancellationToken.None);
+        Must(AudioLabel(rig).Contains("Gemini") && AudioLabel(rig).Contains("收音中") && turn.Received > 0,
+            "送音频前浮条没有标明服务和收音状态");
+        turn.Preview(words);
+        await Until(() => PanelUI.SameAppWindow(rig.Panel.TestHint, chat), "临时转写未提前定位微 信");
+        Must(rig.Picker.SelectedItem == null && rig.Panel.TestRoomFrame == null && rig.Server.Count == 0 && !rig.Working,
+            "语音未结束时应只预选窗口，不读取、不投递");
+        input.Emit(words);
+        input.Pcm(false);
+        await Until(() => turn.Committed, "语音停顿后未提交");
+        Must(rig.Server.Count == 0 && !rig.Working, "未得到意图就开始了任务");
+        turn.Answer.SetResult(new SpeechDecision(words, new ListeningIntent("act", "", "微信")));
+        var read = await rig.Server.Next();
+        read.CheckWindow(words, 0, "等待查询");
+        await rig.CheckTarget(chat, read);
+        Must(turn.Disposed && AudioLabel(rig).Contains("本机转写"), "意图结束后浮条仍提示音频上传中");
+        read.Step("done", text: "在正确的窗口里读取了目的地。");
+        await Until(() => !rig.Working && rig.Answer.Contains("正确"), "实时定位的只读任务未完成");
+        Must(rig.Server.Count == 1 && rig.OpenCount == 1 && rig.Reviews == 0,
+            "重复请求文字判断、重复开麦或多余确认");
+    }
+
+    static async Task LiveFallback(Rig rig)
+    {
+        rig.Picker.SelectedItem = null;
+        var turns = StubAudio(rig, false);
+        rig.Panel.ListenDecision = Planner.DecideSpeech;
+        var input = await rig.Start();
+        var turn = turns.Single();
+        input.Pcm(true);
+        await turn.Before(CancellationToken.None);
+        Must(AudioLabel(rig).Contains("OpenAI"), "音频路由没有显示 OpenAI");
+        input.Partial("测试转写");
+        const string words = "测试转写后还有文字通道吗";
+        input.Emit(words);
+        input.Pcm(false);
+        await Until(() => turn.Committed, "未提交本句");
+        turn.Answer.SetResult(null);
+        var local = await rig.Server.Next();
+        Must(Equals(local.Data["speech"], words) && !local.Data.ContainsKey("window") && turn.Disposed &&
+            AudioLabel(rig).Contains("本机转写"), "断线后没有将原始文字交给原模型");
+        local.Answer("文字通道可用。");
+        await Until(() => rig.Answer == "文字通道可用。", "本地回退没有结果");
+        input.Pcm(true);
+        input.Emit("那我再问一次");
+        input.Pcm(false);
+        var further = await rig.Server.Next();
+        Must(Equals(further.Data["speech"], "那我再问一次") && turns.Count == 1, "断线后在同次会话反复连接");
+        further.Answer("收到了。");
+        await Until(() => rig.Answer == "收到了。", "连续转写未恢复");
+        Must(rig.Server.Count == 2 && rig.OpenCount == 1 && rig.Reviews == 0, "回退重复提问或要求再次启动");
+    }
+
+    static async Task LocalPreemption(Rig rig)
+    {
+        await rig.SelectPractice();
+        var turns = StubAudio(rig, true);
+        var input = await rig.Start();
+        string words = "点击查询";
+        input.Pcm(true);
+        input.Emit(words);
+        input.Pcm(false);
+        var first = turns.Single();
+        await Until(() => first.Committed, "连续语音未结束");
+        first.Answer.SetResult(new SpeechDecision(words, new ListeningIntent("act")));
+        var old = await rig.Server.Next();
+        var task = rig.Panel.TestRoomTask;
+        await Until(() => turns.Count == 2, "没有准备下一句");
+        var second = turns[1];
+        input.Pcm(true);
+        Must(rig.Panel.TestHolding, "原始 PCM 起音后未同步暂停");
+        old.Step("press", "查询");
+        await Until(() => old.Finished.Task.IsCompleted, "等待动作响应");
+        await Task.Delay(140);
+        MustNotDispatched(task, "意图未明确就投递旧动作");
+        input.Partial("不对");
+        input.Emit("停！");
+        await Until(() => !rig.Working && !task.Active && second.Disposed, "本地停止命令不应等待云端应答");
+        second.Preview("点击查询");
+        second.Answer.SetResult(new SpeechDecision(words, new ListeningIntent("act")));
+        await Task.Delay(280);
+        MustNotDispatched(task, "停止后旧命令被投递");
+        Must(rig.Server.Count == 1 && !second.Committed && rig.Panel.TestRoomListening && rig.Reviews == 0,
+            "本机停止间接提交语音或把麦克风关了");
+        Click(Find<Button>(rig.Bar, "ResidentMute"));
+        await Until(() => input.Disposals == 1 && turns.Last().Disposed, "静音后仍存在连接");
+        Must(AudioLabel(rig).Contains("已静音"), "静音后浮条仍提示正在收音");
+    }
+
+    static async Task LocalPrivateGateway(Rig rig)
+    {
+        int calls = 0;
+        rig.Panel.OpenSpeechTurn = (_,__,___) => { calls++; throw new Exception("自定义网关不能建立官方实时连接"); };
+        rig.Panel.ListenDecision = Planner.DecideSpeech;
+        rig.Picker.SelectedItem = null;
+        var input = await rig.Start();
+        input.Pcm(true);
+        input.Emit("能听清吗");
+        input.Pcm(false);
+        var speech = await rig.Server.Next();
+        Must(Equals(speech.Data["speech"], "能听清吗") && !speech.Data.ContainsKey("window"),
+            "自定义模型应只收到本机转写的文字");
+        speech.Answer("可以。");
+        await Until(() => rig.Answer == "可以。", "网关仅本机转写没有回复");
+        Must(calls == 0 && AudioLabel(rig).Contains("本机转写"), "自建模型向其他服务传了音频");
+    }
+
+    static async Task Reconnect(Rig rig)
+    {
+        rig.Picker.SelectedItem = null;
+        int judged = 0;
+        rig.Panel.ListenDecision = (_,words,__,___,____) =>
+        {
+            Interlocked.Increment(ref judged);
+            return Task.FromResult(new ListeningIntent("answer", words));
+        };
+        var first = await rig.Start();
+        first.Complete(new IOException("fixture input removed"));
+        var second = await rig.WaitForInput(2);
+        first.Emit("上一台设备的迟到消息");
+        second.Emit("恢复后还能继续说话");
+        await Until(() => rig.Answer == "恢复后还能继续说话", "恢复后的回答");
+        Must(judged == 1 && !rig.Overlap && first.Disposals == 1 && !rig.InSheet &&
+            rig.Reviews == 0 && rig.Server.Count == 0, "重叠收音、旧回调或意外弹窗");
+        second.Complete(null);
+        await Until(() => rig.RoomState == "正在恢复收音", "恢复状态未显示");
+        Click(Find<Button>(rig.Bar, "ResidentEnd"));
+        await Task.Delay(1050);
+        Must(rig.OpenCount == 2 && !rig.Panel.TestRoomOpen && second.Disposals == 1, "退出后仍在重试收音");
+    }
+    static async Task PersistentLoss(Rig rig)
+    {
+        rig.Picker.SelectedItem = null;
+        var input = await rig.Start();
+        for (int i=1; i <= 4; i++)
+        {
+            input.Complete(new IOException("test loss"));
+            if (i < 4) input = await rig.WaitForInput(i+1);
+        }
+        await Until(() => rig.RoomState == "已静音" && !rig.Panel.TestRoomListening, "超过上限后应安静暂停");
+        Must(!rig.InSheet && rig.Reviews == 0 && rig.OpenCount == 4 && !rig.Overlap, "静音后重复拉起或弹窗");
+        rig.SubmitResidentText("还能打字吗");
+        (await rig.Server.Next()).Answer("文字通道已保留。");
+        await Until(() => rig.Answer == "文字通道已保留。", "重试耗尽后文字通道不可用");
     }
 
     static async Task NoMicrophone(Rig rig)
@@ -649,6 +942,24 @@ internal static class ListeningChecks
             rig.Server.Count == 4 && rig.Reviews == 0, "改口后出现额外请求、弹页或回写了旧回复");
     }
 
+    static async Task ClearVoiceGuide(Rig rig)
+    {
+        await rig.SelectPractice();
+        rig.Panel.ListenDecision = (model,text,before,working,token) => Task.FromResult(
+            text == "清除指引" ? new ListeningIntent("feature","clear") :
+            new ListeningIntent(text == "查询在哪里" ? "guide" : "act"));
+        var input = await rig.Start();
+        input.Emit("查询在哪里");
+        var suggestion = await rig.Server.Next();
+        suggestion.Step("guide","查询","查询的位置。");
+        await Until(() => !rig.Working && rig.Answer == "查询的位置。","未收到指引");
+        input.Emit("清除指引");
+        await Until(() => rig.RoomState == "已清除指引" && !rig.Panel.TestHolding,"指引清除后仍暂停");
+        input.Emit("点它");
+        await Until(() => !rig.Working && rig.Answer.Contains("先让我指出"),"清除后错误复用了旧位置");
+        Must(rig.Panel.TestRoomListening && rig.Server.Count == 1 && rig.Reviews == 0, "清除指引后收音中断、请求重复或误操作");
+    }
+
     static async Task GuideThenClick(Rig rig)
     {
         await rig.SelectPractice();
@@ -802,6 +1113,473 @@ internal static class ListeningChecks
         input.Emit("结束对话。");
         await rig.Ended(input);
         Must(judged == 2 && rig.Server.Count == 1, "结束词被送给模型");
+    }
+
+    static string InputAt(string title, string value) => "在" + title + "里把目的地填为" + value;
+    static string Receipt(string title, int writes) => title + "写入次数 " + writes;
+
+    sealed class VoiceForm : Forms.Form
+    {
+        protected override bool ShowWithoutActivation => true;
+
+        internal VoiceForm(string title, int x)
+        {
+            Text = title;
+            ShowInTaskbar = false;
+            StartPosition = Forms.FormStartPosition.Manual;
+            Location = new System.Drawing.Point(x, 84);
+            ClientSize = new System.Drawing.Size(300, 130);
+            var field = new Forms.TextBox { AccessibleName = Destination, Text = title + "初始值",
+                Left = 18, Top = 38, Width = 250 };
+            var mark = new Forms.Label { Text = title + "校验", Left = 18, Top = 12, AutoSize = true };
+            var result = new Forms.Label { Text = Receipt(title, 0), Left = 18, Top = 78, AutoSize = true };
+            int writes = 0;
+            field.TextChanged += (_, __) => result.Text = Receipt(title, ++writes);
+            Controls.AddRange(new Forms.Control[] { field, mark, result });
+        }
+    }
+
+    static void RunVoiceWindows(bool ledger)
+    {
+        Forms.Application.EnableVisualStyles();
+        Forms.Application.SetCompatibleTextRenderingDefault(false);
+        using var first = new VoiceForm(ledger ? VoiceC : VoiceA, 36);
+        using var second = ledger ? null : new VoiceForm(VoiceB, 350);
+        second?.Show();
+        Forms.Application.Run(first);
+    }
+
+    static async Task<Exchange> VoiceRoute(Rig rig, string words, string title,
+        bool typed = false, bool busy = true, string prior = null, bool respond = true)
+    {
+        var route = await rig.Server.Next();
+        string field = typed ? "request" : "speech";
+        Must(route.Data.TryGetValue(field, out var payload) && Equals(payload, words) &&
+            Equals(route.Data["operating"], busy) && !route.Data.ContainsKey("window"),
+            "意图请求没有完整保留本句，或携带了窗口数据。期望 " + words + "，实际 " + Json.Dump(route.Data));
+        var context = ((IList)route.Data["prior_requests"]).Cast<string>().ToArray();
+        Must(context.SequenceEqual(prior == null ? Array.Empty<string>() : new[] { prior }),
+            "意图请求借用了其它窗口任务或混入了上次输入，实际 " + string.Join("、", context));
+        if (respond) route.Intent("act", title);
+        return route;
+    }
+
+    static async Task<Exchange> VoicePlan(Rig rig, string words, string title, int writes)
+    {
+        var plan = await rig.Server.Next();
+        plan.CheckWindow(words, writes, Receipt(title, writes));
+        string json = Json.Dump(plan.Data);
+        foreach (var other in new[] { VoiceA, VoiceB, VoiceC }.Where(name => name != title))
+            Must(!json.Contains(other + "校验") && !json.Contains(other + "初始值") && !json.Contains(other + "写入次数"),
+                "任务携带了 " + other + " 的控件或历史");
+        Must(json.Contains(title + "校验"), "模型未读到 " + title + " 的真实控件");
+        return plan;
+    }
+
+    static async Task CheckVoiceField(Rig rig, string title, string value, int writes)
+    {
+        var target = rig.Candidates.Single(x => x.Title == title);
+        await Task.Run(() =>
+        {
+            target.Check();
+            var window = AutomationElement.FromHandle(target.H);
+            var field = window.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.NameProperty, Destination));
+            var mark = window.FindFirst(TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.NameProperty, Receipt(title, writes)));
+            var actual = (field?.GetCurrentPattern(ValuePattern.Pattern) as ValuePattern)?.Current.Value;
+            Must(mark != null && actual == value,
+                title + " 的真实目的地或写入次数不符。期望“" + value + "”及 " + writes + " 次，实际“" + actual + "”。");
+        });
+    }
+
+    static async Task<(Recognition Input, string Words, Exchange Plan)> BeginParallelVoice(Rig rig)
+    {
+        await rig.OpenVoiceWindows();
+        rig.Panel.ListenDecision = Planner.DecideSpeech;
+        var input = await rig.Start();
+        string words = InputAt(VoiceA, "苏州");
+        input.Emit(words);
+        await VoiceRoute(rig, words, VoiceA, busy: false);
+        var plan = await VoicePlan(rig, words, VoiceA, 0);
+        return (input, words, plan);
+    }
+
+    static async Task<(string Words, Exchange Plan)> AddVoicePeer(Rig rig,
+        Recognition input, string prior, string title = VoiceB, string prefix = "另外")
+    {
+        string words = prefix + InputAt(title, "宁波");
+        input.Emit(words);
+        await VoiceRoute(rig, words, title, prior: prior);
+        var plan = await VoicePlan(rig, words, title, 0);
+        await CheckVoiceRow(rig, title, "停止");
+        return (words, plan);
+    }
+
+    static async Task<Button> CheckVoiceRow(Rig rig, string title, string control, string caption = null)
+    {
+        var list = rig.Get<StackPanel>("WorkList");
+        Button button = null;
+        string expected = control + " " + title;
+        await Until(() =>
+        {
+            button = Elements(list).OfType<Button>().SingleOrDefault(b =>
+                b.IsVisible && AutomationProperties.GetName(b) == expected);
+            return button != null && (caption == null || Elements(list).OfType<Button>().Any(b =>
+                b.IsVisible && AutomationProperties.GetName(b).StartsWith(title + "，" + caption, StringComparison.Ordinal)));
+        }, "任务列表缺少 " + expected + (caption == null ? "" : "，状态 " + caption));
+        return button;
+    }
+
+    static async Task QuietVoice(Rig rig, int requests)
+    {
+        await Task.Delay(300);
+        Must(rig.Server.Count == requests && !rig.InSheet && rig.Reviews == 0 && rig.Bar != null && rig.OpenCount == 1,
+            "出现了额外的模型请求、确认页或收音会话，实际请求 " + rig.Server.Count + "，期望 " + requests);
+    }
+
+    static string ChangeAt(string title, string value) => "在" + title + "里把目的地改为" + value;
+
+    static async Task IndependentVoice(Rig rig, string title, string prefix, bool typed, bool fieldEdit = false)
+    {
+        var first = await BeginParallelVoice(rig);
+        first.Plan.Step("set", Destination, "苏州");
+        var held = await VoicePlan(rig, first.Words, VoiceA, 1);
+        string value = typed ? "停，同时在" + VoiceC + "里填写青岛" : "宁波";
+        string words = prefix + (fieldEdit ? ChangeAt(title, value) : InputAt(title, typed ? "「" + value + "」" : value));
+        bool fallback = false;
+        if (typed) fallback = SubmitParallelDraft(rig, words);
+        else first.Input.Emit(words);
+        var route = await VoiceRoute(rig, words, title, typed, prior: fallback ? null : first.Words, respond: !fieldEdit);
+        if (fieldEdit) route.Intent("follow");
+        var peer = await VoicePlan(rig, words, title, 0);
+        Must(held.WindowToken != peer.WindowToken, "两个窗口共用了快照令牌");
+        await CheckVoiceRow(rig, title, "停止");
+        peer.Step("set", Destination, value);
+        var read = await VoicePlan(rig, words, title, 1);
+        read.Step("done", text: title + "已核对");
+        await CheckVoiceRow(rig, title, "移除", "已读回结果  " + title + "已核对");
+        Must(!held.Reply.Task.IsCompleted && rig.Get<TextBlock>("WorkCount").Text == "1 项任务进行中",
+            "副任务完成时首任务未保留在任务列表计数里");
+        await CheckVoiceField(rig, VoiceA, "苏州", 1);
+        await CheckVoiceField(rig, title, value, 1);
+        string untouched = title == VoiceB ? VoiceC : VoiceB;
+        await CheckVoiceField(rig, untouched, untouched + "初始值", 0);
+        held.Step("done", text: "甲窗已核对苏州");
+        await Until(() => rig.Answer == "甲窗已核对苏州", "首任务结束后回执未恢复");
+        await QuietVoice(rig, 6);
+    }
+
+    static bool SubmitParallelDraft(Rig rig, string words)
+    {
+        var toggle = Find<Button>(rig.Bar, "ResidentInput");
+        if (MatchText(toggle, "主面板"))
+        {
+            Click(toggle);
+            Must(!Find<TextBox>(rig.Bar, "ResidentEditor").IsVisible, "保护不可用时暴露了浮条敏感编辑框");
+            typingFallbacks++;
+            rig.Get<TextBox>("NextInput").Text = words;
+            Click(rig.Get<Button>("SendNext"));
+            return true;
+        }
+        rig.SubmitResidentText(words);
+        return false;
+    }
+
+    static async Task StopOneVoiceTask(Rig rig)
+    {
+        var first = await BeginParallelVoice(rig);
+        var peer = await AddVoicePeer(rig, first.Input, first.Words);
+        Click(await CheckVoiceRow(rig, VoiceB, "停止"));
+        await CheckVoiceRow(rig, VoiceB, "移除", "已停止");
+        await peer.Plan.LateStep("set", Destination, "宁波");
+
+        first.Plan.Step("set", Destination, "苏州");
+        var read = await VoicePlan(rig, first.Words, VoiceA, 1);
+        read.Step("done", text: "单项停止后甲窗仍完成");
+        await Until(() => rig.Answer == "单项停止后甲窗仍完成", "停止乙窗影响了甲窗回执");
+        await CheckVoiceField(rig, VoiceA, "苏州", 1);
+        await CheckVoiceField(rig, VoiceB, VoiceB + "初始值", 0);
+        await QuietVoice(rig, 5);
+    }
+
+    static async Task StopPrimaryVoiceTask(Rig rig)
+    {
+        var first = await BeginParallelVoice(rig);
+        var peer = await AddVoicePeer(rig, first.Input, first.Words);
+        var stop = rig.Get<Button>("Stop");
+        Must(stop.IsVisible && stop.IsEnabled, "主任务没有单独停止按钮");
+        Click(stop);
+        await Until(() => !stop.IsVisible && rig.Get<TextBlock>("WorkCount").Text == "1 项任务进行中", "主任务停止影响了副任务");
+        await first.Plan.LateStep("set", Destination, "苏州");
+        await CheckVoiceRow(rig, VoiceB, "停止");
+        peer.Plan.Step("set", Destination, "宁波");
+        var read = await VoicePlan(rig, peer.Words, VoiceB, 1);
+        read.Step("done", text: "乙窗仍完成");
+        await CheckVoiceRow(rig, VoiceB, "移除", "已读回结果  乙窗仍完成");
+        await CheckVoiceField(rig, VoiceA, VoiceA + "初始值", 0);
+        await CheckVoiceField(rig, VoiceB, "宁波", 1);
+        await QuietVoice(rig, 5);
+    }
+
+    static async Task StopAllVoiceTasks(Rig rig)
+    {
+        var first = await BeginParallelVoice(rig);
+        var peer = await AddVoicePeer(rig, first.Input, first.Words);
+        string lateWords = "另外" + InputAt(VoiceC, "厦门");
+        first.Input.Emit(lateWords);
+        var late = await VoiceRoute(rig, lateWords, VoiceC, prior: first.Words, respond: false);
+        late.Late = true;
+
+        first.Input.Emit("停！");
+        await CheckVoiceRow(rig, VoiceB, "移除", "已停止");
+        await Until(() => rig.Get<TextBlock>("WorkCount").Text == "最近任务", "停止词未清空在途任务计数");
+        late.Intent("act", VoiceC);
+        await Task.WhenAll(first.Plan.LateStep("set", Destination, "苏州"), peer.Plan.LateStep("set", Destination, "宁波"));
+        await Until(() => late.Finished.Task.IsCompleted, "迟到意图响应未回送");
+        await QuietVoice(rig, 5);
+        foreach (var title in new[] { VoiceA, VoiceB, VoiceC })
+            await CheckVoiceField(rig, title, title + "初始值", 0);
+
+        string recovery = InputAt(VoiceC, "广州");
+        first.Input.Emit(recovery);
+        await VoiceRoute(rig, recovery, VoiceC, busy: false);
+        (await VoicePlan(rig, recovery, VoiceC, 0)).Step("set", Destination, "广州");
+        (await VoicePlan(rig, recovery, VoiceC, 1)).Step("done", text: "停止后账本已核对");
+        await Until(() => rig.Answer == "停止后账本已核对", "停止词后同一个对话无法执行新任务");
+        await CheckVoiceField(rig, VoiceC, "广州", 1);
+        await QuietVoice(rig, 8);
+    }
+
+    static async Task ParallelCorrection(Rig rig)
+    {
+        var first = await BeginParallelVoice(rig);
+        var peer = await AddVoicePeer(rig, first.Input, first.Words);
+        string change = "等等，" + InputAt(VoiceB, "兰州");
+        first.Input.Emit(change);
+        var correction = await VoiceRoute(rig, change, VoiceB, prior: first.Words, respond: false);
+        await CheckVoiceRow(rig, VoiceB, "移除", "已停止");
+        await Task.WhenAll(first.Plan.LateStep("set", Destination, "苏州"), peer.Plan.LateStep("set", Destination, "宁波"));
+        await CheckVoiceField(rig, VoiceA, VoiceA + "初始值", 0);
+        await CheckVoiceField(rig, VoiceB, VoiceB + "初始值", 0);
+        correction.Intent("act", VoiceB);
+        (await VoicePlan(rig, change, VoiceB, 0)).Step("set", Destination, "兰州");
+        (await VoicePlan(rig, change, VoiceB, 1)).Step("done", text: "改口后乙窗已核对兰州");
+        await Until(() => rig.Answer == "改口后乙窗已核对兰州", "改口的要求未执行完");
+        await CheckVoiceField(rig, VoiceA, VoiceA + "初始值", 0);
+        await CheckVoiceField(rig, VoiceB, "兰州", 1);
+        await QuietVoice(rig, 7);
+    }
+
+    static async Task RejectOtherWindowToken(Rig rig)
+    {
+        var first = await BeginParallelVoice(rig);
+        var peer = await AddVoicePeer(rig, first.Input, first.Words);
+        peer.Plan.Step("set", Destination, "宁波", token: first.Plan.WindowToken);
+        await CheckVoiceRow(rig, VoiceB, "移除");
+        await CheckVoiceField(rig, VoiceB, VoiceB + "初始值", 0);
+        first.Plan.Step("set", Destination, "苏州");
+        (await VoicePlan(rig, first.Words, VoiceA, 1)).Step("done", text: "甲窗令牌仍有效");
+        await Until(() => rig.Answer == "甲窗令牌仍有效", "乙窗过期令牌影响了甲窗");
+        await CheckVoiceField(rig, VoiceA, "苏州", 1);
+        await QuietVoice(rig, 5);
+    }
+
+    static async Task RejectVoiceDraft(Rig rig)
+    {
+        var first = await BeginParallelVoice(rig);
+        var peer = await AddVoicePeer(rig, first.Input, first.Words);
+        var toggle = Find<Button>(rig.Bar, "ResidentInput");
+        bool fallback = MatchText(toggle, "主面板");
+        string aside = "窗外有人说话";
+        first.Input.Emit(aside);
+        var pending = await VoiceRoute(rig, aside, null, prior: first.Words, respond: false);
+        Click(toggle);
+        var residentEditor = Find<TextBox>(rig.Bar, "ResidentEditor");
+        if (fallback)
+        {
+            Must(!residentEditor.IsVisible, "保护不可用时暴露了浮条编辑框");
+            typingFallbacks++;
+        }
+        var editor = fallback ? rig.Get<TextBox>("NextInput") : residentEditor;
+        string draft = InputAt(VoiceC, "password: fixture-only");
+        editor.Text = draft;
+        Click(fallback ? rig.Get<Button>("SendNext") : Find<Button>(rig.Bar, "ResidentSubmit"));
+        Must(editor.IsVisible && editor.Text == draft, "被拒的敏感草稿丢失或编辑器关闭");
+        await QuietVoice(rig, 5);
+        pending.Intent("ignore");
+        peer.Plan.Step("set", Destination, "宁波");
+        (await VoicePlan(rig, peer.Words, VoiceB, 1)).Step("done", text: "乙窗继续完成");
+        await CheckVoiceRow(rig, VoiceB, "移除", "已读回结果  乙窗继续完成");
+        await CheckVoiceField(rig, VoiceB, "宁波", 1);
+        await CheckVoiceField(rig, VoiceC, VoiceC + "初始值", 0);
+        first.Plan.Step("set", Destination, "苏州");
+        (await VoicePlan(rig, first.Words, VoiceA, 1)).Step("done", text: "拒绝草稿后甲窗仍完成");
+        await Until(() => rig.Answer == "拒绝草稿后甲窗仍完成", "拒绝草稿后首任务未完成");
+        await CheckVoiceField(rig, VoiceA, "苏州", 1);
+        await QuietVoice(rig, 7);
+    }
+
+    static async Task StopQueuedVoiceTask(Rig rig)
+    {
+        var first = await BeginParallelVoice(rig);
+        string words = "另外" + InputAt(VoiceA, "宁波");
+        first.Input.Emit(words);
+        await VoiceRoute(rig, words, VoiceA, prior: first.Words);
+        var stop = await CheckVoiceRow(rig, VoiceA, "停止", "等待同一窗口");
+        await QuietVoice(rig, 3);
+        Click(stop);
+        await CheckVoiceRow(rig, VoiceA, "移除", "已停止");
+        first.Plan.Step("set", Destination, "苏州");
+        (await VoicePlan(rig, first.Words, VoiceA, 1)).Step("done", text: "排队取消后首句完成");
+        await Until(() => rig.Answer == "排队取消后首句完成", "停止等待项影响了持有窗口的首句");
+        await CheckVoiceField(rig, VoiceA, "苏州", 1);
+        await QuietVoice(rig, 4);
+    }
+
+    static async Task LiveParallelStop(Rig rig)
+    {
+        await rig.OpenVoiceWindows();
+        var turns = StubAudio(rig, false);
+        var input = await rig.Start();
+        async Task<FakeTurn> Speak(int number, string words)
+        {
+            await Until(() => turns.Count >= number, "实时语音预备未完成");
+            var turn = turns[number - 1];
+            input.Pcm(true);
+            input.Emit(words);
+            input.Pcm(false);
+            await Until(() => turn.Committed, "合成语音未提交 " + words);
+            return turn;
+        }
+        string first = InputAt(VoiceA, "苏州");
+        (await Speak(1, first)).Answer.SetResult(new SpeechDecision(first, new ListeningIntent("act", "", VoiceA)));
+        var a = await VoicePlan(rig, first, VoiceA, 0);
+        string second = "另外" + ChangeAt(VoiceB, "宁波");
+        (await Speak(2, second)).Answer.SetResult(new SpeechDecision(second, new ListeningIntent("follow")));
+        var b = await VoicePlan(rig, second, VoiceB, 0);
+        await CheckVoiceRow(rig, VoiceB, "停止");
+
+        string late = InputAt(VoiceC, "广州");
+        var pending = await Speak(3, late);
+        a.Step("set", Destination, "苏州");
+        b.Step("set", Destination, "宁波");
+        await Until(() => a.Finished.Task.IsCompleted && b.Finished.Task.IsCompleted, "两个窗口的假模型动作未送达");
+        await QuietVoice(rig, 2);
+        await CheckVoiceField(rig, VoiceA, VoiceA + "初始值", 0);
+        await CheckVoiceField(rig, VoiceB, VoiceB + "初始值", 0);
+        input.Emit("停");
+        input.Pcm(false);
+        await CheckVoiceRow(rig, VoiceB, "移除", "已停止");
+        pending.Answer.SetResult(new SpeechDecision(late, new ListeningIntent("act", "", VoiceC)));
+        await QuietVoice(rig, 2);
+        await CheckVoiceField(rig, VoiceA, VoiceA + "初始值", 0);
+        await CheckVoiceField(rig, VoiceB, VoiceB + "初始值", 0);
+        await CheckVoiceField(rig, VoiceC, VoiceC + "初始值", 0);
+    }
+
+    static async Task ParallelSurfaceStop(Rig rig)
+    {
+        await rig.OpenVoiceWindows();
+        var turns = StubAudio(rig, false);
+        var input = await rig.Start();
+        var first = InputAt(VoiceA, "苏州");
+        input.Pcm(true);
+        input.Emit(first);
+        input.Pcm(false);
+        await Until(() => turns[0].Committed, "首项实时语音未提交");
+        turns[0].Answer.SetResult(new SpeechDecision(first,new ListeningIntent("act","",VoiceA)));
+        var plan = await VoicePlan(rig, first, VoiceA, 0);
+
+        var deferred = new TaskCompletionSource<TaskbarButtons.Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken pending = default;
+        int icons = 0, fallback = 0;
+        rig.Panel.AppPlatform = new PanelUI.ApplicationPlatform
+        {
+            Verify = () => { },
+            Icon = (name, token, tray) =>
+            {
+                ++icons;
+                pending = token;
+                return deferred.Task;
+            },
+            Launch = (name, token) => { ++fallback; throw new Exception(); },
+            Minimized = name => { ++fallback; throw new Exception(); }
+        };
+        rig.Panel.TextDecision = (_,__,___,____,_____) => Task.FromResult(new ListeningIntent("act","","任务栏"));
+        rig.Get<TextBox>("NextInput").Text = "打开任务栏上的微信";
+        Click(rig.Get<Button>("SendNext"));
+        try
+        {
+            await Until(() => icons == 1 && pending.CanBeCanceled, "并行图标定位没有开始");
+            input.Pcm(true);
+            await Until(() => pending.IsCancellationRequested, "起音尚未封锁并行投递");
+            input.Emit("停");
+            input.Pcm(false);
+            await Until(() => rig.RoomState == "已停止操作", "并行停止未生效");
+        }
+        finally { deferred.TrySetResult(TaskbarButtons.Result.Unavailable); }
+        await plan.LateStep("set",Destination,"苏州");
+        await CheckVoiceField(rig, VoiceA, VoiceA + "初始值", 0);
+        await QuietVoice(rig,1);
+        Must(icons == 1 && fallback == 0, "改口后走了备用图标路径");
+    }
+
+    static async Task LiveVoiceCorrection(Rig rig, bool finalCorrection, bool emptyFinal = false)
+    {
+        await rig.OpenVoiceWindows();
+        var turns = StubAudio(rig, false);
+        rig.Panel.ListenDecision = Planner.DecideSpeech;
+        var input = await rig.Start();
+        async Task<Exchange> StartLive(int number, string title, string words)
+        {
+            await Until(() => turns.Count >= number, "准备实时语音");
+            var turn = turns[number - 1];
+            input.Pcm(true);
+            input.Emit(words);
+            input.Pcm(false);
+            await Until(() => turn.Committed, "提交实时语音");
+            turn.Answer.SetResult(new SpeechDecision(words, new ListeningIntent("act", "", title)));
+            return await VoicePlan(rig, words, title, 0);
+        }
+        string first = InputAt(VoiceA, "苏州");
+        var a = await StartLive(1, VoiceA, first);
+        var b = await StartLive(2, VoiceB, "另外" + InputAt(VoiceB, "宁波"));
+        await CheckVoiceRow(rig, VoiceB, "停止");
+        await Until(() => turns.Count == 3, "准备改口实时会话");
+        var live = turns[2];
+        string preview = "不是" + VoiceA + "，换到" + VoiceC;
+        string change = preview + "把目的地改成兰州";
+        string conflicting = "另外" + ChangeAt(VoiceC, "广州");
+        input.Pcm(true);
+        if (finalCorrection) input.Partial(preview);
+        else live.Preview(preview);
+        await Until(() => rig.RoomState == "已暂停下一步", "改口预览应暂缓窗口操作");
+        a.Step("set", Destination, "苏州");
+        b.Step("set", Destination, "宁波");
+        await Until(() => a.Finished.Task.IsCompleted && b.Finished.Task.IsCompleted, "预览期间两个旧动作已返回");
+        await QuietVoice(rig, 2);
+        await CheckVoiceField(rig, VoiceA, VoiceA + "初始值", 0);
+        await CheckVoiceField(rig, VoiceB, VoiceB + "初始值", 0);
+        if (!emptyFinal) input.Emit(finalCorrection ? change : conflicting);
+        input.Pcm(false);
+        await Until(() => live.Committed, "实时改口终稿");
+        live.Answer.SetResult(emptyFinal ? new SpeechDecision("", new ListeningIntent("ignore")) :
+            new SpeechDecision(conflicting, new ListeningIntent("act", "", VoiceC)));
+        await CheckVoiceRow(rig, VoiceB, "移除", "已停止");
+        if (finalCorrection)
+        {
+            await VoiceRoute(rig, change, VoiceC, prior: first);
+            (await VoicePlan(rig, change, VoiceC, 0)).Step("set", Destination, "兰州");
+            (await VoicePlan(rig, change, VoiceC, 1)).Step("done", text: "改口后账本已核对");
+            await Until(() => rig.Answer == "改口后账本已核对", "改口回读");
+        }
+        else
+            await Until(() => rig.Get<TextBlock>("WorkCount").Text == "最近任务", "终稿与改口预览冲突时应停止");
+        await CheckVoiceField(rig, VoiceA, VoiceA + "初始值", 0);
+        await CheckVoiceField(rig, VoiceB, VoiceB + "初始值", 0);
+        await CheckVoiceField(rig, VoiceC, finalCorrection ? "兰州" : VoiceC + "初始值", finalCorrection ? 1 : 0);
+        await QuietVoice(rig, finalCorrection ? 5 : 2);
     }
 
     static TaskCompletionSource<T> Signal<T>() =>
@@ -971,6 +1749,33 @@ internal static class ListeningChecks
             return await Task.Run(() => Demo.Wait(practice, until.Token), until.Token);
         }
 
+        internal async Task OpenVoiceWindows()
+        {
+            using var self = Process.GetCurrentProcess();
+            string executable = self.MainModule.FileName;
+            string ledger = Path.Combine(root, "ListeningLedgerFixture.exe");
+            File.Copy(executable, ledger);
+            async Task<Target[]> Spawn(string path, string mode, params string[] titles)
+            {
+                var child = Process.Start(new ProcessStartInfo(path, mode) { UseShellExecute = false });
+                practices.Add(child);
+                Target[] windows = Array.Empty<Target>();
+                await Until(() =>
+                {
+                    windows = Native.List(child.Id).Where(t => titles.Contains(t.Title)).ToArray();
+                    return windows.Length == titles.Length;
+                }, "隔离桌面未出现预期练习窗口 " + string.Join("、", titles));
+                foreach (var window in windows) window.Check();
+                return windows;
+            }
+            var pair = await Spawn(executable, "--voice-windows", VoiceA, VoiceB);
+            var separate = (await Spawn(ledger, "--voice-ledger", VoiceC)).Single();
+            Must(pair[0].H != pair[1].H && pair[0].Pid == pair[1].Pid && pair[0].Exe == pair[1].Exe &&
+                separate.Pid != pair[0].Pid && separate.Exe != pair[0].Exe, "练习窗没有同进程与跨程序的真实窗口身份");
+            Candidates.AddRange(pair.Concat(new[] { separate }).OrderBy(t => t.Title == VoiceA ? 0 : 1));
+            Picker.SelectedItem = null;
+        }
+
         internal async Task CheckTarget(Target expected, Exchange request)
         {
             await Until(() => Panel.TestRoomFrame?.View.token == request.WindowToken, "回环快照未显示在界面");
@@ -1106,6 +1911,13 @@ internal static class ListeningChecks
         }
 
         internal void Emit(string text) => segment(text);
+        internal void Partial(string text) => Meter.Hypothesis?.Invoke(text);
+        internal void Pcm(bool voice)
+        {
+            var samples = new byte[640 * (voice ? 12 : 30)];
+            if (voice) for (int i=1; i<samples.Length; i+=2) samples[i] = 18;
+            Meter.Pcm(samples,0,samples.Length);
+        }
         internal void Complete(Exception error) => complete(error);
         internal void HoldRelease() => Volatile.Write(ref release, Signal<bool>());
         internal void Release() => Volatile.Read(ref release)?.TrySetResult(true);
@@ -1312,11 +2124,11 @@ internal static class ListeningChecks
             else SetReply(new { op, text = "", app });
         }
 
-        internal void Step(string op, string name = null, string text = "")
+        internal void Step(string op, string name = null, string text = "", string token = null)
         {
             int id = name == null ? 0 : (int)Rows.Single(row =>
                 Equals(row["name"], name) && Equals(row["op"], op == "guide" ? "press" : op) && Equals(row["background"], true))["id"];
-            SetReply(new { op, id, text, token = (string)Window["token"] });
+            SetReply(new { op, id, text, token = token ?? WindowToken });
         }
 
         internal Task LateDone(string text) => LateStep("done", text: text);
@@ -1344,6 +2156,8 @@ sealed partial class PanelUI
     }
     internal void TestChangeModel(string model) => prefs.Model = model;
     internal bool TestRoomOpen => room != null;
+    internal Target TestHint => room?.Hint;
+    internal bool TestHolding => room?.Holding == true;
     internal bool TestRoomListening => room?.Listening == true;
     internal bool TestRoomWorking => working;
     internal string TestRoomState => room?.State ?? "";

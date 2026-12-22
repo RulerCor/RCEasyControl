@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 
 sealed partial class PanelUI
@@ -17,14 +19,27 @@ sealed partial class PanelUI
         }, onSaved: updated => ApplyRouteChanges(prefs, updated), afterClose: UpdateModelFace))
             return;
 
-        Line("勾选的服务商跟随 Windows 系统代理，其余服务商直连。");
+        Body.Children.Add(PreferenceText("勾选的服务商跟随 Windows 系统代理，其余服务商直连。"));
+        var scope = PreferenceText("同一服务商的新旧模型沿用此设置，并遵循 Windows 的代理例外。"
+            + " 保存后，受影响的并行任务需要重新发送。", 14);
+        scope.Margin = new Thickness(0, 5, 0, 2);
+        Body.Children.Add(scope);
+        var providers = new StackPanel();
+        Body.Children.Add(PreferenceGroup(providers));
         var shown = new HashSet<string>();
+        string current = ModelCatalog.ProxyKey(prefs.Url);
         void Add(string address, string name, string id)
         {
             string key = ModelCatalog.ProxyKey(address);
             if (key.Length == 0 || !shown.Add(key)) return;
-            var check = ConsumerCheck(Body, name, id, prefs.UsesSystemProxy(address));
-            check.ToolTip = "同一服务商的所有模型和速度档共用此选择，遵循 Windows 的代理例外规则。";
+            var label = new StackPanel();
+            label.Children.Add(PreferenceText(name, 16, true));
+            bool currentProvider = key == current;
+            if (currentProvider) label.Children.Add(PreferenceText("本窗口的模型服务商", 14));
+            var check = new CheckBox { Content = label, MinHeight = 48, IsChecked = prefs.UsesSystemProxy(address) };
+            AutomationProperties.SetAutomationId(check, id);
+            AutomationProperties.SetName(check, currentProvider ? name + "，本窗口的模型服务商" : name);
+            providers.Children.Add(check);
             rows.Add(new KeyValuePair<string, CheckBox>(address, check));
         }
         foreach (var provider in ModelCatalog.All)
@@ -66,6 +81,7 @@ sealed partial class PanelUI
                 else if (!other.ProxyProviders.Contains(key)) other.ProxyProviders.Add(key);
             }
             if (other.UsesSystemProxy(other.Url) == previous) continue;
+            if (panel.MoreWork) panel.CancelWindowTasks();
             if (panel.working || panel.room != null)
                 panel.Stop("这个模型的代理设置已更新，请重新发送要求。");
             panel.ResetModelContext();

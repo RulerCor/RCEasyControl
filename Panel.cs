@@ -67,6 +67,11 @@ sealed partial class PanelUI
         ConsumerMode = !remote && (useModelWorkspace ?? !deferEnumeration);
         enumerate = windows ?? Native.List;
         practiceOnly = deferEnumeration;
+        if (ConsumerMode && !practiceOnly)
+        {
+            AppPlatform = new ApplicationPlatform();
+            RequestForeground = ForegroundTurn.AcquireAsync;
+        }
         using (var xaml = Assembly.GetExecutingAssembly().GetManifestResourceStream("Panel.xaml"))
             W = (Window)XamlReader.Load(xaml);
         if (!ConsumerMode) { W.Width = 1016; W.Height = 748; }
@@ -93,7 +98,15 @@ sealed partial class PanelUI
         Click("Run", async () => { if (mcp) Share(); else await Local(false, false); });
         Click("Stop", () =>
         {
-            if (room != null && handsFreeTurn) RoomCommand(room, "stop");
+            if (room != null && handsFreeTurn)
+            {
+                // This button belongs to the primary row. Leave other windows,
+                // any newly dictated request, and the microphone alone.
+                current?.Cancel();
+                task?.End();
+                if (room != null && !room.Holding && room.Deciding == null)
+                    RoomMessage(room,"正在停止这项任务",MoreWork ? "其他任务继续。" : "可以继续说。");
+            }
             else Stop(mcp ? "已停止共享" : "已停止，已发送的操作无法撤销。");
         });
         Click("MiniQuick", () => QuickFind());
@@ -106,8 +119,8 @@ sealed partial class PanelUI
         Click("Mic", async () => await Dictate());
         Click("AddAction", Insert);
         Click("CopyText", CopyResult);
-        Click("Decline", Dismiss);
-        Click("Dismiss", Dismiss);
+        Click("Decline", BackSheet);
+        Click("Dismiss", BackSheet);
         Click("Accept", () => submit?.Invoke());
         InstallSurface();
         InstallTargetPicker();
@@ -133,7 +146,7 @@ sealed partial class PanelUI
         input.TextChanged += (s, e) =>
         {
             Visible("Placeholder", !ConsumerMode && input.Text.Length == 0 && voiceCancel == null);
-            if (ConsumerMode && !initializing) Get<Grid>("Editor").Height = voiceCancel != null ? 86 : (input.LineCount > 1 || input.Text.Contains("\n")) ? 84 : 46;
+            if (ConsumerMode && !initializing) { FitEditor(); TaskNotice(""); }
             if (ConsumerMode && !initializing)
                 UpdateModelFace();
         };
@@ -156,6 +169,7 @@ sealed partial class PanelUI
         W.Deactivated += (s, e) => PromptReview();
         W.Closing += (s, e) =>
         {
+            CancelWindowTasks();
             Stop("已停止");
             CancelVoice();
             if (mcp && !AllowClose)
@@ -210,6 +224,14 @@ sealed partial class PanelUI
     }
     void KeyPressed(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape) ContextHint.Dismiss(W);
+        if (e.Key == Key.N && Keyboard.Modifiers == ModifierKeys.Control && ConsumerMode && !InSheet && !isComposing && !composingNext)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) OpenTaskList(true);
+            return;
+        }
+        if (composingNext || isComposing) return;
         if (room != null && !InSheet && !isComposing && Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.D)
         {
             e.Handled = true;
@@ -235,6 +257,11 @@ sealed partial class PanelUI
                 ToggleCompanion();
             return;
         }
+        if (InSheet && !isComposing && !selecting && HandleSheetKey(e))
+        {
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape && barOpen && !InSheet && !isComposing)
         {
             e.Handled = true;
@@ -256,12 +283,7 @@ sealed partial class PanelUI
                 CancelTargetPicker();
                 e.Handled = true;
             }
-            else if (InSheet)
-            {
-                Dismiss();
-                e.Handled = true;
-            }
-            else if (voiceCancel != null)
+            else if (!InSheet && voiceCancel != null)
             {
                 CancelVoice();
                 e.Handled = true;
@@ -275,7 +297,7 @@ sealed partial class PanelUI
                 _ = Dictate(F8Key);
             return;
         }
-        if (!mcp && !InSheet && e.Key == Key.N && Keyboard.Modifiers == ModifierKeys.Control)
+        if (!mcp && !ConsumerMode && !InSheet && e.Key == Key.N && Keyboard.Modifiers == ModifierKeys.Control)
         {
             e.Handled = true;
             if (!e.IsRepeat && NewPanel(false) == null) Status("最多可同时打开六个任务窗口。");
@@ -330,7 +352,8 @@ sealed partial class PanelUI
     {
         long now = stopwatch.ElapsedMilliseconds;
         bool down = Native.GetAsyncKeyState(27) < 0;
-        if (down && !escHeld)
+        if (InSheet && !working && !MoreWork && !mcp && room == null && W.IsActive) lastEscape = -2000;
+        else if (down && !escHeld)
         {
             if (now - lastEscape <= 1000)
             {
@@ -430,6 +453,7 @@ sealed partial class PanelUI
         Get<Grid>("Options").IsEnabled = !on;
         Visible("ActionRow", !on);
         Visible("ProgressLine", on);
+        if (!ConsumerMode) { Visible("ActiveStrip",on); Visible("PulseSpot",false); }
         Visible("Stop", on);
         foreach (var key in new[] { "ModelChoice", "Companion", "More", "PreviewPlan" })
             B(key).IsEnabled = !on;
@@ -448,10 +472,15 @@ sealed partial class PanelUI
             poll.Start();
         }
         else
-            if (drawing == null && liveCancel == null && flow == null && room == null)
+            if (drawing == null && liveCancel == null && flow == null && room == null && !MoreWork)
                 poll.Stop();
         if (room != null) UpdateRoomControls();
         else if (ConsumerMode) B("HandsFree").IsEnabled = !on;
+        if (ConsumerMode)
+        {
+            RefreshTaskArea();
+            if (on && CanAddWhileRunning && W.IsActive && !InSheet && room == null) nextInput.Focus();
+        }
     }
     void Status(string text, bool problem = false)
     {
@@ -508,6 +537,7 @@ sealed partial class PanelUI
         RevokeSpeechChoice();
         if (voiceCancel != null)
             CancelVoice();
+        routingText = false;
         EndRoom();
         if (observing) { inspectRequested = false; Visible("StopWatch", false); }
         RemoveIndicator();
@@ -624,21 +654,18 @@ sealed partial class PanelUI
         T("EmptyTitle").Text = "正在共享选定窗口";
         T("EmptyBody").Text = "等待客户端读取。单步和整批操作都需要确认。";
     }
-    Session CreateScope(Target t, bool demo, bool adaptiveInput = false)
+    Session CreateScope(Target t, bool demo, bool adaptiveInput = false, bool backgroundOnly = false)
     {
-        bool assist = ConsumerMode && !mcp && !demo && adaptiveInput && Is("Picture") && Is("Ocr") && Is("Points");
-        return new Session(t, !assist && (demo || Is("Strict")), demo || Is("Picture"), !demo && Is("Ocr"),
-            !demo && Is("Points"), prefs.Language, assist ? InputPolicy.Automatic : demo || mcp ? (InputPolicy?)null : SelectedRoute)
+        bool assist = ConsumerMode && !mcp && !demo && adaptiveInput && !backgroundOnly &&
+            (RequestForeground != null || Is("Picture") && Is("Ocr") && Is("Points"));
+        bool directForeground = assist && RequestForeground != null;
+        return new Session(t, backgroundOnly || !assist && (demo || Is("Strict")), demo || Is("Picture"), !demo && Is("Ocr"),
+            !demo && Is("Points"), prefs.Language, directForeground ? InputPolicy.Foreground : assist ? InputPolicy.Automatic : demo || mcp ? (InputPolicy?)null : SelectedRoute)
         {
+            OptionalPicture = ConsumerMode && !mcp && !demo,
             Pace = demo || mcp ? ActionPace.Balanced : (ActionPace)prefs.Pace
         };
     }
-    static bool BackgroundRequested(string text) =>
-        !string.IsNullOrEmpty(text) && (text.Contains("后台") || text.Contains("不切") ||
-            text.Contains("不要抢") || text.Contains("别抢") || text.Contains("不抢") ||
-            text.Contains("别切") || text.Contains("不要切") || text.Contains("别打扰") ||
-            text.IndexOf("background", StringComparison.OrdinalIgnoreCase) >= 0 ||
-            text.IndexOf("without focus", StringComparison.OrdinalIgnoreCase) >= 0);
     void Post(long id, Action change)
     {
         W.Dispatcher.BeginInvoke((Action)(() => { if (revision == id) change(); }), DispatcherPriority.Normal);
@@ -648,6 +675,18 @@ sealed partial class PanelUI
     {
         if (working || mcp || voiceCancel != null || flow != null || liveCancel != null || InSheet)
             return;
+        if (ConsumerMode && !read && !demo && !fromRoom && overrideText == null && Emergency(input.Text.Trim()).Length > 0 && MoreWork)
+        {
+            input.Clear();
+            StopEverythingHere();
+            return;
+        }
+        if (ConsumerMode) TaskNotice("");
+        if (ConsumerMode && MoreWork && RunningCount >= Limit)
+        {
+            TaskNotice("最多同时处理 6 项任务。请先停下一项，或等它完成。");
+            return;
+        }
         if (room != null && !fromRoom)
         {
             if (!demo && !read && overrideText == null && !string.IsNullOrWhiteSpace(input.Text))
@@ -755,8 +794,11 @@ sealed partial class PanelUI
                 }
                 Note("离线演示只操作独立练习窗口。");
             }
-            var scope = task = CreateScope(target, demo, !guidance && !read && dialog == null &&
-                !BackgroundRequested(text) && (context == null || !context.Any(BackgroundRequested)));
+            bool background = ConsumerMode && !demo && (BackgroundRequested(text) ||
+                context != null && context.Any(BackgroundRequested));
+            bool interactive = !guidance && !read && previewOnly != true && !demo && ConsumerMode;
+            var scope = task = CreateScope(target, demo, interactive, background);
+            PreferForeground(scope, interactive && !background);
             bool Allowed() => !ct.IsCancellationRequested && stopwatch.ElapsedMilliseconds < Interlocked.Read(ref until) &&
                 (owner == null || room == owner && !owner.Locked && owner.Online);
             if (ConsumerMode)
@@ -765,6 +807,8 @@ sealed partial class PanelUI
                 scope.MayDispatch = () => Allowed() && (owner == null || !owner.Holding);
                 scope.OperationFeedback = (frame, item, point, sent) =>
                     Post(id, () => TraceOperation(scope, frame, item, point, sent));
+                scope.OperationReadBack = (frame, item, point) =>
+                    Post(id, () => ReadBackIndicator(scope, frame, item, point));
             }
             using var revoked = dialog == null ? default(CancellationTokenRegistration) : scope.Token.Register(cancel.Cancel);
             if (guidance)

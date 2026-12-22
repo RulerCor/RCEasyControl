@@ -21,8 +21,10 @@ sealed partial class PanelUI
         deskId = ++nextDesk;
         desks.Add(this);
         UpdateWorkspaces();
+        InstallTaskArea();
         Click("Parallel", () =>
         {
+            if (ConsumerMode) { OpenTaskList(true); return; }
             if (room == null) TaskList();
             else if (NewPanel(false) == null) Status("最多可同时打开六个任务窗口。");
         });

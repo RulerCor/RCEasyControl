@@ -34,6 +34,12 @@ sealed partial class PanelUI
             if (InSheet) RevealReview(); else room.Bar?.ToggleInput();
             return;
         }
+        if (ConsumerMode && (working || MoreWork))
+        {
+            RevealPanel();
+            OpenTaskList(true);
+            return;
+        }
         if (CloseShortcut())
             return;
         if (InSheet || installingVoice)
@@ -95,6 +101,12 @@ sealed partial class PanelUI
             if (host == null)
             {
                 host = EmptyForShortcut ? this : desks.FirstOrDefault(p => p.EmptyForShortcut && p.companion?.IsVisible != true);
+                if (host == null && ConsumerMode)
+                {
+                    if (!practiceOnly) RevealPanel();
+                    OpenTaskList(true);
+                    return;
+                }
                 if (host == null)
                     host = NewPanel(false, candidate);
                 else

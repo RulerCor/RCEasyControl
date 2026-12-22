@@ -57,7 +57,7 @@ static class MultiGraphicsChecks
             case "目标窗口的 UI 自动化身份不匹配。":
             case "无法识别控件身份，请重新读取窗口。":
             case "窗口返回了重复的控件身份，请重新读取。":
-            case "窗口包含其他进程的内容。请关闭画面，仅用控件。":
+            case "窗口包含其他进程的内容，无法分享完整画面。":
             case "上一次窗口控件读取仍在等待系统响应，请稍后重新读取。":
             case "当前读取的窗口较多，请稍后重试。":
             case Desktop.Incomplete:

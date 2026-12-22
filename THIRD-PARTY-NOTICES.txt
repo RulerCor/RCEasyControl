@@ -1,3 +1,54 @@
+RCEasyControl  |  Application license and third-party notices
+
+MIT Non-Commercial License (MITNC) 1.0
+SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
+Copyright (c) 2026 RulerCor
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to use,
+copy, modify, merge, publish, and distribute the Software, and to permit
+recipients to do the same, solely for Non-Commercial Purposes, subject to the
+following conditions:
+
+1. "Non-Commercial Purposes" means purposes not primarily intended for or
+   directed toward commercial advantage or monetary compensation. Selling,
+   offering paid access to, or using the Software as part of commercial
+   operations requires separate permission from the applicable copyright holder.
+
+2. The above copyright notice and this permission notice shall be included
+   in all copies or substantial portions of the Software.
+
+3. This license applies only to material the copyright holder has the right
+   to license under these terms. Material covered by a separate license or
+   notice retains its own terms. This license does not limit rights already
+   granted under a separate license.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+Project scope
+
+This license covers the original RCEasyControl application source code,
+build scripts, documentation and examples released here by RulerCor. It does
+not grant a license to the separately distributed proprietary RCG acceleration
+engine (RCEasyControl.Graphics.dll), its private source code, third-party
+models, model services, or trademarks. Artwork and application icons are
+excluded from this source-code license. Any third-party rights in those
+works remain with their respective owners. Third-party components and data
+remain under their respective licenses. See THIRD-PARTY-NOTICES.txt.
+
+The RCG acceleration engine (RCEasyControl.Graphics.dll) is distributed
+in binary form for use with RCEasyControl and its accompanying examples.
+It is proprietary and is not covered by MITNC.
+
+------------------------------------------------------------------------
+
 RCEasyControl
 
 Unihan 17.0.0 pronunciation data (kMandarin and kHanyuPinlu)

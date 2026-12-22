@@ -239,11 +239,28 @@ public sealed class PilotVoice : IDisposable
         }
     }
 
-    // Only a peak scalar crosses from audio capture to the UI. Decay is local
-    // to the meter. Never retain PCM or count silence added for the recognizer.
     internal sealed class InputMeter
     {
         int peak;
+        private Action<byte[], int, int> pcm;
+        private Action<string> hypothesis;
+
+        // Called on the capture reader. The slice is read-only and borrowed for
+        // this call. Consumers must copy any PCM they need to keep.
+        internal Action<byte[], int, int> Pcm
+        {
+            get => Volatile.Read(ref pcm);
+            set => Volatile.Write(ref pcm, value);
+        }
+
+        // Set before starting continuous recognition. Empty clears the current phrase.
+        // Both observers run synchronously and should return promptly.
+        internal Action<string> Hypothesis
+        {
+            get => Volatile.Read(ref hypothesis);
+            set => Volatile.Write(ref hypothesis, value);
+        }
+
         internal void Report(int percent)
         {
             int value = Math.Min(100, Math.Max(0, percent));
@@ -270,6 +287,32 @@ public sealed class PilotVoice : IDisposable
         }
 
         internal int TakePeak() => Interlocked.Exchange(ref peak, 0);
+    }
+
+    // Used on the recognizer's event or decode lane, with one preview per phrase.
+    internal sealed class HypothesisPreview
+    {
+        private readonly InputMeter meter;
+        private string last = string.Empty;
+
+        internal HypothesisPreview(InputMeter meter) => this.meter = meter;
+
+        internal void Publish(string text)
+        {
+            var notify = meter.Hypothesis;
+            if (notify == null)
+            {
+                last = string.Empty;
+                return;
+            }
+            if (text == last)
+                return;
+            last = text;
+            try { notify(text); }
+            catch (Exception) { }
+        }
+
+        internal void Reset() => Publish(string.Empty);
     }
 
     internal interface IRecognitionSession : IDisposable
@@ -378,6 +421,21 @@ public sealed class PilotVoice : IDisposable
             ?? choices.FirstOrDefault();
     }
 
+    internal static string BackupLanguage(string preferred)
+    {
+        try
+        {
+            var installed = Languages();
+            bool enhanced = preferred == StreamingVoice.Language ||
+                string.IsNullOrWhiteSpace(preferred) && VoicePack.Present && !installed.Any(IsChineseLanguage);
+            if (enhanced) return AutomaticWindowsLanguage(installed.Where(IsChineseLanguage).ToArray());
+            if (VoicePack.Present && (string.IsNullOrWhiteSpace(preferred) || IsChineseLanguage(preferred) ||
+                preferred.StartsWith("en-", StringComparison.OrdinalIgnoreCase))) return StreamingVoice.Language;
+        }
+        catch { /* A missing secondary engine cannot prevent text input. */ }
+        return null;
+    }
+
     private static IRecognitionSession OpenDefault(string language)
     {
         bool automatic = string.IsNullOrWhiteSpace(language);
@@ -459,6 +517,8 @@ public sealed class PilotVoice : IDisposable
         private HoldAudioInput holdInput;
         private Action<string> partial;
         private Action<string> segment;
+        private HypothesisPreview preview;
+        private volatile bool cancelled;
         private Action<string, Exception> completed;
         private string lastPreview = string.Empty;
         private string[] hints;
@@ -530,9 +590,9 @@ public sealed class PilotVoice : IDisposable
             hints = phrases;
             engine.RecognizeCompleted += OnCompleted;
             engine.SpeechRecognized += OnRecognized;
-            if (partial != null)
+            if (partial != null || preview != null)
                 engine.SpeechHypothesized += OnHypothesized;
-            if (partial != null || context != null || evidence != null)
+            if (partial != null || preview != null || context != null || evidence != null)
                 engine.SpeechRecognitionRejected += OnRejected;
             try
             {
@@ -551,6 +611,7 @@ public sealed class PilotVoice : IDisposable
                 {
                     holdInput = openHoldInput();
                     holdInput.Meter = Meter;
+                    holdInput.TapPcm = segment != null;
                     engine.SetInputToAudioStream(holdInput, new SpeechAudioFormatInfo(HoldAudioInput.SampleRate,
                         AudioBitsPerSample.Sixteen, AudioChannel.Mono));
                 }
@@ -584,6 +645,8 @@ public sealed class PilotVoice : IDisposable
         public bool StartContinuous(Action<string> onSegment, Func<bool> canStart, Action<Exception> onCompleted)
         {
             segment = onSegment;
+            if (segment != null && Meter?.Hypothesis != null)
+                preview = new HypothesisPreview(Meter);
             return Start(true, null, Array.Empty<string>(), canStart, (_, error) => onCompleted(error));
         }
 
@@ -600,6 +663,9 @@ public sealed class PilotVoice : IDisposable
             var error = args.Error;
             if (segment != null)
             {
+                if (holdInput != null)
+                    holdInput.TapPcm = false;
+                preview?.Reset();
                 completed(null, error == null ? null : AudioError(error));
                 return;
             }
@@ -624,6 +690,7 @@ public sealed class PilotVoice : IDisposable
         {
             if (segment != null)
             {
+                preview?.Reset();
                 // 直接使用停顿后确认的原文，口令分类不受目标提示和候选改写影响。
                 segment(FinalText(args.Result));
                 return;
@@ -648,6 +715,12 @@ public sealed class PilotVoice : IDisposable
 
         private void OnHypothesized(object sender, SpeechHypothesizedEventArgs args)
         {
+            if (preview != null)
+            {
+                if (!cancelled && !recognitionEnded)
+                    preview.Publish(SpokenText(args.Result).Trim());
+                return;
+            }
             string text = SpokenText(args.Result).Trim();
             Publish(transcript.ToString() + (NeedsSpace(text) ? " " : string.Empty) + text);
         }
@@ -656,6 +729,7 @@ public sealed class PilotVoice : IDisposable
         {
             evidence?.Reject();
             skipReview = true;
+            preview?.Reset();
             if (partial != null)
                 Publish(transcript.ToString());
         }
@@ -781,7 +855,12 @@ public sealed class PilotVoice : IDisposable
 
         public void Cancel()
         {
-            holdInput?.Abort();
+            cancelled = true;
+            if (holdInput != null)
+            {
+                holdInput.TapPcm = false;
+                holdInput.Abort();
+            }
             if (!recognitionEnded)
                 engine.RecognizeAsyncCancel();
         }
@@ -794,6 +873,7 @@ public sealed class PilotVoice : IDisposable
 
         public void Dispose()
         {
+            cancelled = true;
             if (hasLevelHandler)
             {
                 try
@@ -808,7 +888,11 @@ public sealed class PilotVoice : IDisposable
             engine.SpeechRecognitionRejected -= OnRejected;
             try
             {
-                holdInput?.Abort();
+                if (holdInput != null)
+                {
+                    holdInput.TapPcm = false;
+                    holdInput.Abort();
+                }
                 engine.Dispose();
             }
             finally { holdInput?.Dispose(); }
@@ -825,6 +909,10 @@ public sealed class PilotVoice : IDisposable
         internal const int BytesPerSecond = SampleRate * 2;
         internal const int TrailingSilenceBytes = BytesPerSecond;
         private long position;
+        internal volatile bool TapPcm;
+        private bool hasLowByte;
+        private byte lowByte;
+        private byte[] splitSample;
 
         // Only synthesis at the end of a buffer may be omitted by a streaming decoder.
         // Device samples, including quiet or silent ones, are always delivered in full.
@@ -841,6 +929,43 @@ public sealed class PilotVoice : IDisposable
         internal abstract void Finish();
         internal abstract void Abort();
         protected abstract int ReadAudio(byte[] buffer, int offset, int count);
+        protected virtual bool TapsDuringRead => false;
+
+        // The stream has one reader. Keep whole PCM16 frames even if a read
+        // boundary falls between the two bytes of a sample.
+        protected void TapCapturedPcm(byte[] buffer, int offset, int bytes)
+        {
+            if (!TapPcm || bytes == 0)
+                return;
+            var notify = Meter?.Pcm;
+            if (notify == null && !hasLowByte && (bytes & 1) == 0)
+                return;
+            if (hasLowByte)
+            {
+                if (notify != null)
+                {
+                    if (splitSample == null)
+                        splitSample = new byte[2];
+                    splitSample[0] = lowByte;
+                    splitSample[1] = buffer[offset];
+                    NotifyPcm(notify, splitSample, 0, 2);
+                }
+                offset++;
+                bytes--;
+            }
+            hasLowByte = (bytes & 1) != 0;
+            if (hasLowByte)
+                lowByte = buffer[offset + bytes - 1];
+            int wholeBytes = bytes & ~1;
+            if (notify != null && wholeBytes > 0 && TapPcm)
+                NotifyPcm(notify, buffer, offset, wholeBytes);
+        }
+
+        private static void NotifyPcm(Action<byte[], int, int> notify, byte[] buffer, int offset, int bytes)
+        {
+            try { notify(buffer, offset, bytes); }
+            catch (Exception) { }
+        }
 
         public override bool CanRead => true;
         public override bool CanWrite => false;
@@ -855,8 +980,13 @@ public sealed class PilotVoice : IDisposable
         {
             PaddingInLastRead = 0;
             int read = ReadAudio(buffer, offset, count);
-            if (read > PaddingInLastRead)
-                Meter?.Sample(buffer, offset, read - PaddingInLastRead);
+            int captured = read - PaddingInLastRead;
+            if (captured > 0)
+            {
+                Meter?.Sample(buffer, offset, captured);
+                if (TapPcm && !TapsDuringRead)
+                    TapCapturedPcm(buffer, offset, captured);
+            }
             Interlocked.Add(ref position, read);
             return read;
         }
@@ -961,11 +1091,14 @@ public sealed class PilotVoice : IDisposable
             }
         }
 
+        protected override bool TapsDuringRead => true;
+
         protected override int ReadAudio(byte[] buffer, int offset, int count)
         {
             int total = 0;
             while (total < count)
             {
+                int captured = -1;
                 lock (audioGate)
                 {
                     if (aborted)
@@ -983,10 +1116,9 @@ public sealed class PilotVoice : IDisposable
                     if ((Marshal.ReadInt32(header, FlagsOffset) & (HeaderDone | HeaderInQueue)) == HeaderDone)
                     {
                         int recorded = Marshal.ReadInt32(header, RecordedOffset);
-                        int length = Math.Min(count - total, recorded - copied);
-                        Marshal.Copy(IntPtr.Add(header, HeaderSize + copied), buffer, offset + total, length);
-                        total += length;
-                        copied += length;
+                        captured = Math.Min(count - total, recorded - copied);
+                        Marshal.Copy(IntPtr.Add(header, HeaderSize + copied), buffer, offset + total, captured);
+                        copied += captured;
                         if (copied == recorded)
                         {
                             if (sealedInput)
@@ -996,10 +1128,26 @@ public sealed class PilotVoice : IDisposable
                             next = (next + 1) % headers.Length;
                             copied = 0;
                         }
-                        continue;
                     }
                 }
-                ready.WaitOne();
+                if (captured < 0)
+                {
+                    // Silence still produces PCM. A disconnected or suspended
+                    // driver may instead strand the reader without a callback.
+                    if (!ready.WaitOne(4500))
+                    {
+                        lock (audioGate)
+                            if (!aborted && !sealedInput && device != IntPtr.Zero &&
+                                (Marshal.ReadInt32(headers[next], FlagsOffset) & HeaderDone) == 0)
+                            {
+                                TraceBook.Mark(TraceEvent.DeviceStall);
+                                throw new IOException("音频输入已中断。");
+                            }
+                    }
+                    continue;
+                }
+                TapCapturedPcm(buffer, offset + total, captured);
+                total += captured;
             }
             return total;
         }

@@ -55,7 +55,7 @@ sealed partial class PanelUI
         c?.Dispose();
         if (!InSheet && companion?.IsVisible == true)
             companion.Topmost = true;
-        if (!working && flow == null && liveCancel == null && voiceCancel == null && room == null)
+        if (!working && !MoreWork && flow == null && liveCancel == null && voiceCancel == null && room == null)
             poll.Stop();
     }
     void ClearMarks()
@@ -64,6 +64,7 @@ sealed partial class PanelUI
         EndRegion();
         strokes.Clear();
         ResetGuideBindings();
+        ClearPointerTurn();
         marker = null;
         word = null;
         point = null;

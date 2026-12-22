@@ -246,6 +246,19 @@ internal static class ModelCatalogChecks
 
     static async Task DiscoveryFailures()
     {
+        foreach (var trial in new[] {
+            (OpenAi, 401, "OpenAI API 项目密钥"), (Gemini, 401, "Gemini"),
+            (Custom, 401, "同一服务"), (Custom, 407, "系统代理"),
+            (Custom, 404, "手动填写"), (Custom, 403, "权限"), (Custom, 429, "额度")
+        })
+        using (var handler = new Stub((req, token) => Task.FromResult(new HttpResponseMessage((HttpStatusCode)trial.Item2)
+            { Content = new StringContent(Key) })))
+        {
+            var report = await Reject<InvalidOperationException>(() => List(handler, trial.Item1), trial.Item3);
+            Check(handler.Calls == 1 && !report.Message.Contains(Key) &&
+                report.Message.Contains("HTTP " + trial.Item2), "precise errors with no secret, replay or hidden fallback");
+        }
+
         using (var handler = new Stub((request, ct) => throw new Exception("unexpected request")))
         {
             await Reject<InvalidOperationException>(() => List(handler, OpenAi, null), "先填写");

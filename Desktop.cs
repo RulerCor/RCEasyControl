@@ -862,7 +862,8 @@ static class Native
         return candidate;
     }
     public static List<Target> List() => List(0);
-    internal static List<Target> List(int onlyProcess)
+    internal static List<Target> List(int onlyProcess) => List(onlyProcess, false);
+    internal static List<Target> List(int onlyProcess, bool minimized)
     {
         var targets = new List<Target>();
         int own;
@@ -875,7 +876,7 @@ static class Native
             {
                 int id;
                 GetWindowThreadProcessId(h, out id);
-                if (id == own || onlyProcess != 0 && onlyProcess != id || !IsWindowVisible(h) || IsIconic(h) || Cloaked(h))
+                if (id == own || onlyProcess != 0 && onlyProcess != id || !IsWindowVisible(h) || IsIconic(h) != minimized || Cloaked(h))
                     return true;
                 var buf = new StringBuilder(256);
                 if (GetWindowText(h, buf, 256) == 0)
@@ -1074,6 +1075,9 @@ class View
     public DateTime created = DateTime.UtcNow;
     public bool truncated;
     internal bool classic, wpf;
+    // A complete controls projection can be usable even when the whole window
+    // cannot be shared. This flag is never itself an authorization to capture.
+    internal bool controlsOnly, mixedProcesses;
     internal int sourceWidth, sourceHeight;
     internal Int32Rect crop;
     internal uint frameRoute, setupUs, frameUs, copyUs;
@@ -1100,7 +1104,11 @@ static class Desktop
 {
     internal const string Password = "发现密码控件，已暂停。请关闭敏感页面后重新开始。";
     const string Changed = "界面有变动，已取消本步。请重新观察。";
-    const string Foreign = "窗口包含其他进程的内容。请关闭画面，仅用控件。";
+    const string Foreign = "窗口包含其他进程的内容，无法分享完整画面。";
+    static void RequireSingleProcess(bool owned)
+    {
+        if (!owned) throw new CaptureUnavailable(Foreign);
+    }
     internal const string Incomplete = "窗口控件树过大或响应缓慢，无法完整检查。";
     internal const int MaxRawNodes = 2400;
     internal const int MaxItems = 240, ReadTimeout = 4000;
@@ -1304,12 +1312,12 @@ static class Desktop
             if (!Native.TryFormsPrivacy(t, cancel, forConfirmation && !picture))
             {
                 var tree = new WindowTree(t, cancel);
-                Require(!picture || !tree.foreign, Foreign);
+                if (picture) RequireSingleProcess(!tree.foreign);
             }
             return true;
         }, cancel);
         if (picture)
-            Require(Native.CheckChildren(t, cancel), Foreign);
+            RequireSingleProcess(Native.CheckChildren(t, cancel));
         t.Check();
     }
 
@@ -1460,11 +1468,12 @@ static class Desktop
             }
             var tree = new WindowTree(t, cancel);
             if (picture)
-                Require(!tree.foreign, Foreign);
+                RequireSingleProcess(!tree.foreign);
             var result = tree.Project(includeBounds);
             bool owned = Native.CheckChildren(t, cancel);
             if (picture)
-                Require(owned, Foreign);
+                RequireSingleProcess(owned);
+            result.controlsOnly = result.mixedProcesses = tree.foreign || !owned;
             result.wpf &= owned;
             t.Check();
             return result;
@@ -1472,9 +1481,18 @@ static class Desktop
     }
 
     public static View Scan(Target t, bool picture, CancellationToken cancel, bool exact = true, bool burst = false,
-        int maximum = 1440, Int32Rect region = default(Int32Rect), int expectedWidth = 0, int expectedHeight = 0)
+        int maximum = 1440, Int32Rect region = default(Int32Rect), int expectedWidth = 0, int expectedHeight = 0,
+        bool optionalPicture = false)
     {
-        var view = ReadView(t, picture, cancel, true);
+        // Always perform the full privacy scan. A mixed window projects only
+        // verified controls from the target process. No pixels are requested.
+        var view = ReadView(t, picture && !optionalPicture, cancel, true);
+        if (optionalPicture && (view.controlsOnly || view.truncated))
+        {
+            cancel.ThrowIfCancellationRequested();
+            view.controlsOnly = true;
+            return view;
+        }
         if (picture)
         {
             Require(!view.truncated, "页面控件过多，无法完整检查。请关闭画面，仅用控件。");

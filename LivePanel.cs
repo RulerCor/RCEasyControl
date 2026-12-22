@@ -2,7 +2,10 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Threading;
 
 sealed partial class PanelUI
@@ -65,7 +68,7 @@ sealed partial class PanelUI
         CheckBox share = null, enableAudio = null, audioPicture = null, follow = null, accept = null;
         TextBlock warning = null;
         PasswordBox password = null;
-        BeginSheet("实时协作", "仅本次连接", () =>
+        BeginSheet("实时协作", "连接服务", () =>
         {
             if (!authorizing)
                 return;
@@ -98,43 +101,99 @@ sealed partial class PanelUI
                 Dismiss();
                 _ = RunLive(target, window, options, useImage, micPicture, followChanges, guided);
             }
-            catch (Exception e) { warning.Text = e.Message; }
+            catch (Exception e)
+            {
+                warning.Text = e.Message;
+                warning.Visibility = Visibility.Visible;
+                warning.BringIntoView();
+                UIElementAutomationPeer.FromElement(warning)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            }
         }, () =>
         {
             authorizing = liveAuthorizing = false;
             unwatch?.Invoke();
             password?.Clear();
         });
-        Line("仅共享    " + target, true);
-        Line("每次提交会读取当前控件，发送指令与最多 48 个可用控件的名称和能力。仅共享本次指定的窗口，结束后停止采集。");
-        Line(guided ? "本次仅引导。收到控件建议后，可点「指给我看」，由你自行操作。" :
-            "收到控件建议后，可点「指给我看」查看位置。要执行，请另行核对并确认操作。");
-        Line("兼容 Realtime WebSocket 的服务可能按用量收费，资料保留由服务商决定。不要发送敏感内容。请仔细核对服务地址。");
+        var windowName = Line(target.ToString(), true);
+        windowName.Margin = new Thickness(0, 0, 0, 5);
+        windowName.FontSize = 20;
+        var scopeSummary = Line("每轮发送指令和此窗口最多 48 个控件的名称与功能。画面和语音需另行授权。");
+        scopeSummary.SetResourceReference(TextBlock.ForegroundProperty, "Secondary");
+        Line(guided ? "收到建议后可查看位置，由你自行操作。" : "收到建议后可查看位置。执行前会请你核对操作。");
+
+        void Section(string title)
+        {
+            var rule = new Border { Height = 1, Margin = new Thickness(0, 15, 0, 0) };
+            rule.SetResourceReference(Border.BackgroundProperty, "Divider");
+            Body.Children.Add(rule);
+            var heading = Line(title, true);
+            heading.FontSize = 18;
+            heading.Margin = new Thickness(0, 11, 0, 3);
+            AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level2);
+        }
+
+        Section("接收服务");
+        Line("服务商可能按用量收费并保留资料。请核对地址，避免发送敏感内容。");
         server = Field("服务地址", liveEndpoint, 384);
         model = Field("实时模型", liveModel, 120);
-        Line("本次连接的专用密钥，不保存", true);
-        password = new PasswordBox { Height = 40, MaxLength = 2048, Padding = new Thickness(8) };
+        Line("专用密钥 · 仅本次使用", true);
+        password = new PasswordBox { Height = 40, MaxLength = 2048, Padding = new Thickness(12, 7, 12, 7) };
         AutomationPropertiesShim(password, "实时服务密钥");
         Body.Children.Add(password);
-        budget = Field("本次用量阈值，单位 token", "32000", 7);
-        Line("以服务端报告或保守估算累计。过半暂停收音和新请求，确认后可以继续。达到阈值后不再启动新一轮。最后一次请求可超出阈值。");
-        share = Flag("文字轮次附带选定窗口的 JPEG 画面", false);
+
+        Section("画面和语音");
+        var label = new FrameworkElementFactory(typeof(TextBlock));
+        label.SetBinding(TextBlock.TextProperty, new Binding());
+        label.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
+        var optionLabel = new DataTemplate { VisualTree = label };
+        CheckBox Option(string text)
+        {
+            var option = Flag(text, false);
+            option.ContentTemplate = optionLabel;
+            return option;
+        }
+        share = Option("文字轮次附带此窗口画面");
         share.IsEnabled = Is("Picture");
         if (!share.IsEnabled)
-            Line("要分享画面，请先在主面板开启「附带画面」。");
-        enableAudio = Flag("允许在本次连接中手动开启实时语音直传", false);
-        Line("实时语音会把音频送到上面的服务。单击浮窗的「语音直传」才开始收音。失焦、静音或停止会结束采集。");
-        audioPicture = Flag("语音直传时也附上选定窗口的画面", false);
-        follow = Flag("画面跟随，允许在同一轮补发一张变化图", false);
+            Line("在主面板开启「附带画面」后，即可在这里授权画面。");
+        enableAudio = Option("允许在本次连接中使用语音直传");
+        Line("在浮窗点「语音直传」后，音频会发往上面的服务。失焦、静音或停止会结束收音。");
+        audioPicture = Option("语音直传时附带此窗口画面");
+        follow = Option("画面跟随，同一轮可补发一张变化图");
         audioPicture.IsEnabled = follow.IsEnabled = false;
-        Line("跟随只在本轮仍可补图时检查同一个窗口。至少间隔 0.8 秒，每次连接最多检查 24 次，补图最多 8 张。每张都可能增加费用。");
-        Line("会话最多两分钟。每轮语音最多 15 秒，累计最多传 90 秒。浮窗收起或主面板最小化即断开。");
-        accept = Flag("我已核对服务、共享窗口、费用和选项", false);
+        Line("补发画面可能增加费用。收起浮窗或最小化主面板会断开连接。");
+
+        Section("本次用量");
+        budget = Field("本次用量阈值，单位 token", "32000", 7);
+        Line("用量过半会暂停收音和新请求，可手动继续。达到阈值后停止发起新一轮，最后一次请求仍可能超出阈值。");
+        var details = new Expander
+        {
+            Header = "查看时长和计算规则",
+            Margin = new Thickness(0, 2, 0, 8),
+            Content = new TextBlock
+            {
+                Text = "会话最多 2 分钟。每轮语音最多 15 秒，累计 90 秒。\n画面跟随最短间隔 0.8 秒，每次最多检查 24 次，补图最多 8 张。\n用量按服务报告或保守估算累计。",
+                FontSize = 15, LineHeight = 24, TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 5, 0, 0)
+            }
+        };
+        details.SetResourceReference(Expander.ForegroundProperty, "Ink");
+        Body.Children.Add(details);
+        accept = Option("我已核对服务、共享窗口、费用和选项");
+        accept.FontWeight = FontWeights.SemiBold;
         warning = Line("");
+        warning.Visibility = Visibility.Collapsed;
+        warning.SetResourceReference(TextBlock.ForegroundProperty, "Error");
+        AutomationProperties.SetLiveSetting(warning, AutomationLiveSetting.Polite);
         B("Accept").IsEnabled = false;
         accept.Checked += (s, e) => { if (authorizing) B("Accept").IsEnabled = true; };
         accept.Unchecked += (s, e) => { if (authorizing) B("Accept").IsEnabled = false; };
-        void Reset() => accept.IsChecked = false;
+        void Reset()
+        {
+            warning.Visibility = Visibility.Collapsed;
+            warning.Text = "";
+            accept.IsChecked = false;
+        }
         server.TextChanged += (s, e) => { password.Clear(); Reset(); };
         model.TextChanged += (s, e) => Reset();
         budget.TextChanged += (s, e) => Reset();
@@ -182,6 +241,19 @@ sealed partial class PanelUI
         liveGeneration++;
         using var c = liveCancel = new CancellationTokenSource();
         var scope = task = new Session(target, Is("Strict"), pictures, false, false, prefs.Language, SelectedRoute) { Pace = (ActionPace)prefs.Pace };
+        if (!guided)
+        {
+            scope.OperationFeedback = (frame, item, point, sent) => Post(id, () =>
+            {
+                if (liveCancel == c)
+                    TraceOperation(scope, frame, item, point, sent);
+            });
+            scope.OperationReadBack = (frame, item, point) => Post(id, () =>
+            {
+                if (liveCancel == c)
+                    ReadBackIndicator(scope, frame, item, point);
+            });
+        }
         var unwatch = WatchRealtimeWindow(target, window, () =>
         {
             // 切窗时 ForgetTarget 先撤销实时授权，此处完成 Stop 的界面清理。
@@ -281,9 +353,9 @@ sealed partial class PanelUI
                 var suggestion = v.Suggestion;
                 string next = v.Text;
                 if (suggestion != null)
-                    next += (next.Length > 0 ? "\n" : "") + "待核对    #" + suggestion.ControlId + "   " + suggestion.Label;
+                    next += (next.Length > 0 ? "\n" : "") + "待核对  " + suggestion.Label;
                 else if (v.Callout != null)
-                    next += (next.Length > 0 ? "\n" : "") + "建议位置    #" + v.Callout.ControlId + "   " + v.Callout.Label;
+                    next += (next.Length > 0 ? "\n" : "") + "建议位置  " + v.Callout.Label;
                 if (!string.Equals(reply.Text, next, StringComparison.Ordinal))
                     reply.Text = next;
                 if (lastStatus != hint && !InSheet && !livePaused && !locatingLiveCallout)
@@ -512,6 +584,7 @@ sealed partial class PanelUI
         liveSuggestion = null;
         c.Cancel();
         task?.End();
+        RemoveIndicator();
         channel?.Dispose();
         if (liveMicReserved)
         {

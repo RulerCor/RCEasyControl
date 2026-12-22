@@ -58,6 +58,103 @@ sealed partial class PanelUI
         Body.Children.Add(combo);
         return combo;
     }
+    // History contains only constructors for menus. A form, its password box and
+    // any pending work are discarded before a different page becomes active.
+    sealed class SheetParent
+    {
+        internal Action Reopen;
+        internal string Title, FocusId;
+        internal double Offset, ListOffset;
+        internal SheetParent Parent;
+    }
+    SheetParent sheetParent;
+    Action stopShortcutCapture;
+    void SetSheetParent(SheetParent parent)
+    {
+        sheetParent = parent;
+        var button = B("Dismiss");
+        DockPanel.SetDock(button, parent == null ? Dock.Right : Dock.Left);
+        button.Content = parent == null ? "\uE711" : "\uE72B";
+        button.Margin = parent == null ? new Thickness() : new Thickness(-7,0,10,0);
+        var label = parent == null ? "关闭面板" : "返回" + parent.Title;
+        button.ToolTip = label;
+        AutomationPropertiesShim(button, label);
+    }
+    static T SheetElement<T>(DependencyObject root, Func<T,bool> matches) where T : FrameworkElement
+    {
+        if (root is T item && matches(item)) return item;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); ++i)
+        {
+            var child = SheetElement(VisualTreeHelper.GetChild(root, i), matches);
+            if (child != null) return child;
+        }
+        return null;
+    }
+    T SheetItem<T>(string id) where T : FrameworkElement =>
+        SheetElement<T>(Body, item => System.Windows.Automation.AutomationProperties.GetAutomationId(item) == id);
+    void OpenChild(Action open, Action reopen, string focusId = null)
+    {
+        if (!InSheet || closingPanel) return;
+        var page = new SheetParent
+        {
+            Reopen = reopen, Title = T("SheetTitle").Text, FocusId = focusId, Parent = sheetParent,
+            Offset = Get<ScrollViewer>("SheetScroll").VerticalOffset,
+            ListOffset = SheetItem<ScrollViewer>("SavedModels")?.VerticalOffset ?? 0
+        };
+        SwitchSheet(open, page);
+    }
+    void OpenFromBar(Action open, string name)
+    {
+        if (!barOpen) { open(); return; }
+        long generation = sheetGeneration;
+        open();
+        if (InSheet && sheetGeneration == generation + 1)
+            SetSheetParent(new SheetParent { Title = "工具栏", Reopen = () => { SetBar(true); B(name).Focus(); } });
+    }
+    void SwitchSheet(Action open, SheetParent parent, SheetParent restore = null)
+    {
+        long previous = sheetGeneration;
+        var initialFocus = restoreFocus;
+        Dismiss();
+        if (closingPanel || InSheet || sheetGeneration != previous) return;
+        open();
+        if (!InSheet || sheetGeneration != previous + 1) return;
+        restoreFocus = initialFocus;
+        SetSheetParent(parent);
+        if (restore == null) return;
+        W.Dispatcher.InvokeAsync(() =>
+        {
+            if (closingPanel || !InSheet || sheetGeneration != previous + 1) return;
+            if (restore.FocusId != null && W.IsActive)
+            {
+                var target = restore.FocusId == "Accept" ? B("Accept") : SheetItem<Button>(restore.FocusId);
+                target?.Focus();
+            }
+            Get<ScrollViewer>("SheetScroll").ScrollToVerticalOffset(restore.Offset);
+            SheetItem<ScrollViewer>("SavedModels")?.ScrollToVerticalOffset(restore.ListOffset);
+        }, DispatcherPriority.Loaded);
+    }
+    void BackSheet()
+    {
+        if (!InSheet) return;
+        var page = sheetParent;
+        if (page == null) Dismiss();
+        else SwitchSheet(page.Reopen, page.Parent, page);
+    }
+    bool HandleSheetKey(KeyEventArgs e)
+    {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        bool escape = key == Key.Escape;
+        bool back = key == Key.BrowserBack || key == Key.Left && Keyboard.Modifiers == ModifierKeys.Alt;
+        if (!escape && (!back || sheetParent == null)) return false;
+        if (stopShortcutCapture != null && !escape) return false;
+        if (e.IsRepeat) return true;
+        if (stopShortcutCapture != null) { stopShortcutCapture(); return true; }
+        var combo = SheetElement<ComboBox>(Body, item => item.IsDropDownOpen);
+        if (combo != null) { combo.IsDropDownOpen = false; return true; }
+        BackSheet();
+        return true;
+    }
     void BeginSheet(string title, string yes, Action accept, Action cancel = null)
     {
         if (InSheet)
@@ -74,6 +171,8 @@ sealed partial class PanelUI
         restoreFocus = Keyboard.FocusedElement;
         submit = accept;
         afterDismiss = cancel;
+        SetSheetParent(null);
+        B("Decline").ToolTip = null;
         T("SheetTitle").Text = title;
         B("Accept").Content = yes;
         B("Accept").IsEnabled = true;
@@ -99,6 +198,8 @@ sealed partial class PanelUI
             return;
         var call = afterDismiss;
         afterDismiss = null;
+        sheetParent = null;
+        stopShortcutCapture = null;
         submit = null;
         Visible("Shade", false);
         Get<DockPanel>("BottomLine").IsEnabled = true;
@@ -324,7 +425,7 @@ sealed partial class PanelUI
             Line("没有可用的 Windows 文字识别语言包。");
         applyCollaboration = CollaborationSettings();
         error = Line("");
-        error.Foreground = Brushes.Firebrick;
+        error.SetResourceReference(TextBlock.ForegroundProperty,"Error");
     }
     void SaveRecipe()
     {
@@ -352,12 +453,17 @@ sealed partial class PanelUI
                 prefs = next;
                 Dismiss();
                 Status("已保存  " + label);
+                if (ConsumerMode) TaskNotice("已保存到任务库", false);
             }
-            catch (Exception e) { error.Text = e.Message; }
+            catch (Exception e)
+            {
+                error.Text = e is InvalidOperationException ? e.Message : "保存失败。" + ModelSaveIssue.Describe(e);
+                error.BringIntoView();
+            }
         });
         name = Field("任务名称", "", 52);
-        Line("只保留任务内容和执行方式。使用当前 Windows 账户加密保存，不记录目标窗口或截图。");
-        Line(ConsumerMode ? "再次载入时只填入文字，由你决定何时开始。" : "再次载入时会切回演练模式，请先核对目标及控件编号。");
+        Line("任务文字由当前 Windows 账户加密保存，不会保存窗口或截图。");
+        if (!ConsumerMode) Line("再次载入时会切回演练模式，请先核对目标及控件编号。");
         if (ConsumerMode)
         {
             string first = input.Text.Trim().Split('\r','\n')[0];
@@ -365,7 +471,7 @@ sealed partial class PanelUI
             name.SelectAll();
         }
         error = Line("");
-        error.Foreground = Brushes.Firebrick;
+        error.SetResourceReference(TextBlock.ForegroundProperty,"Error");
         name.Focus();
     }
     void Library()
@@ -382,7 +488,8 @@ sealed partial class PanelUI
         TextBox view = null;
         Button remove = null;
         bool confirmDelete = false;
-        BeginSheet("任务库", "载入到编辑区", () =>
+        bool replacing = ConsumerMode && !string.IsNullOrEmpty(input.Text);
+        BeginSheet("任务库", replacing ? "替换草稿" : "填入任务", () =>
         {
             var item = items.SelectedItem as Recipe;
             if (item == null)
@@ -391,9 +498,15 @@ sealed partial class PanelUI
                 return;
             C("Dry").IsChecked = !ConsumerMode;
             R(item.Model ? "Model" : "Local").IsChecked = true;
-            input.Text = item.Script;
+            // One native undo operation restores a draft without keeping a
+            // second copy outside the editor or sending the recipe.
+            input.BeginChange();
+            try { input.SelectAll(); input.SelectedText = item.Script; input.CaretIndex = input.Text.Length; }
+            finally { input.EndChange(); }
             Dismiss();
             PolicyChanged();
+            if (W.IsActive) input.Focus();
+            if (replacing && input.CanUndo) TaskNotice("已替换草稿。按 Ctrl+Z 可还原。", false);
             Status(ConsumerMode ? "已填入任务，检查后按 Enter 开始。" : "已载入，当前仅演练。");
         });
         if (available.Count == 0)
@@ -403,12 +516,16 @@ sealed partial class PanelUI
             B("Accept").IsEnabled = false;
             return;
         }
-        Line("载入会替换当前草稿，不会执行任务。");
-        items = new ListBox { Height = 186, Background = ColorOf("Paper"), ItemsSource = available.ToArray() };
+        Line(replacing ? "当前草稿会被替换，可按 Ctrl+Z 还原。" : "选好后填入输入框，按 Enter 才开始。");
+        items = new ListBox { MaxHeight = 138, MinHeight = 50, ItemsSource = available.ToArray() };
+        items.SetResourceReference(Control.BackgroundProperty,"Paper");
+        AutomationPropertiesShim(items,"已保存的任务");
         Body.Children.Add(items);
-        view = new TextBox { Height = 155, VerticalContentAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 14, 0, 10), TextWrapping = TextWrapping.Wrap, IsReadOnly = true, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        view = new TextBox { MinHeight = 64, MaxHeight = 134, VerticalContentAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 10, 0, 8), TextWrapping = TextWrapping.Wrap, IsReadOnly = true, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        AutomationPropertiesShim(view,"任务预览");
         Body.Children.Add(view);
-        remove = new Button { Content = "移除所选任务", Foreground = Brushes.Firebrick, HorizontalAlignment = HorizontalAlignment.Left };
+        remove = new Button { Content = "移除所选任务", Style = (Style)W.FindResource("Ghost"), HorizontalAlignment = HorizontalAlignment.Left };
+        remove.SetResourceReference(Control.ForegroundProperty,"Error");
         Body.Children.Add(remove);
         items.SelectionChanged += (s, e) => { var entry = items.SelectedItem as Recipe; view.Text = entry?.Script ?? ""; confirmDelete = false; remove.Content = "移除所选任务"; };
         int index = selected == null ? 0 : available.FindIndex(r => r.Name == selected.Name && r.Script == selected.Script && r.Model == selected.Model);
@@ -419,6 +536,8 @@ sealed partial class PanelUI
             remove.IsEnabled = false;
             Line("任务库已更新，请返回并重新选择。", true);
         }
+        var removalError = Line("");
+        removalError.SetResourceReference(TextBlock.ForegroundProperty,"Error");
         remove.Click += (s, e) =>
         {
             if (!confirmDelete)
@@ -436,10 +555,13 @@ sealed partial class PanelUI
                 next.Recipes.Remove(item);
                 store.Save(next);
                 prefs = next;
-                Dismiss();
-                Library();
+                SwitchSheet(Library, sheetParent);
             }
-            catch { Status("任务未移除。", true); }
+            catch (Exception issue)
+            {
+                removalError.Text = "任务未移除。" + ModelSaveIssue.Describe(issue);
+                removalError.BringIntoView();
+            }
         };
     }
     void Syntax()

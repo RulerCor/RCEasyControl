@@ -77,7 +77,7 @@ sealed partial class PanelUI
         Int32Rect selected;
         Point? start, marker;
         volatile bool ended;
-        bool reading, guarded, closing;
+        bool reading, guarded, closing, stacked;
         long generation;
         CancellationTokenSource listening;
         PilotVoice voice;
@@ -100,16 +100,16 @@ sealed partial class PanelUI
             Host.Owner = parent.W;
             Host.Icon = parent.W.Icon;
             var work = SystemParameters.WorkArea;
-            Host.Width = Math.Max(Host.MinWidth, Math.Min(Host.Width, work.Width - 24));
-            Host.Height = Math.Max(Host.MinHeight, Math.Min(Host.Height, work.Height - 30));
+            Host.MinWidth = Math.Min(Host.MinWidth, work.Width);
+            Host.MinHeight = Math.Min(Host.MinHeight, work.Height);
+            Host.Width = Math.Max(Host.MinWidth, Math.Min(Host.Width, work.Width - 20));
+            Host.Height = Math.Max(Host.MinHeight, Math.Min(Host.Height, work.Height - 24));
             viewport = At<Grid>("Viewport");
             shot = At<Image>("Shot");
             marks = At<Canvas>("Marks");
             question = Box("Question");
             ApplyAppearance();
-            Host.Activated += (s, e) => ApplyAppearance();
             Host.SizeChanged += (s, e) => ArrangeContent();
-            Host.AddHandler(Button.ClickEvent, new RoutedEventHandler(ActivatedControl), true);
             Box("Address").Text = parent.liveEndpoint;
             Box("ModelName").Text = parent.liveModel;
             owner = new WindowInteropHelper(Host).EnsureHandle();
@@ -139,10 +139,28 @@ sealed partial class PanelUI
                 if (e.Key == Key.Escape)
                 {
                     e.Handled = true;
+                    if (e.IsRepeat)
+                        return;
                     var choice = At<ComboBox>("ServiceChoice");
                     if (choice.IsDropDownOpen)
                     {
                         choice.IsDropDownOpen = false;
+                        return;
+                    }
+                    if (listening != null)
+                    {
+                        CancelDictation();
+                        return;
+                    }
+                    if (viewport.IsMouseCaptured)
+                    {
+                        viewport.ReleaseMouseCapture();
+                        return;
+                    }
+                    if (review != null && connection == null)
+                    {
+                        LeaveOnline("已取消核对。尚未发送画面。");
+                        FocusWhenVisible(question);
                         return;
                     }
                     End();
@@ -153,6 +171,12 @@ sealed partial class PanelUI
                     e.Handled = true;
                     if (!e.IsRepeat && Btn("Listen").IsEnabled)
                         _ = Dictate();
+                }
+                else if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control && question.IsKeyboardFocusWithin)
+                {
+                    e.Handled = true;
+                    if (!e.IsRepeat && Btn("Ask").IsEnabled)
+                        Review();
                 }
             };
             tick.Tick += Pulse;
@@ -170,6 +194,7 @@ sealed partial class PanelUI
                 FocusWhenVisible(Btn("ReadWords"));
             };
             Btn("Listen").Click += async (s, e) => await Dictate();
+            Btn("CancelListening").Click += (s, e) => CancelDictation();
             At<Grid>("Preview").SizeChanged += (s, e) =>
             {
                 if (e.WidthChanged)
@@ -206,12 +231,6 @@ sealed partial class PanelUI
                     FocusWhenVisible(Btn("Leave"));
             };
             Btn("Leave").Click += (s, e) => FocusWhenVisible(question);
-            Btn("Connect").IsEnabledChanged += (s, e) =>
-            {
-                if ((bool)e.NewValue)
-                    Reveal(Btn("Connect"));
-            };
-            At<Expander>("ServiceSettings").Expanded += (s, e) => Reveal(At<ComboBox>("ServiceChoice"));
             ArrangeContent();
             Refresh();
             SystemParameters.StaticPropertyChanged += SystemPreferencesChanged;
@@ -228,11 +247,13 @@ sealed partial class PanelUI
             if (view.Visibility == next)
                 return;
             view.Visibility = next;
+            if (n == "WorkRail" || n == "Approval")
+                ArrangeContent();
             // The ScrollViewer materializes its content on its first layout. Make the frozen
             // review and service summary available to keyboard navigation in this same action.
             if (show && n == "WorkRail")
                 view.UpdateLayout();
-            if (show && (n == "WorkRail" || n == "Ask" || n == "Resume" || n == "ServiceFields" || n == "Whole"))
+            if (show && (n == "WorkRail" || n == "Resume"))
                 Reveal(view);
         }
 
@@ -268,12 +289,12 @@ sealed partial class PanelUI
             if (ended || review == null || connection != null)
                 return;
             Refresh();
-            Reveal(Label("AreaHint"));
         }
 
         void SystemPreferencesChanged(object sender, PropertyChangedEventArgs e)
         {
-            if (ended)
+            if (ended || e.PropertyName != nameof(SystemParameters.HighContrast) &&
+                e.PropertyName != nameof(SystemParameters.ClientAreaAnimation))
                 return;
             if (Host.Dispatcher.CheckAccess())
                 ApplyAppearance();
@@ -285,31 +306,41 @@ sealed partial class PanelUI
         {
             if (ended)
                 return;
-            // Use the same light/dark choice as the owner, including a shell-provided theme.
-            var paper = panel.W.TryFindResource("Paper") as SolidColorBrush ?? panel.W.Background as SolidColorBrush;
-            bool dark = paper != null && paper.Color.R + paper.Color.G + paper.Color.B < 384;
             bool contrast = SystemParameters.HighContrast;
-            Brush Tone(string light, string night, Brush system)
+            var colors = Host.Resources;
+            void Use(string key, string hex, Brush system)
             {
                 if (contrast)
-                    return system;
-                var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(dark ? night : light));
-                brush.Freeze();
-                return brush;
+                {
+                    colors[key] = system;
+                    return;
+                }
+                var color = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+                color.Freeze();
+                colors[key] = color;
             }
-            var colors = Host.Resources;
-            colors["LessonPaper"] = Tone("#F6F7FA", "#17181C", SystemColors.WindowBrush);
-            colors["LessonSurface"] = Tone("#FFFFFF", "#24252B", SystemColors.WindowBrush);
-            colors["LessonInk"] = Tone("#1D1D1F", "#F5F5F7", SystemColors.WindowTextBrush);
-            colors["LessonSecondary"] = Tone("#555D6F", "#BBC0CE", SystemColors.WindowTextBrush);
-            colors["LessonMuted"] = Tone("#ECEEF3", "#32343A", SystemColors.WindowBrush);
-            colors["LessonLine"] = Tone("#DDE1E8", "#41434C", SystemColors.WindowTextBrush);
-            colors["LessonSignal"] = contrast ? SystemColors.HighlightBrush : new SolidColorBrush(Color.FromRgb(0, 102, 204));
-            colors["LessonOnSignal"] = contrast ? SystemColors.HighlightTextBrush : Brushes.White;
-            colors["LessonGreen"] = Tone("#147348", "#79DCAB", SystemColors.WindowTextBrush);
-            colors["LessonLink"] = Tone("#0066CC", "#86C2FF", SystemColors.WindowTextBrush);
-            colors["LessonFocus"] = colors["LessonLink"];
-            colors["LessonOutline"] = contrast ? SystemColors.WindowTextBrush : Brushes.Transparent;
+            Use("LessonPaper", "#12181C", SystemColors.WindowBrush);
+            Use("LessonSurface", "#1E2629", SystemColors.WindowBrush);
+            Use("LessonPreview", "#101619", SystemColors.WindowBrush);
+            Use("LessonInk", "#F7F9F5", SystemColors.WindowTextBrush);
+            Use("LessonSecondary", "#CFDBD9", SystemColors.WindowTextBrush);
+            Use("LessonMuted", "#2C393B", SystemColors.ControlBrush);
+            Use("LessonLine", "#687D7A", SystemColors.WindowTextBrush);
+            Use("LessonSignal", "#60F3CA", SystemColors.HighlightBrush);
+            Use("LessonOnSignal", "#071B18", SystemColors.HighlightTextBrush);
+            Use("LessonGreen", "#D4ED83", SystemColors.WindowTextBrush);
+            Use("LessonLink", "#60F3CA", SystemColors.WindowTextBrush);
+            Use("LessonFocus", "#A3FFDC", SystemColors.HighlightBrush);
+            Use("LessonOutline", "#657976", SystemColors.WindowTextBrush);
+            Use("LessonFieldLine", "#5B706C", SystemColors.WindowTextBrush);
+            Use("LessonControlLine", "#657976", SystemColors.WindowTextBrush);
+            Use("LessonReceipt", "#182225", SystemColors.WindowBrush);
+            Use("LessonReceiptEdge", "#60F3CA", SystemColors.WindowTextBrush);
+            Use("LessonReceiptInk", "#F7F9F5", SystemColors.WindowTextBrush);
+            Use("LessonReceiptAccent", "#D4ED83", SystemColors.WindowTextBrush);
+            Use("LessonDanger", "#FF837B", SystemColors.WindowTextBrush);
+            Use("LessonSelectionShade", "#A012181C", SystemColors.WindowBrush);
+            At<Grid>("GlassSlot").Children[0].Visibility = contrast ? Visibility.Collapsed : Visibility.Visible;
             if (!panel.motion)
                 StopTransitions();
             if (shown != null)
@@ -320,83 +351,80 @@ sealed partial class PanelUI
         {
             double width = Host.ActualWidth > 0 ? Host.ActualWidth : Host.Width;
             double height = Host.ActualHeight > 0 ? Host.ActualHeight : Host.Height;
-            bool compact = width < 880 || height < 610;
-            At<Grid>("Layout").Margin = compact ? new Thickness(14, 10, 14, 10) : new Thickness(26, 18, 26, 14);
-            At<Border>("Headline").Margin = new Thickness(2, 0, 2, compact ? 10 : 16);
-            At<Border>("Framing").Padding = new Thickness(compact ? 10 : 14);
+            bool compact = width < 790 || height < 590;
+            bool splitHeader = width < 425 && Local;
+            At<Grid>("Layout").Margin = compact ? new Thickness(10, 8, 10, 9) : new Thickness(23, 13, 23, 12);
+            At<Border>("Headline").Margin = new Thickness(2, 0, 2, compact ? 7 : 13);
+            At<Border>("Framing").Padding = new Thickness(compact ? 0 : 2);
+            var headerActions = At<DockPanel>("HeaderActions");
+            Grid.SetRow(headerActions, splitHeader ? 1 : 0);
+            Grid.SetColumn(headerActions, splitHeader ? 0 : 2);
+            Grid.SetColumnSpan(headerActions, splitHeader ? 3 : 1);
+            headerActions.HorizontalAlignment = HorizontalAlignment.Right;
+            Show("GlassSlot", width >= 620);
+            Label("Mode").FontSize = width < 500 ? 23 : 27;
             var rail = At<Border>("WorkRail");
-            rail.Width = Math.Round(Math.Max(312, Math.Min(432, width * 0.38)));
-            rail.Margin = new Thickness(compact ? 12 : 16, 0, 0, 0);
+            stacked = width < 730;
+            bool hasRail = rail.Visibility == Visibility.Visible;
+            Grid.SetRow(rail, stacked ? 1 : 0);
+            Grid.SetColumn(rail, stacked ? 0 : 1);
+            rail.Width = stacked ? double.NaN : Math.Round(Math.Max(302, Math.Min(412, width * .39)));
+            rail.Margin = stacked ? new Thickness(0, 7, 0, 0) : new Thickness(12, 0, 0, 0);
+            rail.BorderThickness = stacked ? new Thickness(0, 1, 0, 0) : new Thickness(1, 0, 0, 0);
+            var stage = At<Grid>("Stage");
+            bool stackedReview = stacked && hasRail && At<StackPanel>("Approval").Visibility == Visibility.Visible;
+            bool shortReview = stackedReview && height < 510;
+            stage.RowDefinitions[0].Height = new GridLength(shortReview ? .57 : stackedReview ? .72 : 1, GridUnitType.Star);
+            stage.RowDefinitions[1].Height = stacked && hasRail ? new GridLength(1.15, GridUnitType.Star) : new GridLength(0);
+            At<StackPanel>("RailActions").Margin = new Thickness(16, shortReview ? 2 : 6, 16, shortReview ? 2 : 6);
+            ArrangePictureActions(At<Grid>("Preview").ActualWidth);
+            AlignScopeCopy();
+            var composerActions = At<WrapPanel>("ComposerActions");
+            bool stackComposer = width < 625;
+            Grid.SetRow(composerActions, stackComposer ? 1 : 0);
+            Grid.SetColumn(composerActions, stackComposer ? 0 : 1);
+            Grid.SetColumnSpan(composerActions, stackComposer ? 2 : 1);
+            Grid.SetColumnSpan(At<Grid>("QuestionField"), stackComposer ? 2 : 1);
             question.MaxLines = height < 550 ? 2 : 4;
             At<ScrollViewer>("Transcript").MaxHeight = height < 550 ? 48 : 72;
         }
 
+        void AlignScopeCopy()
+        {
+            var cost = Label("Cost");
+            if (!string.IsNullOrEmpty(cost.Text))
+                cost.Text = stacked ? cost.Text.Replace("左侧", "上方") : cost.Text.Replace("上方", "左侧");
+        }
+
         void ArrangePictureActions(double width)
         {
-            bool stack = width < 460;
+            bool stack = width < (Local || connection != null ? 380 : 338);
             var actions = At<WrapPanel>("PictureActions");
             Grid.SetRow(actions, stack ? 1 : 0);
             Grid.SetColumn(actions, stack ? 0 : 1);
             Grid.SetColumnSpan(actions, stack ? 2 : 1);
             Grid.SetColumnSpan(At<StackPanel>("Caption"), stack ? 2 : 1);
             actions.HorizontalAlignment = stack ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-            actions.Margin = new Thickness(0, stack ? 8 : 0, 0, 0);
+            actions.Margin = new Thickness(0, stack ? 3 : 0, 0, 0);
         }
-
-        static DoubleAnimation Ease(double from, double to, int milliseconds) =>
-            new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(milliseconds))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-                FillBehavior = FillBehavior.Stop
-            };
 
         void Reveal(FrameworkElement element)
         {
             if (ended || !Host.IsVisible || !panel.motion)
                 return;
             transitions.Add(element);
-            element.BeginAnimation(UIElement.OpacityProperty, Ease(.83, 1, 160));
-            if (element is TextBlock || element is Path || element.Name == "WorkRail")
+            double from = element.Opacity < .99 ? element.Opacity : .86;
+            element.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(from, 1, TimeSpan.FromMilliseconds(150))
             {
-                var offset = new TranslateTransform();
-                element.RenderTransform = offset;
-                if (element.Name == "WorkRail")
-                    offset.BeginAnimation(TranslateTransform.XProperty, Ease(12, 0, 200));
-                else
-                    offset.BeginAnimation(TranslateTransform.YProperty, Ease(4, 0, 160));
-            }
-        }
-
-        void ActivatedControl(object sender, RoutedEventArgs e)
-        {
-            if (ended || !panel.motion || !(e.OriginalSource is Button button) || !button.IsVisible)
-                return;
-            if (button.Template.FindName("Face", button) is Border face && face.RenderTransform is ScaleTransform scale)
-            {
-                if (scale.IsFrozen)
-                    face.RenderTransform = scale = new ScaleTransform();
-                transitions.Add(face);
-                scale.BeginAnimation(ScaleTransform.ScaleXProperty, Ease(.965, 1, 120));
-                scale.BeginAnimation(ScaleTransform.ScaleYProperty, Ease(.965, 1, 120));
-            }
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.Stop
+            }, HandoffBehavior.SnapshotAndReplace);
         }
 
         void StopTransitions()
         {
             foreach (var item in transitions)
-            {
                 item.BeginAnimation(UIElement.OpacityProperty, null);
-                if (item.RenderTransform is TranslateTransform offset)
-                {
-                    offset.BeginAnimation(TranslateTransform.XProperty, null);
-                    offset.BeginAnimation(TranslateTransform.YProperty, null);
-                }
-                if (item.RenderTransform is ScaleTransform scale)
-                {
-                    scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-                    scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-                }
-            }
             transitions.Clear();
         }
 
@@ -557,7 +585,7 @@ sealed partial class PanelUI
                 Note(guarded
                     ? "画面只在本机显示。最小化或关闭窗口会结束预览。"
                     : "系统未能保护讲解窗口。本次只允许本机预览、识字和听写。");
-                FocusWhenVisible(Btn("ReadWords"));
+                FocusWhenVisible(question);
             }
         }
 
@@ -603,9 +631,10 @@ sealed partial class PanelUI
             Show("ReadWords", Local);
             Show("Whole", Local && areaSelected);
             Show("RailActions", !Local && (connection == null || Btn("Resume").Visibility == Visibility.Visible));
-            Show("Ask", Local && guarded && hasQuestion);
+            Show("Ask", Local && guarded && listening == null);
+            Show("CancelListening", listening != null && !listening.IsCancellationRequested);
             Show("QuestionHint", question.Text.Length == 0);
-            Label("QuestionHint").Text = guarded ? "想请模型讲解什么？" : "可在本机输入或听写";
+            Label("QuestionHint").Text = guarded ? "想问画面里的什么？" : "输入问题或在本机听写…";
             Show("Transcript", listening != null && Label("Heard").Text.Length > 0);
             Btn("ReadWords").IsEnabled = canEdit;
             Btn("ReadWords").Content = reading ? "正在识别" : "识别文字";
@@ -616,7 +645,7 @@ sealed partial class PanelUI
             question.IsReadOnly = !Local || listening != null;
             viewport.Cursor = canEdit ? Cursors.Cross : Cursors.Arrow;
 
-            Btn("StopLesson").Content = connection != null ? "停止共享并退出" : source == null ? "取消选择" : "结束预览";
+            Btn("StopLesson").Content = connection != null ? "停止共享" : source == null ? "取消选择" : "结束预览";
             if (!ready)
             {
                 SetMode("桌面讲解", ScreenIcon);
@@ -640,11 +669,12 @@ sealed partial class PanelUI
             }
             else if (connection == null)
             {
+                AlignScopeCopy();
                 SetMode("尚未发送", ReviewIcon);
                 Label("Geometry").Text = areaSelected ? "只发送框内画面" : "发送选定来源的完整画面";
                 Label("AreaHint").Text = Flag("Follow").IsChecked == true
                     ? "同一范围有变化时会补发。请留意通知和切换后的内容。"
-                    : "画面已定格。返回可重新框选。";
+                    : "画面已定格。";
             }
             else
             {
@@ -713,6 +743,13 @@ sealed partial class PanelUI
             Refresh();
         }
 
+        void CancelDictation()
+        {
+            Mute();
+            Note("已取消听写。可继续输入。");
+            FocusWhenVisible(question);
+        }
+
         async Task Dictate()
         {
             if (listening != null)
@@ -733,7 +770,7 @@ sealed partial class PanelUI
             finishing = false;
             recording = panel;
             long version = ++generation;
-            Btn("Listen").Content = "结束听写   F8";
+            Btn("Listen").Content = "结束听写";
             Refresh();
             Note("正在准备本机听写。切换窗口会取消收音。");
             try
@@ -796,7 +833,7 @@ sealed partial class PanelUI
                 voice = null;
                 listening = null;
                 Label("Heard").Text = "";
-                Btn("Listen").Content = "本机听写   F8";
+                Btn("Listen").Content = "说话";
                 Refresh();
             }
         }
@@ -884,7 +921,7 @@ sealed partial class PanelUI
                 var dim = new Path
                 {
                     Data = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(bounds), hole),
-                    Fill = new SolidColorBrush(Color.FromArgb(143, 14, 18, 16))
+                    Fill = (Brush)Host.Resources["LessonSelectionShade"]
                 };
                 marks.Children.Add(dim);
                 var border = new Rectangle { Width = w, Height = h, Stroke = (Brush)Host.Resources["LessonLink"], StrokeThickness = 2 };
@@ -895,7 +932,7 @@ sealed partial class PanelUI
             if (marker.HasValue)
             {
                 double px = x + marker.Value.X * w, py = y + marker.Value.Y * h;
-                var surround = SystemParameters.HighContrast ? SystemColors.WindowBrush : Brushes.White;
+                var surround = (Brush)Host.Resources["LessonPreview"];
                 foreach (var color in new[] { surround, (Brush)Host.Resources["LessonSignal"] })
                 {
                     var dot = new Ellipse { Width = 31, Height = 31, Stroke = color, StrokeThickness = color == surround ? 7 : 4 };

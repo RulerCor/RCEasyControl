@@ -1586,6 +1586,124 @@ public sealed class RealtimeLink : IDisposable
 
     static WireException BadWire() => new WireException("实时服务协议无效或消息过大。");
 
+    internal sealed class SpeechTransport : IDisposable
+    {
+        static readonly Uri OpenAiEndpoint = new Uri("wss://api.openai.com/v1/realtime");
+        static readonly Uri GeminiEndpoint = new Uri(
+            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent");
+        static readonly Regex GoogleKey = Pattern(@"\A[A-Za-z0-9_-]+\z");
+        static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(12);
+        readonly object gate = new object();
+        readonly TaskCompletionSource<bool> stopped = Signal();
+        Transport connection;
+        bool ready;
+
+        internal WebSocket Socket
+        {
+            get
+            {
+                lock (gate)
+                    return ready && !stopped.Task.IsCompleted ? connection.Socket : null;
+            }
+        }
+
+        static Uri Request(bool gemini, string model, string apiKey, out string query, out string credential)
+        {
+            if (string.IsNullOrEmpty(apiKey) || apiKey.Length > 4096 || !(gemini ? GoogleKey : Bearer).IsMatch(apiKey))
+                throw new ArgumentException("语音服务密钥格式无效。", nameof(apiKey));
+            if (!gemini && (model == null || model.Length > 128 || !ModelName.IsMatch(model) ||
+                model.IndexOf(apiKey, StringComparison.Ordinal) >= 0 || Sensitive.IsMatch(model)))
+                throw new ArgumentException("语音服务模型名无效。", nameof(model));
+            query = gemini ? "" : "?model=" + Uri.EscapeDataString(model);
+            credential = (gemini ? "x-goog-api-key: " : "Authorization: Bearer ") + apiKey + "\r\n";
+            return gemini ? GeminiEndpoint : OpenAiEndpoint;
+        }
+
+        // Each instance owns one connection. The supplied token applies to setup through the upgrade.
+        internal async Task Open(bool gemini, string model, string apiKey, Func<IWebProxy> proxyProvider, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            Uri endpoint = Request(gemini, model, apiKey, out var query, out var credential);
+            using (var setup = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                Transport candidate;
+                lock (gate)
+                {
+                    if (stopped.Task.IsCompleted)
+                        throw new ObjectDisposedException(nameof(SpeechTransport));
+                    if (connection != null)
+                        throw new InvalidOperationException("语音实时连接已经启动。");
+                    connection = candidate = new Transport();
+                }
+
+                bool published = false;
+                try
+                {
+                    setup.CancelAfter(ConnectTimeout);
+                    using (setup.Token.Register(candidate.Abort))
+                    {
+                        var opening = candidate.OpenConnection(endpoint, query, credential, proxyProvider, setup.Token);
+                        // Abort wakes a blocked PAC lookup without running cancellation callbacks on its caller's thread.
+                        if (await Task.WhenAny(opening, stopped.Task).ConfigureAwait(false) != opening)
+                            setup.Cancel();
+                        await opening.ConfigureAwait(false);
+                    }
+                    lock (gate)
+                    {
+                        setup.Token.ThrowIfCancellationRequested();
+                        if (stopped.Task.IsCompleted)
+                            throw new OperationCanceledException();
+                        ready = published = true;
+                    }
+                }
+                catch (Exception)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (stopped.Task.IsCompleted)
+                        throw new OperationCanceledException("语音实时连接已停止。");
+                    if (setup.IsCancellationRequested)
+                        throw new TimeoutException("建立语音实时连接超时。");
+                    // Proxy callbacks and remote I/O errors can contain untrusted text. Keep it out of diagnostics.
+                    throw new InvalidOperationException("无法建立语音实时连接。");
+                }
+                finally
+                {
+                    if (!published)
+                    {
+                        lock (gate)
+                        {
+                            stopped.TrySetResult(true);
+                            connection = null;
+                        }
+                        candidate.Dispose();
+                    }
+                }
+            }
+        }
+
+        internal void Abort() => Stop(false);
+        public void Dispose() => Stop(true);
+
+        void Stop(bool dispose)
+        {
+            Transport current;
+            bool release;
+            lock (gate)
+            {
+                stopped.TrySetResult(true);
+                current = connection;
+                release = dispose && ready;
+                if (release)
+                    connection = null;
+            }
+            // Until publication Open owns the stream, including disposal after an aborted setup.
+            if (release)
+                current?.Dispose();
+            else
+                current?.Abort();
+        }
+    }
+
     sealed class Transport : IDisposable
     {
         const string WebSocketGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -1607,7 +1725,11 @@ public sealed class RealtimeLink : IDisposable
             tcp.NoDelay = true;
         }
 
-        internal async Task Open(Uri uri, string model, string key, Func<IWebProxy> proxyProvider, CancellationToken ct)
+        internal async Task Open(Uri uri, string model, string key, Func<IWebProxy> proxyProvider, CancellationToken ct) =>
+            await OpenConnection(uri, "?model=" + Uri.EscapeDataString(model),
+                key.Length == 0 ? "" : "Authorization: Bearer " + key + "\r\n", proxyProvider, ct).ConfigureAwait(false);
+
+        internal async Task OpenConnection(Uri uri, string query, string credential, Func<IWebProxy> proxyProvider, CancellationToken ct)
         {
             string host = uri.IdnHost;
             var proxy = proxyProvider == null ? null : await FindProxy(uri, proxyProvider, ct).ConfigureAwait(false);
@@ -1624,6 +1746,11 @@ public sealed class RealtimeLink : IDisposable
             }
             if (uri.Scheme == "wss")
                 await StartTls(host, ct).ConfigureAwait(false);
+            Socket = await Upgrade(stream, uri, query, credential, ct).ConfigureAwait(false);
+        }
+
+        static async Task<WebSocket> Upgrade(Stream stream, Uri uri, string query, string credential, CancellationToken ct)
+        {
             string nonce;
             using (var random = RandomNumberGenerator.Create())
             {
@@ -1631,13 +1758,13 @@ public sealed class RealtimeLink : IDisposable
                 random.GetBytes(bytes);
                 nonce = Convert.ToBase64String(bytes);
             }
-            var request = Encoding.ASCII.GetBytes("GET " + uri.AbsolutePath + "?model=" + Uri.EscapeDataString(model) +
+            var request = Encoding.ASCII.GetBytes("GET " + uri.AbsolutePath + query +
                 " HTTP/1.1\r\nHost: " + Authority(uri, !uri.IsDefaultPort) + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-                "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " + nonce + "\r\n" +
-                (key.Length == 0 ? "" : "Authorization: Bearer " + key + "\r\n") + "\r\n");
-            await stream.WriteAsync(request, 0, request.Length, ct).ConfigureAwait(false);
+                "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " + nonce + "\r\n" + credential + "\r\n");
+            try { await stream.WriteAsync(request, 0, request.Length, ct).ConfigureAwait(false); }
+            finally { Array.Clear(request, 0, request.Length); }
             await CheckUpgrade(stream, nonce, ct).ConfigureAwait(false);
-            Socket = WebSocket.CreateClientWebSocket(stream, null, 8192, 8192, TimeSpan.FromSeconds(20), false,
+            return WebSocket.CreateClientWebSocket(stream, null, 8192, 8192, TimeSpan.FromSeconds(20), false,
                 WebSocket.CreateClientBuffer(8192, 8192));
         }
 

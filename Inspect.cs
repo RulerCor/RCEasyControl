@@ -3,16 +3,25 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Shapes;
 using System.Windows.Input;
 using System.Linq;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 
 sealed partial class PanelUI
 {
-    sealed class Row
+    static readonly DependencyProperty DirectIndicatorProperty =
+        DependencyProperty.RegisterAttached("InspectDirectIndicator", typeof(Brush), typeof(PanelUI));
+    static readonly DependencyProperty AccessibleIndicatorProperty =
+        DependencyProperty.RegisterAttached("InspectAccessibleIndicator", typeof(Brush), typeof(PanelUI));
+
+    sealed class Row : DependencyObject
     {
+        internal static readonly DependencyProperty IndicatorProperty =
+            DependencyProperty.Register(nameof(Indicator), typeof(Brush), typeof(Row));
         public Item Control;
         public OcrLine Line;
         public string Label;
@@ -23,7 +32,7 @@ sealed partial class PanelUI
         public string Number => Control == null ? "" : "#" + Control.id;
         public string Verb => Control?.op == "set" ? "填写" : Control?.op == "select" ? "选择" : Control?.op == "toggle" ? "切换" : Control?.op == "press" ? "点击" : Control?.op == "range" ? "调节" : Control?.op == "scroll" ? "滚动" : Control?.expansion == System.Windows.Automation.ExpandCollapseState.Expanded ? "收起" : Control?.expansion != null ? "展开" : "文本";
         public string Route => Control?.direct == true ? "后台" : "辅助功能";
-        public Brush Indicator => Control?.direct == true ? Brushes.SeaGreen : Brushes.DarkOrange;
+        public Brush Indicator => (Brush)GetValue(IndicatorProperty);
         public string Details => Label;
         public override string ToString() => Label;
     }
@@ -134,14 +143,26 @@ sealed partial class PanelUI
             return;
         }
         string search = filter.Text.Trim();
+        list.SetResourceReference(DirectIndicatorProperty, "Signal");
+        list.SetResourceReference(AccessibleIndicatorProperty, "Success");
         var rows = ocrMode
             ? displayed.Text.Select(x => new Row { Line = x, Label = x.text })
-            : displayed.View.items.Select(x => new Row
+            : displayed.View.items.Select(x =>
             {
-                Control = x,
-                Label = x.ToString() +
-                (x.expansion.HasValue ? (x.op == "" ? " · " : " · 展开/收起 · ") + x.ExpansionLabel : "") +
-                (x.op == "" && !x.expansion.HasValue ? "" : x.direct ? "    ·  后台" : "    ·  辅助功能")
+                var row = new Row
+                {
+                    Control = x,
+                    Label = x.ToString() +
+                        (x.expansion.HasValue ? (x.op == "" ? " · " : " · 展开/收起 · ") + x.ExpansionLabel : "") +
+                        (x.op == "" && !x.expansion.HasValue ? "" : x.direct ? "    ·  后台" : "    ·  辅助功能")
+                };
+                BindingOperations.SetBinding(row, Row.IndicatorProperty, new Binding
+                {
+                    Source = list,
+                    Path = new PropertyPath("(0)", x.direct ? DirectIndicatorProperty : AccessibleIndicatorProperty),
+                    Mode = BindingMode.OneWay
+                });
+                return row;
             });
         list.ItemsSource = rows.Where(x => search.Length == 0 || x.Label.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
         B("AddAction").IsEnabled = false;
@@ -190,7 +211,7 @@ sealed partial class PanelUI
             return;
         }
         var snapshot = displayed;
-        var menu = new ContextMenu { PlacementTarget = B("AddAction"), Placement = PlacementMode.Bottom, FontSize = 15 };
+        var menu = CanvasMenu(B("AddAction"), PlacementMode.Bottom);
         void Option(string caption, string action)
         {
             var option = new MenuItem { Header = caption, IsEnabled = !Step.IsExpansion(action) || !snapshot.View.truncated };
@@ -326,34 +347,50 @@ sealed partial class PanelUI
             double x = rect.X + action.x * scale, y = rect.Y + action.y * scale;
             if (action.op == "drag")
             {
-                var line = new Line { X1 = x, Y1 = y, X2 = rect.X + action.endX * scale, Y2 = rect.Y + action.endY * scale, Stroke = ColorOf("Signal"), StrokeThickness = 3 };
+                var line = new Line { X1 = x, Y1 = y, X2 = rect.X + action.endX * scale, Y2 = rect.Y + action.endY * scale, StrokeThickness = 3 };
+                MarkStroke(line);
                 canvas.Children.Add(line);
-                var end = new Ellipse { Width = 16, Height = 16, Stroke = ColorOf("Ink"), StrokeThickness = 2, Fill = ColorOf("Signal") };
+                var end = new Ellipse { Width = 16, Height = 16, StrokeThickness = 2 };
+                end.SetResourceReference(Shape.FillProperty, "Signal");
+                end.SetResourceReference(Shape.StrokeProperty, "Paper");
                 Canvas.SetLeft(end, line.X2 - 8);
                 Canvas.SetTop(end, line.Y2 - 8);
                 canvas.Children.Add(end);
             }
-            var ring = new Ellipse { Width = 26, Height = 26, Stroke = ColorOf("Signal"), StrokeThickness = 3, Fill = new SolidColorBrush(Color.FromArgb(50, 255, 94, 30)) };
+            var ring = new Ellipse { Width = 26, Height = 26, StrokeThickness = 3 };
+            MarkStroke(ring);
             Canvas.SetLeft(ring, x - 13);
             Canvas.SetTop(ring, y - 13);
             canvas.Children.Add(ring);
-            var centre = new Ellipse { Width = 7, Height = 7, Fill = ColorOf("Ink"), Stroke = Brushes.White };
+            var centre = new Ellipse { Width = 7, Height = 7, StrokeThickness = 1.5 };
+            centre.SetResourceReference(Shape.FillProperty, "Paper");
+            centre.SetResourceReference(Shape.StrokeProperty, "Ink");
             Canvas.SetLeft(centre, x - 3.5);
             Canvas.SetTop(centre, y - 3.5);
             canvas.Children.Add(centre);
             if (showVisualPointer)
-                VisualPointer.Add(canvas, rect, img, action, review, animatePointer && motion,
-                    ColorOf("Ink"), ColorOf("Surface"), ColorOf("Signal"));
+                VisualPointer.Add(canvas, rect, img, action, review, animatePointer && motion);
             return;
         }
         var b = ocr == null ? f.PixelRect(item) : new Rect(ocr.x, ocr.y, ocr.width, ocr.height);
         if (b.IsEmpty)
             return;
-        var outline = new Rectangle { Width = Math.Max(10, b.Width * scale + 6), Height = Math.Max(10, b.Height * scale + 6), Stroke = ColorOf("Signal"), StrokeThickness = 2.5, Fill = new SolidColorBrush(Color.FromArgb(38, 255, 100, 50)) };
+        var outline = new Rectangle { Width = Math.Max(10, b.Width * scale + 6), Height = Math.Max(10, b.Height * scale + 6), StrokeThickness = 2.5 };
+        MarkStroke(outline);
         Canvas.SetLeft(outline, rect.X + b.Left * scale - 3);
         Canvas.SetTop(outline, rect.Y + b.Top * scale - 3);
         canvas.Children.Add(outline);
         if (motion)
             outline.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.45, 1, TimeSpan.FromMilliseconds(100)));
+    }
+
+    static void MarkStroke(Shape shape, string resource = "Signal", bool filled = false)
+    {
+        shape.SetResourceReference(filled ? Shape.FillProperty : Shape.StrokeProperty, resource);
+        // A tight outline lets the selected mark color survive light, dark and matching source pixels.
+        shape.SetResourceReference(FrameworkElement.TagProperty, "Paper");
+        var edge = new DropShadowEffect { ShadowDepth = 0, BlurRadius = 3, Opacity = 1 };
+        BindingOperations.SetBinding(edge, DropShadowEffect.ColorProperty, new Binding("Tag.Color") { Source = shape });
+        shape.Effect = edge;
     }
 }

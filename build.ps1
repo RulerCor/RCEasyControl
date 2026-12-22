@@ -23,14 +23,18 @@ $extra=@('/target:winexe','/resource:Panel.xaml,Panel.xaml','/resource:Lesson.xa
 $files=@(Get-ChildItem -File -Filter *.cs | ForEach-Object Name)
 if($Core){
     $target="Core.dll";$extra=@('/target:library')
-    $files=@("Desktop.cs","GraphicsBridge.cs","CaptureLifetime.cs","DirectView.cs","Vision.cs","VisualDelta.cs","ActivityJournal.cs","Ledger.cs","TargetKeys.cs","ControlLease.cs","WindowQueue.cs","Planner.cs","ModelCatalog.cs","Pointer.cs","Ocr.cs","Voice.cs","VoiceFlow.cs","Spoken.cs","StreamingVoice.cs","StreamingWorker.cs","VoicePack.cs","TargetSignals.cs","Session.cs","FollowPoint.cs","Assisted.cs","Runbook.cs","Mcp.cs")
+    $files=@("TraceBook.cs","Desktop.cs","GraphicsBridge.cs","CaptureLifetime.cs","DirectView.cs","Vision.cs","VisualDelta.cs","ActivityJournal.cs","Ledger.cs","TargetKeys.cs","ControlLease.cs","WindowQueue.cs","Planner.cs","ModelCatalog.cs","Pointer.cs","Ocr.cs","Voice.cs","VoiceFlow.cs","Spoken.cs","StreamingVoice.cs","StreamingWorker.cs","VoicePack.cs","TargetSignals.cs","Session.cs","FollowPoint.cs","Assisted.cs","Runbook.cs","Mcp.cs")
 } elseif($Tests){
     $target='Integration.exe';$extra+='/main:Integration';$files+='tests\Integration.cs'
 } elseif($TestMain){
     $target="$TestMain.exe";$extra=@('/target:exe',"/main:$TestMain",'/resource:Panel.xaml,Panel.xaml','/resource:Lesson.xaml,Lesson.xaml','/win32manifest:app.manifest')
     $files+=$TestSources
     if($TestMain -eq "DesktopChecks"){$extra+="/define:DESKTOP_CHECKS"}
-    if($TestMain -eq "AutoFlowChecks"){$refs+="/r:$fx\WPF\UIAutomationProvider.dll"}
+    if($TestMain -in "AutoFlowChecks","ContextHintChecks"){$refs+="/r:$fx\WPF\UIAutomationProvider.dll"}
+}
+if (!$Core) {
+    if (Test-Path -LiteralPath 'assets/strata.jpg') { $extra += '/resource:assets/strata.jpg,Strata.jpg' }
+    if (Test-Path -LiteralPath 'RCEasyControl.ico') { $extra += '/resource:RCEasyControl.ico,Brand.ico' }
 }
 & $csc /nologo /deterministic+ /platform:x64 /langversion:latest /optimize+ /codepage:65001 "/out:$($Output.FullName)\$target" @extra /r:Accessibility.dll /r:System.Web.Extensions.dll /r:System.Security.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Xaml.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Net.Http.dll @refs @files
 if($LASTEXITCODE){throw 'Managed build failed'}

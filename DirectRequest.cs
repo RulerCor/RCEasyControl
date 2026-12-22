@@ -80,24 +80,37 @@ sealed partial class PanelUI
         internal Target Match;
         internal Target[] Choices;
         internal string Message;
+        internal string Name;
     }
     Resolution ResolveRequest(string words, string app, Target focus, Target retained)
     {
         var all = Candidates();
-        var name = string.IsNullOrEmpty(app) ? TargetResolver.Hint(words, all) : app;
-        if (string.IsNullOrEmpty(name)) name = TargetResolver.NamedLocation(words);
+        var name = AppRequest.WindowName(words, app);
+        // A spoken correction can mention both applications. Never replace
+        // the final model-bound literal with an earlier WeChat location.
+        bool corrected = AppRequest.Corrected(words);
+        string exact = corrected ? "" : TargetResolver.NamedWeChat(words);
+        if (exact.Length != 0) name = exact;
+        if (!corrected && name.Length == 0) name = TargetResolver.Hint(words, all);
+        if (!corrected && string.IsNullOrEmpty(name)) name = TargetResolver.NamedLocation(words);
         if (!string.IsNullOrEmpty(name))
         {
-            if (words.IndexOf(name, StringComparison.OrdinalIgnoreCase) < 0)
+            if (!TargetResolver.Mentioned(words, name))
                 return new Resolution { Message = "请再说一次应用或文档名。" };
-            var named = TargetResolver.Match(all, name);
-            if (named.Length == 1) return new Resolution { Match = named[0] };
+            var named = AppRequest.BrowserName(name) ? all.Where(AppRequest.IsBrowser).ToArray() : TargetResolver.Match(all, name);
+            TraceBook.Mark(TraceEvent.TargetName, named.Length);
+            if (named.Length == 1) return new Resolution { Match = named[0], Name = name };
             if (named.Length == 0)
-                return new Resolution { Message = "没找到「" + name + "」。打开或还原它后再试。" };
+            {
+                TraceBook.Mark(TraceEvent.TargetMissing);
+                return new Resolution { Name = name, Message = "没找到「" + name + "」。打开或还原它后再试。" };
+            }
+            TraceBook.Mark(TraceEvent.TargetAmbiguous, named.Length);
             var active = named.FirstOrDefault(t => SameAppWindow(t, focus));
-            if (active != null) return new Resolution { Match = active };
+            if (active != null) return new Resolution { Match = active, Name = name };
             return new Resolution { Choices = named, Message = "有多个「" + name + "」。说出文档名，或点一下要操作的应用。" };
         }
+        TraceBook.Mark(TraceEvent.TargetFocus);
         var preferred = retained ?? focus;
         if (preferred != null)
         {
@@ -187,6 +200,14 @@ sealed partial class PanelUI
         }
     }
 
+    // A permission echo does not contain a step or a control. Only the
+    // original request goes to the window planner, which still has to ground it.
+    static ListeningIntent DirectIntent(ListeningIntent intent, string words)
+    {
+        if (intent?.Kind != "ask" || !Planner.PermissionEcho(words, intent.Text)) return intent;
+        TraceBook.Mark(TraceEvent.Reconsider);
+        return new ListeningIntent("act");
+    }
     // A chat reply needs only text. Local focus identity is never sent to the router.
     async Task DirectRequest(TextBox from, bool read = false, bool? preview = null, bool pointOnly = false, bool observe = false)
     {
@@ -194,6 +215,7 @@ sealed partial class PanelUI
         var text = from.Text.Trim();
         if (!read && Emergency(text) != "")
         {
+            CancelWindowTasks();
             Stop("已停止。");
             from.Clear();
             Answer("已停止", "当前没有继续执行的操作。", false);
@@ -229,20 +251,50 @@ sealed partial class PanelUI
         var question = read ? null : PendingQuestion(model);
         var history = question != null ? new[] { question } : continued ? priorTurn.Previous.ToArray() : Array.Empty<string>();
         HideResult();
+        routingText = true;
         Busy(true);
         B("Stop").Content = "停止任务";
         Status(read ? "正在定位应用" : "等待模型理解要求");
         ListeningIntent intent = null;
         Resolution result = null;
+        AppReceipt application = null;
         try
         {
             intent = read || preview == true || reference ? new ListeningIntent("act") :
                 await TextDecision(model, text, history, false, token);
             if (!Valid()) return;
+            intent = DirectIntent(intent, text);
+            if (!read && !guided && !observe && preview != true && !reference && !continued &&
+                intent.Kind == "act" && SubmitGroup(text, focus, accepted: () =>
+                {
+                    if (from.Text.Trim() == text) from.Clear();
+                    ClearFollowup();
+                    ForgetQuestion();
+                })) return;
             if (intent.Kind == "act" || intent.Kind == "guide" || intent.Kind == "follow")
             {
-                var keep = !read && (reference || continued || intent.Kind == "follow") ? selected : null;
-                result = await Task.Run(() => ResolveRequest(read ? "" : text, intent.App, focus, keep), token);
+                bool viewOnly = read || guided || intent.Kind == "guide" || preview == true || observe;
+                if (!read && !reference)
+                {
+                    void Changed(object sender, System.Windows.Controls.TextChangedEventArgs args)
+                    {
+                        if (from.Text.Trim() != text) cancel.Cancel();
+                    }
+                    from.TextChanged += Changed;
+                    try
+                    {
+                        application = await ApplicationAction(text, intent.App, viewOnly, s => Status(s), Valid, token);
+                        if (!Valid()) return;
+                    }
+                    finally { from.TextChanged -= Changed; }
+                }
+                if (application == null)
+                {
+                    var keep = !read && (reference || continued || intent.Kind == "follow") ? selected : null;
+                    result = await Task.Run(() => ResolveRequest(read ? "" : text, intent.App, focus, keep), token);
+                    if (!viewOnly && !reference && Valid())
+                        await RestoreNamedWindow(result, text, Valid, token);
+                }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
@@ -259,10 +311,23 @@ sealed partial class PanelUI
         }
         finally
         {
-            if (current == cancel) { current = null; Busy(false); }
+            if (current == cancel)
+            {
+                routingText = false;
+                current = null;
+                Busy(false);
+            }
         }
         if (!Valid()) return;
         ForgetQuestion();
+        if (application != null)
+        {
+            ClearFollowup();
+            if (application.Sent && from.Text.Trim() == text) from.Clear();
+            Status(application.Title);
+            Answer(application.Title, application.Text, false, !application.Sent);
+            return;
+        }
         if (intent.Kind == "answer" || intent.Kind == "ask")
         {
             if (intent.Kind == "ask") RememberQuestion(text,model);
@@ -308,8 +373,14 @@ sealed partial class PanelUI
     async Task OpenFeature(string feature)
     {
         if (working || InSheet || closingPanel) return;
-        if (feature == "clear") { ClearMarks(); return; }
-        if (feature == "tasks") { NewPanel(false); return; }
+        if (feature == "clear")
+        {
+            ClearMarks();
+            if (room != null) RoomMessage(room, "已清除指引", room.Muted ? "可以继续打字。" : "可以继续说。");
+            else TaskNotice("已清除指引", false);
+            return;
+        }
+        if (feature == "tasks") { if (!practiceOnly) RevealPanel(); OpenTaskList(true); return; }
         if (room != null)
         {
             var oldRoom = room;
@@ -341,6 +412,7 @@ sealed partial class PanelUI
             case "permissions": OpenOptions(); break;
             case "find": QuickFind(); break;
             case "diagnostics": Diagnostics(); break;
+            case "logs": OpenLogPanel(); break;
         }
     }
 }

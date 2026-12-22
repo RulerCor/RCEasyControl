@@ -179,7 +179,7 @@ internal static class UpdateUiChecks
         CheckConnection(PreferencesOf(panel), "session", SessionMarker, persisted: false);
         Check(PreferencesOf(unrelated).DisableUpdateCheck && !PreferencesOf(unrelated).CheckPortable,
             "开启自动检查不应改变独立设置的窗口。");
-        Click(panel, "Decline");
+        LeaveUpdates(panel);
         var optedIn = await fixture.Open(shared);
         await Idle();
         foreach (var practice in new[] { panel, peer, unrelated, optedIn })
@@ -235,7 +235,9 @@ internal static class UpdateUiChecks
         Click(panel, "Decline");
         await Wait(() => pending.Canceled && fixture.Feed.Released == 2, "关闭更新面板应取消请求");
         await pending.RespondLate(fixture.Signed(Newer));
-        Check(!InSheet(panel), "已关闭的更新面板不应在响应到达后重新打开。");
+        Check(InSheet(panel) && panel.Get<TextBlock>("SheetTitle").Text == "设置",
+            "更新检查取消后的晚到响应不应覆盖父目录。");
+        Click(panel, "Dismiss");
         Notice(panel, null);
         OpenUpdates(panel);
         Equal("检查更新", Accept(panel).Content, "重新打开后应可重试");
@@ -256,7 +258,7 @@ internal static class UpdateUiChecks
         ToggleAutomatic(first, true);
         await Tick(first);
         fixture.Feed.Verify(0, 0, "更新面板打开期间");
-        Click(first, "Decline");
+        LeaveUpdates(first);
 
         fixture.Manifest(Running);
         await Tick(first);
@@ -355,9 +357,9 @@ internal static class UpdateUiChecks
         Equal(1, DownloadDirectories(fixture).Length, "并行确认的下载临时目录数");
         fixture.Feed.Verify(3, 1, "并行确认同一版本");
 
-        Click(second, "Decline");
+        LeaveUpdates(second);
         Check(!pending.Canceled, "关闭第二个面板的更新页不应取消首个下载。");
-        Click(first, "Decline");
+        LeaveUpdates(first);
         await Wait(() => pending.Canceled && fixture.Feed.Released == 3 &&
             DownloadDirectories(fixture).Length == 0, "首个面板取消后应清理下载");
         pending.Reject();
@@ -572,6 +574,18 @@ internal static class UpdateUiChecks
     static Button Accept(PanelUI panel) => panel.Get<Button>("Accept");
     static bool InSheet(PanelUI panel) => panel.Get<Grid>("Shade").Visibility == Visibility.Visible;
     static string Info(PanelUI panel, string id) => Id<TextBlock>(panel, id).Text;
+    static void LeaveUpdates(PanelUI panel)
+    {
+        Click(panel, "Decline");
+        Equal("设置", panel.Get<TextBlock>("SheetTitle").Text, "软件更新返回设置");
+        Click(panel, "Dismiss");
+        if (InSheet(panel))
+        {
+            Equal("快速查找", panel.Get<TextBlock>("SheetTitle").Text, "设置应回到查找入口");
+            Click(panel, "Dismiss");
+        }
+        Check(!InSheet(panel), "关闭根目录应回到工作区。");
+    }
     static void OpenUpdates(PanelUI panel)
     {
         var settings = panel.Get<Button>("Settings");

@@ -14,10 +14,12 @@ using Microsoft.Win32;
 sealed partial class PanelUI
 {
     private static bool installingVoice;
-    private static readonly int[] VoiceRetention = { 0, 15, 60, 300 };
     private Func<bool> voicePackCheck;
+    private Func<bool> voiceWindowsChineseCheck;
+    private bool? voicePackAvailable, voiceHasWindowsChinese;
     private TextBlock voiceModelLine;
     private ComboBox voiceLanguageChoice;
+    private Action voiceChoiceRefresh;
     private CancellationTokenSource voiceInstallJob;
 
     private Action<Preferences> VoiceOptions(ComboBox speech, bool installed, Expander advanced = null)
@@ -29,23 +31,26 @@ sealed partial class PanelUI
         bool windowsAvailable = windows.Length > 0;
         bool windowsChinese = windows.Any(PilotVoice.IsChineseLanguage);
         bool packAvailable = installed;
-        bool failedEngine = simple && installed && StreamingVoice.ModelState == VoiceModelState.Failed;
         bool hasReport = false;
         bool Automatic() => speech.SelectedIndex <= 0;
         bool WantsEnhanced() => Equals(speech.SelectedItem, StreamingVoice.Language) ||
             speech.SelectedItem is ComboBoxItem prior && Equals(prior.Tag, StreamingVoice.Language);
-        bool UsesEnhanced() => WantsEnhanced() || (simple && Automatic() && !windowsChinese && packAvailable);
+        bool UsesEnhanced() => WantsEnhanced() || Automatic() && !windowsChinese && packAvailable;
+        bool FailedEngine() => UsesEnhanced() && EnhancedVoiceSelected && StreamingVoice.ModelState == VoiceModelState.Failed;
 
         string InitialMessage()
         {
             if (simple)
             {
+                if (Muted)
+                    return "麦克风已静音。可从托盘恢复。";
                 if (UsesEnhanced())
                 {
-                    if (failedEngine)
-                        return "增强语音启动失败。请检查语音包。";
-                    return packAvailable ? "可使用增强语音，在本机用中文或英文听写。" :
-                        "增强语音包不可用。在线安装后即可听写。";
+                    if (!packAvailable)
+                        return "增强语音包不可用。可在线安装。";
+                    if (EnhancedVoiceSelected && StreamingVoice.ModelState != VoiceModelState.Cold)
+                        return VoiceWarmthText(StreamingVoice.ModelState) + "。";
+                    return "可使用增强语音在本机听写中英文。";
                 }
                 if (speech.SelectedItem is ComboBoxItem)
                     return "所选听写语言当前不可用。";
@@ -62,7 +67,7 @@ sealed partial class PanelUI
                 : "未检测到 Windows 桌面语音识别器。可在 Windows 中安装对应语言的语音组件，或使用增强语音进行中英混合听写。";
         }
 
-        var message = Line(InitialMessage());
+        var message = voiceModelLine = Line(InitialMessage());
         AutomationProperties.SetAutomationId(message, "PreferenceVoiceStatus");
         AutomationProperties.SetLiveSetting(message, AutomationLiveSetting.Polite);
         void Report(string text, bool success = false)
@@ -87,12 +92,7 @@ sealed partial class PanelUI
             details.Children.Add(item);
         }
 
-        var modelLine = voiceModelLine = Line("");
-        MoveToDetails(modelLine);
-        AutomationProperties.SetLiveSetting(modelLine, AutomationLiveSetting.Polite);
         voiceLanguageChoice = speech;
-        Line(simple ? "点「说话」开始持续对话。按住 F8 说一句，或用「＋」里的「听写」先写成草稿。" :
-            "按住 F8 说话，松开后提交给所选模型。需要授权时会先询问。单击麦克风可先写入草稿。");
 
         CheckBox manage = null;
         if (!simple)
@@ -107,7 +107,7 @@ sealed partial class PanelUI
         var automatic = new Button { Content = "改用自动听写" };
         var retry = new Button { Content = "检查语音包" };
         var reinstall = new Button { Content = "备份并在线重装" };
-        var verify = new Button { Content = "核验 SHA-256" };
+        var verify = new Button { Content = simple ? "检查语音包" : "核验 SHA-256" };
         var local = new Button { Content = "离线导入",
             ToolTip = "同时选择两个官方 .tar.bz2 原包，或一个已打包的语音 ZIP。" };
         var replace = new Button { Content = "备份并离线替换" };
@@ -153,15 +153,6 @@ sealed partial class PanelUI
         progressRow.Children.Add(progressBar);
         Body.Children.Add(progressRow);
 
-        int retentionPosition = Body.Children.Count;
-        var retention = SelectOption("增强语音保温时间",
-            new[] { "按需释放", "节能 · 15 秒", "均衡 · 60 秒", "常用 · 300 秒" },
-            Math.Max(0, Array.IndexOf(VoiceRetention, prefs.VoiceWarmSeconds)));
-        var retentionLabel = Body.Children[retentionPosition] as TextBlock;
-        MoveToDetails(retentionLabel);
-        MoveToDetails(retention);
-        retention.ToolTip = "听写结束后，模型在内存中保留的时长。选择按需释放时，开始听写才会加载。";
-
         const string manual = "先退出 RCEasyControl，再在文件资源管理器打开下方的父目录。" +
             "把 zh-en-1 改名为一个未使用的名字，例如 zh-en-1.backup，保留整个目录。" +
             "重新打开设置，先核验状态，再在线安装或离线导入。若改名时提示占用，先关闭使用语音包的程序。" +
@@ -197,7 +188,6 @@ sealed partial class PanelUI
                 manage.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
             verify.IsEnabled = repair.IsEnabled = reinstall.IsEnabled = replace.IsEnabled = retry.IsEnabled = !busy;
             online.IsEnabled = optionalOnline.IsEnabled = local.IsEnabled = !busy && canInstall;
-            verify.Visibility = !busy && (options || showRetry) ? Visibility.Visible : Visibility.Collapsed;
             online.Visibility = online.IsEnabled && needsInstall ? Visibility.Visible : Visibility.Collapsed;
             optionalOnline.Visibility = optionalOnline.IsEnabled && !needsInstall ? Visibility.Visible : Visibility.Collapsed;
             automatic.Visibility = !busy && speech.SelectedItem is ComboBoxItem && (windowsAvailable || packAvailable)
@@ -205,7 +195,9 @@ sealed partial class PanelUI
             local.Visibility = local.IsEnabled && options ? Visibility.Visible : Visibility.Collapsed;
             reinstall.Visibility = !busy && damaged ? Visibility.Visible : Visibility.Collapsed;
             retry.Content = showRetry ? "重新检查语音包" : "检查语音包";
-            retry.Visibility = !busy && (showRetry || failedEngine && UsesEnhanced())
+            retry.Visibility = !busy && (showRetry || FailedEngine() && !hasReport)
+                ? Visibility.Visible : Visibility.Collapsed;
+            verify.Visibility = !busy && (options || showRetry) && (!simple || retry.Visibility != Visibility.Visible)
                 ? Visibility.Visible : Visibility.Collapsed;
             replace.Visibility = repair.Visibility = !busy && damaged && options
                 ? Visibility.Visible : Visibility.Collapsed;
@@ -216,18 +208,24 @@ sealed partial class PanelUI
                 ? Visibility.Visible : Visibility.Collapsed;
         }
 
+        voiceChoiceRefresh = () =>
+        {
+            if (dismissed)
+                return;
+            string current = hasReport ? message.Text : InitialMessage();
+            if (message.Text != current)
+            {
+                message.Text = current;
+                if (message.IsVisible && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+                    UIElementAutomationPeer.CreatePeerForElement(message)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            }
+            UpdateActions();
+        };
+
         void UpdateSelection()
         {
             if (dismissed)
                 return;
-            bool enhanced = UsesEnhanced();
-            retention.IsEnabled = enhanced && speech.IsEnabled;
-            retention.Visibility = enhanced ? Visibility.Visible : Visibility.Collapsed;
-            if (retentionLabel != null)
-                retentionLabel.Visibility = retention.Visibility;
-            if (!hasReport)
-                message.Text = InitialMessage();
-            UpdateActions();
             RefreshVoiceWarmth();
         }
 
@@ -252,7 +250,6 @@ sealed partial class PanelUI
             canInstall = result.Status == VoicePack.State.Missing;
             damaged = result.Status == VoicePack.State.Damaged;
             showRetry = result.Status is VoicePack.State.Busy or VoicePack.State.Unsafe or VoicePack.State.Unavailable;
-            failedEngine = false;
             if (!showRetry)
                 packAvailable = result.Status == VoicePack.State.Verified;
             if (damaged && manage != null)
@@ -262,7 +259,8 @@ sealed partial class PanelUI
                 Report(result.Status switch
                 {
                     VoicePack.State.Missing => simple ? "未安装增强语音包。" : "未找到增强语音包。可以在线安装或离线导入。",
-                    VoicePack.State.Verified => simple ? "增强语音包已核验，可用中英听写。" :
+                    VoicePack.State.Verified => simple ? FailedEngine()
+                        ? "语音包完整。增强语音暂时无法启动，可以重试听写。" : "增强语音包完整。" :
                         "SHA-256 核验通过。增强语音支持本机中英混合听写。",
                     VoicePack.State.Damaged => simple ? "增强语音包需要重新安装。重装会保留旧包备份。" :
                         result.Detail + "。可备份旧包后重装，或查看手动修复说明。",
@@ -289,10 +287,11 @@ sealed partial class PanelUI
         {
             dismissed = true;
             sheetJob?.Cancel();
-            if (voiceModelLine == modelLine)
+            if (voiceModelLine == message && voiceLanguageChoice == speech)
             {
                 voiceModelLine = null;
                 voiceLanguageChoice = null;
+                voiceChoiceRefresh = null;
             }
             previous?.Invoke();
         };
@@ -318,16 +317,16 @@ sealed partial class PanelUI
                 installingVoice = true;
             var active = sheetJob = voiceInstallJob = new CancellationTokenSource();
             bool moveFocus = command.IsKeyboardFocusWithin;
-            cancel.Content = "取消核验";
+            cancel.Content = simple ? "取消检查" : "取消核验";
             UpdateActions();
-            B("Accept").IsEnabled = speech.IsEnabled = retention.IsEnabled = false;
+            B("Accept").IsEnabled = speech.IsEnabled = false;
             if (moveFocus)
                 cancel.Focus();
             string destination = VoicePack.DirectoryPath;
             bool sourceStarted = false;
             try
             {
-                Report(simple && !verifyOnly ? "正在检查本机语音包…" : "正在核验本机语音包 SHA-256…");
+                Report(simple ? "正在检查本机语音包…" : "正在核验本机语音包 SHA-256…");
                 var inspection = await VoicePack.InspectAsync(destination, active.Token);
                 active.Token.ThrowIfCancellationRequested();
                 var required = repairExisting ? VoicePack.State.Damaged : VoicePack.State.Missing;
@@ -419,13 +418,15 @@ sealed partial class PanelUI
                 else
                     backupPath = await VoiceSources.RepairAsync(files, plan, progress, active.Token);
                 ShowInspection(new VoicePack.Inspection(VoicePack.State.Verified), false);
-                if (!simple || !Automatic() || windowsChinese)
+                if (!simple || !Automatic())
                     speech.SelectedItem = StreamingVoice.Language;
+                voicePackAvailable = true;
                 string installedMessage = plan == null ? "增强语音已安装" : "增强语音已重新安装，原包已备份";
                 bool alreadyEnabled = prefs.Voice == StreamingVoice.Language ||
-                    string.IsNullOrWhiteSpace(prefs.Voice) && Automatic();
+                    string.IsNullOrWhiteSpace(prefs.Voice) && Automatic() && !windowsChinese;
                 Report(installedMessage + (simple
-                    ? alreadyEnabled ? "。可以开始中英听写。" : "。保存设置后可用中英听写。"
+                    ? alreadyEnabled ? "。可以开始中英听写。" : Automatic()
+                        ? "。选择本机增强后保存即可使用。" : "。保存设置后可用中英听写。"
                     : "，SHA-256 核验通过。保存设置即可启用中英混合听写。"), true);
                 if (backupPath != null)
                     ShowPaths(recovery, backupPath);
@@ -504,6 +505,8 @@ sealed partial class PanelUI
                 {
                     B("Accept").IsEnabled = speech.IsEnabled = true;
                     UpdateActions();
+                    if (sourceStarted && voicePackCheck != null)
+                        PrepareVoice();
                     if (restoreFocus)
                         (command.IsVisible ? (Control)command : (Control)advanced ?? manage).Focus();
                 }
@@ -517,24 +520,28 @@ sealed partial class PanelUI
         local.Click += async (sender, args) => await Run(local, false);
         reinstall.Click += async (sender, args) => await Run(reinstall, false, true, true);
         replace.Click += async (sender, args) => await Run(replace, false, false, true);
-        return edited => edited.VoiceWarmSeconds = VoiceRetention[retention.SelectedIndex];
+        // The classic settings sheet still expects an apply callback. Its caller saves the language.
+        return _ => { };
     }
 
     private bool VoiceSurfaceOpen => (W.IsVisible && W.WindowState != WindowState.Minimized) || companion?.IsVisible == true;
+    private bool EnhancedVoiceSelected => prefs.Voice == StreamingVoice.Language ||
+        string.IsNullOrWhiteSpace(prefs.Voice) && voicePackAvailable == true && voiceHasWindowsChinese == false;
 
     private static void ReleaseHiddenVoice()
     {
-        if (!desks.Any(panel => panel.KeepsVoiceRunning ||
-            panel.voicePackCheck != null && panel.VoiceSurfaceOpen))
-            StreamingVoice.Release();
+        StreamingVoice.SetAutomaticWarmth(
+            !Muted && desks.Any(panel => panel.voicePackCheck != null && panel.room == null && panel.VoiceSurfaceOpen &&
+                panel.EnhancedVoiceSelected && panel.voicePackAvailable != false),
+            !Muted && desks.Any(panel => panel.KeepsVoiceRunning));
     }
 
-    private void InstallVoiceWarmth(Func<bool> packPresent = null)
+    private void InstallVoiceWarmth(Func<bool> packPresent = null, Func<bool> windowsChinese = null)
     {
         if (voicePackCheck != null || mcp || (practiceOnly && packPresent == null))
             return;
         voicePackCheck = packPresent ?? (() => VoicePack.Present);
-        StreamingVoice.SetRetention(prefs.VoiceWarmSeconds);
+        voiceWindowsChineseCheck = windowsChinese ?? (() => PilotVoice.Languages().Any(PilotVoice.IsChineseLanguage));
         bool open = VoiceSurfaceOpen;
         var dispatcher = W.Dispatcher;
         void ModelChanged()
@@ -553,14 +560,18 @@ sealed partial class PanelUI
             open = VoiceSurfaceOpen;
             if (open)
             {
+                voicePackAvailable = voiceHasWindowsChinese = null;
                 RefreshVoiceWarmth();
                 PrepareVoice();
                 return;
             }
             voiceInstallJob?.Cancel();
-            CancelVoice();
-            InterruptTalk(VoiceFlowEnd.Cancelled);
-            _ = speaker.StopAsync();
+            if (!KeepsVoiceRunning)
+            {
+                CancelVoice();
+                InterruptTalk(VoiceFlowEnd.Cancelled);
+                _ = speaker.StopAsync();
+            }
             ReleaseHiddenVoice();
         }
         StreamingVoice.ModelStateChanged += ModelChanged;
@@ -573,7 +584,16 @@ sealed partial class PanelUI
             voiceInstallJob?.Cancel();
             ReleaseHiddenVoice();
         };
+        ReleaseHiddenVoice();
         RefreshVoiceWarmth();
+    }
+
+    // Call on the UI thread after tray and conversation mute/resume state changes.
+    private static void RefreshVoiceInputAvailability()
+    {
+        ReleaseHiddenVoice();
+        foreach (var panel in desks.Where(panel => panel.voicePackCheck != null && panel.VoiceSurfaceOpen))
+            panel.RefreshVoiceWarmth();
     }
 
     private void ApplyVoicePreferences(Preferences updated)
@@ -581,9 +601,6 @@ sealed partial class PanelUI
         if (voicePackCheck == null)
             return;
         var panels = desks.Where(panel => panel.voicePackCheck != null).ToArray();
-        if (panels.Any(panel => panel.prefs.Voice != updated.Voice))
-            StreamingVoice.Release();
-        StreamingVoice.SetRetention(updated.VoiceWarmSeconds);
         foreach (var panel in panels)
         {
             if (panel.prefs.Voice != updated.Voice)
@@ -592,10 +609,12 @@ sealed partial class PanelUI
                 panel.InterruptTalk(VoiceFlowEnd.SessionChanged);
             }
             panel.prefs.Voice = updated.Voice;
-            panel.prefs.VoiceWarmSeconds = updated.VoiceWarmSeconds;
             panel.prefs.ListeningBudget = updated.ListeningBudget;
+            panel.prefs.LocalSpeechOnly = updated.LocalSpeechOnly;
+            panel.SpeakFace();
             panel.RefreshVoiceWarmth();
         }
+        ReleaseHiddenVoice();
     }
 
     // 输入槽先由发起窗口占用。等待每个窗口的播放管道关闭后再开启收音。
@@ -603,53 +622,62 @@ sealed partial class PanelUI
 
     private static string VoiceWarmthText(VoiceModelState state) => state switch
     {
-        VoiceModelState.Warming => "增强语音正在预热",
+        VoiceModelState.Warming => "正在加载增强语音",
         VoiceModelState.Ready => "增强语音已就绪",
         VoiceModelState.Installing => "正在更新增强语音包",
         VoiceModelState.Failed => "增强语音加载失败，可重试或切换听写语言",
-        _ => "增强语音会在开始听写时加载"
+        _ => "开始听写时加载增强语音"
     };
 
     private void RefreshVoiceWarmth()
     {
         var state = StreamingVoice.ModelState;
-        bool enhanced = prefs.Voice == StreamingVoice.Language;
-        if (voiceModelLine != null)
-        {
-            voiceModelLine.Text = enhanced ? VoiceWarmthText(state) : "保存后应用所选听写语言。";
-            voiceModelLine.Visibility = enhanced || Equals(voiceLanguageChoice.SelectedItem, StreamingVoice.Language)
-                ? Visibility.Visible : Visibility.Collapsed;
-        }
+        bool enhanced = EnhancedVoiceSelected;
+        string status = Muted ? "麦克风已静音" : enhanced ? voicePackAvailable == false
+            ? "增强语音包不可用，可在设置中安装" : VoiceWarmthText(state) : "";
+        voiceChoiceRefresh?.Invoke();
         if (voice == null)
         {
             var mic = B("Mic");
             string label = !enhanced ? "说话  F8" : state switch
             {
-                VoiceModelState.Warming => "预热中  F8",
+                VoiceModelState.Warming => "加载中  F8",
                 VoiceModelState.Ready => "听写就绪  F8",
                 _ => "听写  F8"
             };
             if (ConsumerMode) T("MicLabel").Text = IsDictating ? label : "听写";
             else mic.Content = label;
-            string help = ConsumerMode ? "单击只听写。按住 F8 说话，松开开始，Esc 取消。" : "单击说一句，或按住 F8 连续说话。松开转写，Esc 取消。";
-            mic.ToolTip = enhanced ? VoiceWarmthText(state) + "。\n" + help : help + " 可在设置中安装中英增强语音。";
-            AutomationProperties.SetItemStatus(mic, enhanced ? VoiceWarmthText(state) : "");
+            string help = ConsumerMode ? "点一下听写。按住 F8 说一句，松开提交。Esc 取消。" : "点一下说一句。按住 F8 说话，松开转写。Esc 取消。";
+            mic.ToolTip = status.Length == 0 ? help : status + "。\n" + help;
+            AutomationProperties.SetItemStatus(mic, status);
         }
         if (talkMic != null && liveCancel == null)
-            talkMic.ToolTip = enhanced ? VoiceWarmthText(state) : null;
+            talkMic.ToolTip = status.Length != 0 ? status : null;
     }
 
     private async void PrepareVoice()
     {
         InstallVoiceWarmth();
-        if (voicePackCheck == null || !VoiceSurfaceOpen || Muted || installingVoice || recording != null ||
-            prefs.VoiceWarmSeconds == 0 || prefs.Voice != StreamingVoice.Language)
+        if (voicePackCheck == null)
             return;
-        var state = StreamingVoice.ModelState;
-        if (state == VoiceModelState.Ready || state == VoiceModelState.Warming || !voicePackCheck())
+        if (!VoiceSurfaceOpen || Muted || installingVoice || recording != null)
+        {
+            ReleaseHiddenVoice();
             return;
+        }
         try
         {
+            if (string.IsNullOrWhiteSpace(prefs.Voice) && !voiceHasWindowsChinese.HasValue)
+                voiceHasWindowsChinese = voiceWindowsChineseCheck();
+            if ((prefs.Voice == StreamingVoice.Language ||
+                string.IsNullOrWhiteSpace(prefs.Voice) && voiceHasWindowsChinese == false) && !voicePackAvailable.HasValue)
+                voicePackAvailable = voicePackCheck();
+            ReleaseHiddenVoice();
+            RefreshVoiceWarmth();
+            var state = StreamingVoice.ModelState;
+            if (!EnhancedVoiceSelected || voicePackAvailable != true || state == VoiceModelState.Ready ||
+                state == VoiceModelState.Warming || state == VoiceModelState.Failed)
+                return;
             await StreamingVoice.WarmAsync();
         }
         catch (OperationCanceledException) { }

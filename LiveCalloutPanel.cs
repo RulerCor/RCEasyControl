@@ -15,7 +15,8 @@ sealed partial class PanelUI
     void BuildLiveCallout(Panel parent, Func<string, string, Action, Button> create)
     {
         liveCalloutLink = create("ShowLiveCallout", "指给我看", () => _ = ShowLiveCallout());
-        liveCalloutLink.ToolTip = "收到控件建议后，可在本机重新核对并标出位置。";
+        liveCalloutLink.ToolTip = "在选定窗口标出建议位置，由你自行操作。";
+        System.Windows.Automation.AutomationProperties.SetHelpText(liveCalloutLink, "在本机重新查找并标出建议位置。");
         liveCalloutLink.IsEnabled = false;
         parent.Children.Add(liveCalloutLink);
     }
@@ -78,7 +79,7 @@ sealed partial class PanelUI
         var life = liveCalloutLife = CancellationTokenSource.CreateLinkedTokenSource(liveCancel.Token);
         var ct = life.Token;
         locatingLiveCallout = true;
-        Status("正在本机重新读取建议控件。");
+        Status("正在窗口中查找建议位置。");
         try
         {
             var result = await channel.ReadCalloutAsync(expected, ct);

@@ -10,6 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Controls.Primitives;
+using System.Windows.Markup;
 
 sealed partial class PanelUI
 {
@@ -37,14 +38,127 @@ sealed partial class PanelUI
     bool CanvasReady => !working && !mcp && !InSheet && !selecting && voiceCancel == null && flow == null && liveCancel == null;
     bool FullPicture => displayed?.View.image != null && Is("Picture") && displayed.View.crop == Int32Rect.Empty &&
         picker.SelectedItem == displayed.View.target && displayed.View.token != null;
+    ResourceDictionary canvasMenuTheme;
+
+    static ResourceDictionary LoadCanvasMenuTheme() => (ResourceDictionary)XamlReader.Parse("""
+        <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+          <Style x:Key="CanvasMenuFrame" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource Surface}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="2"/>
+            <Setter Property="Padding" Value="5"/>
+          </Style>
+          <Style TargetType="ContextMenu">
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="ContextMenu">
+                  <Border Style="{StaticResource CanvasMenuFrame}">
+                    <ScrollViewer Focusable="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                      <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                    </ScrollViewer>
+                  </Border>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+          <Style TargetType="MenuItem">
+            <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+            <Setter Property="Padding" Value="7,6,9,6"/>
+            <Setter Property="MinHeight" Value="34"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="MenuItem">
+                  <Grid>
+                    <Border x:Name="Row" Padding="{TemplateBinding Padding}" Background="Transparent"
+                            BorderBrush="Transparent" BorderThickness="1" CornerRadius="2">
+                      <Grid>
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="24"/>
+                          <ColumnDefinition Width="*"/>
+                          <ColumnDefinition Width="16"/>
+                        </Grid.ColumnDefinitions>
+                        <Path x:Name="Check" Data="M 0,5 L 4,9 L 12,1" Stroke="{DynamicResource Signal}" StrokeThickness="2"
+                              VerticalAlignment="Center" Visibility="Collapsed"/>
+                        <Path x:Name="Unavailable" Data="M 1,3 L 9,3" Stroke="{DynamicResource Secondary}" StrokeThickness="2"
+                              VerticalAlignment="Center" Visibility="Collapsed"/>
+                        <ContentPresenter Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
+                        <Path x:Name="Arrow" Grid.Column="2" Data="M 3,0 L 8,5 L 3,10" Stroke="{TemplateBinding Foreground}"
+                              StrokeThickness="1.6" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed"/>
+                      </Grid>
+                    </Border>
+                    <Border x:Name="KeyFocus" IsHitTestVisible="False" BorderThickness="2"
+                            BorderBrush="{DynamicResource Focus}" Visibility="Collapsed"/>
+                    <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Right" Focusable="False"
+                           IsOpen="{TemplateBinding IsSubmenuOpen}" PlacementTarget="{Binding ElementName=Row}">
+                      <Border Style="{StaticResource CanvasMenuFrame}">
+                        <ScrollViewer Focusable="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                          <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                        </ScrollViewer>
+                      </Border>
+                    </Popup>
+                  </Grid>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsChecked" Value="True">
+                      <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
+                    </Trigger>
+                    <Trigger Property="Role" Value="SubmenuHeader">
+                      <Setter TargetName="Arrow" Property="Visibility" Value="Visible"/>
+                    </Trigger>
+                    <Trigger Property="IsHighlighted" Value="True">
+                      <Setter TargetName="Row" Property="Background" Value="{DynamicResource Tint}"/>
+                      <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource Signal}"/>
+                    </Trigger>
+                    <Trigger Property="IsKeyboardFocused" Value="True">
+                      <Setter TargetName="KeyFocus" Property="Visibility" Value="Visible"/>
+                    </Trigger>
+                    <Trigger Property="IsEnabled" Value="False">
+                      <Setter Property="Foreground" Value="{DynamicResource Secondary}"/>
+                      <Setter TargetName="Check" Property="Visibility" Value="Collapsed"/>
+                      <Setter TargetName="Unavailable" Property="Visibility" Value="Visible"/>
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+          <Style TargetType="Separator">
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="Separator">
+                  <Border Height="1" Margin="9,5" Background="{DynamicResource Line}"/>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+        </ResourceDictionary>
+        """);
+
+    ContextMenu CanvasMenu(FrameworkElement anchor, PlacementMode placement)
+    {
+        var menu = new ContextMenu
+        {
+            PlacementTarget = anchor, Placement = placement, FontSize = 16, FontFamily = W.FontFamily,
+            MaxHeight = Math.Max(1, SystemParameters.WorkArea.Height - 16),
+            UseLayoutRounding = true
+        };
+        // Popup visuals live outside of the window's visual tree.
+        menu.Resources.MergedDictionaries.Add(W.Resources);
+        menu.Resources.MergedDictionaries.Add(canvasMenuTheme ??= LoadCanvasMenuTheme());
+        return menu;
+    }
+
     void SurfaceTools()
     {
         if (!CanvasReady)
             return;
-        var menu = new ContextMenu { PlacementTarget = B("Actions"), Placement = preview.IsMouseOver ? PlacementMode.MousePoint : PlacementMode.Bottom, FontSize = 15 };
+        var menu = CanvasMenu(B("Actions"), preview.IsMouseOver ? PlacementMode.MousePoint : PlacementMode.Bottom);
         void Add(string title, Action action, bool enabled = true)
         {
-            var opt = new MenuItem { Header = title, IsEnabled = enabled, Padding = new Thickness(8, 5, 16, 5) };
+            var opt = new MenuItem { Header = title, IsEnabled = enabled };
             opt.Click += (s, e) => { if (CanvasReady) action(); };
             menu.Items.Add(opt);
         }
@@ -282,16 +396,15 @@ sealed partial class PanelUI
         if (displayed.Difference?.Changed == true && marker == null && word == null && point == null)
         {
             var change = displayed.Difference.Bounds;
-            Paint(new Ink { Tool = BrushTool.Box, Points = new[] { new Point(change.X, change.Y), new Point(change.X + change.Width - 1, change.Y + change.Height - 1) } });
+            Paint(new Ink { Tool = BrushTool.Box, Points = new[] { new Point(change.X, change.Y), new Point(change.X + change.Width - 1, change.Y + change.Height - 1) } }, "Success");
         }
         foreach (var ink in strokes)
             TrackInkDelete(ink, Paint(ink), fit);
         if (drawingOn != null && path.Count > 0)
             Paint(new Ink { Tool = tool, Points = path.ToArray() });
-        Rect Paint(Ink ink)
+        Rect Paint(Ink ink, string color = "Signal")
         {
             var pts = ink.Points.Select(p => new Point(fit.X + (p.X + .5) * fit.Width / img.PixelWidth, fit.Y + (p.Y + .5) * fit.Height / img.PixelHeight)).ToArray();
-            var mark = ColorOf("Signal");
             Point a = pts[0], b = pts.Last();
             void Place(UIElement el, double x, double y)
             {
@@ -304,13 +417,30 @@ sealed partial class PanelUI
                 var label = new TextBlock
                 {
                     Text = ink.Caption,
-                    Padding = new Thickness(8, 5, 8, 5),
-                    FontWeight = FontWeights.Bold,
-                    MaxWidth = Math.Max(1, fit.Width),
+                    FontSize = 16,
+                    FontWeight = FontWeights.SemiBold,
                     TextWrapping = TextWrapping.Wrap,
-                    Background = prefs.CaptionTone == 1 ? Brushes.White : prefs.CaptionTone == 2 ? Brushes.Black : prefs.CaptionTone == 3 ? Brushes.MidnightBlue : ColorOf("Ink"),
-                    Foreground = prefs.CaptionTone == 1 ? Brushes.Black : prefs.CaptionTone == 2 ? Brushes.Yellow : Brushes.White
+                    Padding = new Thickness(12, 6, 10, 6), MaxWidth = fit.Width
                 };
+                switch (prefs.CaptionTone)
+                {
+                    case 1:
+                        label.Background = Brushes.White;
+                        label.Foreground = Brushes.Black;
+                        break;
+                    case 2:
+                        label.Background = Brushes.Black;
+                        label.Foreground = Brushes.Yellow;
+                        break;
+                    case 3:
+                        label.Background = Brushes.MidnightBlue;
+                        label.Foreground = Brushes.White;
+                        break;
+                    default:
+                        label.SetResourceReference(TextBlock.BackgroundProperty, "Paper");
+                        label.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+                        break;
+                }
                 label.Measure(new Size(fit.Width, fit.Height));
                 var bounds = new Rect(new Point(Math.Max(fit.Left, Math.Min(a.X, fit.Right - label.DesiredSize.Width)),
                     Math.Max(fit.Top, Math.Min(a.Y, fit.Bottom - label.DesiredSize.Height))), label.DesiredSize);
@@ -319,12 +449,15 @@ sealed partial class PanelUI
             }
             if (pts.Length < 2 || ink.Tool == BrushTool.Pointer)
             {
-                Place(new Ellipse { Width = 24, Height = 24, Stroke = mark, StrokeThickness = 3 }, a.X - 12, a.Y - 12);
+                var pointer = new Ellipse { Width = 24, Height = 24, StrokeThickness = 3 };
+                MarkStroke(pointer, color);
+                Place(pointer, a.X - 12, a.Y - 12);
                 return new Rect(a.X - 12, a.Y - 12, 24, 24);
             }
             if (ink.Tool == BrushTool.Arrow || ink.Tool == BrushTool.Pen)
             {
-                var line = new Polyline { Points = new PointCollection(pts), Stroke = mark, StrokeThickness = 3, StrokeLineJoin = PenLineJoin.Round };
+                var line = new Polyline { Points = new PointCollection(pts), StrokeThickness = 3, StrokeLineJoin = PenLineJoin.Round };
+                MarkStroke(line, color);
                 overlay.Children.Add(line);
                 var bounds = new Rect(a, b);
                 foreach (var p in pts)
@@ -336,7 +469,9 @@ sealed partial class PanelUI
                     var n = new Vector(-v.Y, v.X);
                     var left = b - v * 15 + n * 6;
                     var right = b - v * 15 - n * 6;
-                    overlay.Children.Add(new Polygon { Fill = mark, Points = new PointCollection { b, left, right } });
+                    var arrow = new Polygon { Points = new PointCollection { b, left, right } };
+                    MarkStroke(arrow, color, filled: true);
+                    overlay.Children.Add(arrow);
                     bounds.Union(left);
                     bounds.Union(right);
                 }
@@ -346,7 +481,9 @@ sealed partial class PanelUI
             var box = new Rect(a, b);
             box.Width = Math.Max(3, box.Width);
             box.Height = Math.Max(3, box.Height);
-            Place(new Rectangle { Width = box.Width, Height = box.Height, Stroke = mark, StrokeThickness = 2.5 }, box.Left, box.Top);
+            var outline = new Rectangle { Width = box.Width, Height = box.Height, StrokeThickness = 2.5 };
+            MarkStroke(outline, color);
+            Place(outline, box.Left, box.Top);
             return box;
         }
     }

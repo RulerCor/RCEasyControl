@@ -645,7 +645,7 @@ static class PilotPointer
         return new IntPtr(((point.Y & 0xFFFF) << 16) | (point.X & 0xFFFF));
     }
 
-    static void CheckProcess(Target target)
+    internal static void CheckProcess(Target target)
     {
         int session, ownSession;
         int own;
@@ -691,7 +691,7 @@ static class PilotPointer
         return result;
     }
 
-    static void CheckDesktop()
+    internal static void CheckDesktop()
     {
         IntPtr desktop = OpenInputDesktop(0, false, 0x0001);
         Require(desktop != IntPtr.Zero, "无法验证当前输入桌面，操作已停止。");

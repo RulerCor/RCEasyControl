@@ -17,17 +17,63 @@ sealed partial class PanelUI
         internal ModelOptions Model;
         internal int Scope;
         internal bool Muted, Starting, Listening, Automatic, Clarifying;
-        internal Target RequestedFocus;
+        internal bool Listened, TriedBackup, LimitNotified;
+        internal int Restarts;
+        internal long LastReady;
+        internal string BackupLanguage;
+        internal Target RequestedFocus, EarlyFocus, Hint;
+        internal string HintName = "", Hypothesis = "";
+        internal Task<Target[]> EarlyCandidates;
+        internal SpeechIntake Intake;
+        int speechBlock;
+        internal bool NewSpeech => Volatile.Read(ref speechBlock) != 0;
+        // A shell query can still be resolving an icon or launcher when the
+        // microphone detects new speech. Cover every window sharing this room.
+        readonly HashSet<CancellationTokenSource> surfaces = new HashSet<CancellationTokenSource>();
+        internal void TrackSurface(CancellationTokenSource pending)
+        {
+            lock (surfaces) surfaces.Add(pending);
+            if (Holding) pending.Cancel();
+        }
+        internal void ForgetSurface(CancellationTokenSource pending)
+        {
+            lock (surfaces) surfaces.Remove(pending);
+        }
+        internal void BlockSpeech(int id)
+        {
+            Interlocked.Exchange(ref speechBlock, id);
+            Hold();
+            CancellationTokenSource[] pending;
+            lock (surfaces)
+            {
+                if (surfaces.Count == 0) return;
+                pending = surfaces.ToArray();
+            }
+            // Callbacks can dispose a completed request. Never run them under the lock.
+            foreach (var item in pending)
+                try { item.Cancel(); }
+                catch (ObjectDisposedException) { }
+        }
+        internal void EndSpeech(int id) => Interlocked.CompareExchange(ref speechBlock, 0, id);
+        internal void ResetSpeech()
+        {
+            Interlocked.Exchange(ref speechBlock, 0);
+            EarlyFocus = Hint = null;
+            EarlyCandidates = null;
+            Hypothesis = HintName = "";
+        }
         internal volatile bool Locked, Online;
         TaskCompletionSource<bool> direction;
-        internal bool Holding => Volatile.Read(ref direction) != null;
+        internal bool Holding => NewSpeech || Volatile.Read(ref direction) != null;
         internal void Hold()
         {
-            if (!Holding) Volatile.Write(ref direction,
-                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously));
+            if (Volatile.Read(ref direction) == null)
+                Interlocked.CompareExchange(ref direction,
+                    new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously), null);
         }
         internal void Release(bool proceed)
         {
+            if (proceed && NewSpeech) return;
             Interlocked.Exchange(ref direction, null)?.TrySetResult(proceed);
         }
         internal async Task WaitForDirection(CancellationToken token)
@@ -208,7 +254,7 @@ sealed partial class PanelUI
         B("HandsFree").SetResourceReference(Control.ForegroundProperty, active ? "Error" : "Link");
         B("HandsFree").SetResourceReference(Control.BackgroundProperty, "Muted");
         B("HandsFree").IsEnabled = active || !working;
-        AutomationProperties.SetName(B("HandsFree"), active ? "结束持续对话" : "开始持续对话");
+        SpeakFace();
         foreach (string key in new[] { "ModelChoice","Companion","Mic","Settings","Quick","MiniQuick","More","Connect","Read","Library","TargetDrag","Route" })
             B(key).IsEnabled = !active && !working && !InSheet;
         B("Parallel").IsEnabled = !InSheet;
@@ -220,13 +266,18 @@ sealed partial class PanelUI
     {
         if (room != r || r == null || !r.Online) return;
         if (r.Muted && !working && !review) state = "已静音";
+        if (r.LimitNotified && r.AtLimit && working && !review && state != "已停止操作")
+        {
+            state = "已到请求上限";
+            detail = "正在完成最后一轮。";
+        }
         r.State = state;
         r.Detail = detail ?? "";
         try
         {
             bool interruptible = r.Tail.Length > 0 && (r.Deciding != null || state == "还在听");
             r.Bar.Update(state, (prefs.PrivateBubbles || prefs.HideBubbles) && !review && !r.Starting && r.Detail.Length > 0 ?
-                (working ? "正在处理任务" : "打开主面板查看详情") : r.Detail, r.Muted || !r.Listening, working, review, interruptible);
+                (working ? "正在处理任务" : "打开主面板查看详情") : r.Detail, r.Muted || !r.Listening, working || MoreWork, review, interruptible);
         }
         catch { Stop("浮窗显示异常，已停止对话。"); }
     }
@@ -257,6 +308,7 @@ sealed partial class PanelUI
         }
         r.Bar?.Usage((now - r.StartedAt) / 1000, Volatile.Read(ref r.RequestsStarted), r.Limit);
         if (Muted && !r.Muted) MuteRoom(r);
+        if (r.Listening && !r.Muted) r.Intake?.Poll();
         if (r.Microphone != null && !r.Muted && r.Listening)
         {
             var level = r.Microphone.Meter.TakePeak();
@@ -265,7 +317,7 @@ sealed partial class PanelUI
             catch { Stop("浮窗显示异常，持续对话已结束。"); return; }
             if (!working && !InSheet && motion) pulse?.Level(level);
         }
-        if (r.Tail.Length > 0 && r.Deciding == null && now - r.LastSegment > 9000)
+        if (!r.NewSpeech && r.Tail.Length > 0 && r.Deciding == null && now - r.LastSegment > 9000)
         {
             r.Tail = "";
             if (r.Holding && working && handsFreeTurn) current?.Cancel();
@@ -273,7 +325,41 @@ sealed partial class PanelUI
             RoomMessage(r,"正在听","刚才没听完整，可以重新说。");
         }
     }
-    async Task ResumeRoom(VoiceRoom r)
+    static readonly int[] ReopenDelay = { 240, 850, 2200 };
+
+    async Task<bool> RecoverInput(VoiceRoom r)
+    {
+        if (!RoomMatches(r) || r.Muted || Muted) return false;
+        long now = stopwatch.ElapsedMilliseconds;
+        if (r.Listening && now - r.LastReady >= 30000) r.Restarts = 0;
+        if (!r.TriedBackup && (!r.Listened || r.Restarts >= 1) &&
+            OpenRoomInput == (Func<string, PilotVoice.IContinuousRecognitionSession>)PilotVoice.OpenContinuous)
+        {
+            r.TriedBackup = true;
+            r.BackupLanguage = PilotVoice.BackupLanguage(prefs.Voice);
+        }
+        if (!r.Listened && r.BackupLanguage == null || r.Restarts >= ReopenDelay.Length) return false;
+
+        // Stop taking instructions from the old device before opening the next
+        // one. An interrupted task never resumes on the strength of stale audio.
+        if (working && handsFreeTurn) current?.Cancel();
+        CancelHearing(r);
+        int generation = r.Generation;
+        int wait = ReopenDelay[r.Restarts++];
+        TraceBook.Mark(TraceEvent.VoiceRetry, r.Restarts);
+        r.Muted = false;
+        r.Starting = true;
+        r.Bar?.AudioRoute("正在恢复收音", false);
+        RoomMessage(r, "正在恢复收音", "可以继续打字。");
+        await Task.Delay(wait);
+        if (generation != r.Generation || !RoomMatches(r) || r.Muted) return true;
+        r.Starting = false;
+        if (Muted) { MuteRoom(r); return true; }
+        _ = ResumeRoom(r, retry: true);
+        return true;
+    }
+
+    async Task ResumeRoom(VoiceRoom r, bool retry = false)
     {
         if (!RoomMatches(r) || r.Starting || r.Microphone != null) return;
         if (Muted || recording != null && recording != this)
@@ -283,39 +369,59 @@ sealed partial class PanelUI
             return;
         }
         recording = this;
+        if (!retry)
+        {
+            r.Restarts = 0;
+            r.TriedBackup = false;
+            r.BackupLanguage = null;
+        }
         r.Starting = true;
         r.Muted = false;
+        RefreshVoiceInputAvailability();
         var sequence = ++r.Generation;
         bool Current() => RoomMatches(r) && sequence == r.Generation && !r.Muted && !Muted;
         void Report(Action action)
         {
             if (!W.Dispatcher.HasShutdownStarted)
-                W.Dispatcher.BeginInvoke((Action)(() => { if (Current()) action(); }), DispatcherPriority.Normal);
+                W.Dispatcher.BeginInvoke((Action)(() => { if (Current()) action(); }), DispatcherPriority.Send);
         }
         try
         {
+            TraceBook.Mark(TraceEvent.VoiceStart, r.BackupLanguage == null ? 1 : 2);
+            r.Bar.AudioRoute("语音已暂停", false);
             RoomMessage(r,"准备收音","正在启动本机语音识别。");
             await r.Releasing;
             if (!Current()) return;
             await QuietForInputAsync();
             if (!Current()) return;
-            var microphone = r.Microphone = new OpenListening(prefs.Voice, OpenRoomInput, () => Report(() =>
+            var intake = r.Intake = MakeIntake(r, sequence);
+            var microphone = r.Microphone = new OpenListening(r.BackupLanguage ?? prefs.Voice, OpenRoomInput, () => Report(() =>
             {
-                r.Listening = true;
+                TraceBook.Mark(TraceEvent.VoiceReady);
+                r.Listened = r.Listening = true;
+                r.LastReady = stopwatch.ElapsedMilliseconds;
                 r.Starting = false;
+                r.Bar.AudioRoute("本机转写", false);
+                intake.Warm();
                 Status("持续对话已开启。说“结束对话”或连按两次 Esc 退出。");
                 if (!working) SetMoment(Pulse.Stage.Listening, "持续对话已开启。可以随时说话。");
                 RoomMessage(r,"正在听","");
                 if (!practiceOnly && W.IsActive && !working && !InSheet && !r.Muted && W.IsVisible)
                     W.WindowState = WindowState.Minimized;
-            }), text => Report(() => HandleRoomPhrase(r,text)));
+            }), intake.Recognized, intake);
             await microphone.Completion;
             if (Current()) throw new InvalidOperationException();
         }
-        catch
+        catch (Exception problem)
         {
-            if (!Current()) return;
+            if (Current()) TraceBook.Mark(TraceEvent.VoiceLost, failure: problem);
+            if (!Current() || await RecoverInput(r) || !Current()) return;
             MuteRoom(r);
+            if (r.Listened)
+            {
+                RoomMessage(r, "已静音", "收音中断。点麦克风重试，也可以继续打字。");
+                return;
+            }
             if (!practiceOnly && W.WindowState == WindowState.Minimized) RevealPanel();
             const string fallback = "暂时无法收音。可以继续打字，或检查麦克风和本机语音。";
             RoomMessage(r,"已静音",fallback);
@@ -325,6 +431,7 @@ sealed partial class PanelUI
                 Visible("Decline", false);
                 Line(fallback);
                 LinkRow("检查语音输入", "结束本次收音并打开语音选项", () => _ = OpenFeature("voice"), "RepairInput");
+                W.UpdateLayout();
             }
         }
     }
@@ -339,6 +446,10 @@ sealed partial class PanelUI
         ++r.Generation;
         r.Muted = true;
         r.Starting = r.Listening = false;
+        r.Intake?.Dispose();
+        r.Intake = null;
+        r.ResetSpeech();
+        r.Bar?.AudioRoute("已静音",false);
         var mic = r.Microphone;
         r.Microphone = null;
         if (mic != null) r.Releasing = ReleaseRoomInput(mic);
@@ -352,7 +463,9 @@ sealed partial class PanelUI
     void MuteRoom(VoiceRoom r)
     {
         if (room != r || r.Muted) return;
+        TraceBook.Mark(TraceEvent.VoicePaused);
         CancelHearing(r);
+        RefreshVoiceInputAvailability();
         RoomMessage(r, "已静音", "可以继续打字。点「恢复收音」继续说。");
         if (!working)
         {
@@ -364,6 +477,8 @@ sealed partial class PanelUI
     {
         var r = room;
         if (r == null) return;
+        CancelWindowTasks(r);
+        TraceBook.Mark(TraceEvent.VoiceStop);
         room = null;
         r.Online = false;
         r.Timer?.Stop();
@@ -385,21 +500,7 @@ sealed partial class PanelUI
         handsFreeTurn = false;
     }
     // Emergency controls stay local, including when the model or network has stalled.
-    static string Emergency(string words)
-    {
-        string command = words.Trim().TrimEnd('。', '！', '!', '.', '，', ',').ToLowerInvariant();
-        foreach (var prefix in new[] { "麻烦你", "麻烦", "请你", "请", "please " })
-            if (command.StartsWith(prefix, StringComparison.Ordinal)) { command = command.Substring(prefix.Length).TrimStart(); break; }
-        switch (command)
-        {
-            case "结束对话": case "关闭麦克风": case "停止收音": case "停止聆听":
-            case "stop listening": case "end session": return "end";
-            case "静音": case "暂停收音": case "mute": return "mute";
-            case "停止": case "停一下": case "别动": case "先停一下": case "停下": case "取消操作":
-            case "stop": case "stop now": return "stop";
-            default: return "";
-        }
-    }
+    static string Emergency(string words) => SpeechPriority.Control(words);
     void RoomCommand(VoiceRoom r, string command)
     {
         if (command == "end")
@@ -408,24 +509,59 @@ sealed partial class PanelUI
             return;
         }
         if (command == "mute") { MuteRoom(r); return; }
+        CancelWindowTasks();
+        r.Intake?.Interrupt();
+        r.ResetSpeech();
+        r.Bar?.Retarget(r.Target == null ? "当前应用" : IndicatorTarget(r.Target));
         ++r.Turn;
         r.Deciding?.Cancel();
         r.Deciding = null;
         r.Tail = "";
         r.Requests.Clear();
         r.Follow = null;
-        if (working && handsFreeTurn) current?.Cancel();
+        if (working)
+        {
+            current?.Cancel();
+            task?.End();
+        }
         if (!working && InSheet) Dismiss();
         r.Release(false);
         RoomMessage(r,"已停止操作",r.Muted ? "已停止操作。可以继续打字。" : "仍在听。说“结束对话”可退出。");
     }
-    bool HandleRoomPhrase(VoiceRoom r, string segment, bool typed = false)
+    string SeparateFieldEdit(VoiceRoom r, string words)
+    {
+        if (!(working && handsFreeTurn || MoreWork)) return "";
+        var name = SpeechPriority.FieldEditWindow(words);
+        if (name.Length == 0) return "";
+        var candidates = Candidates();
+        var matches = TargetResolver.Match(candidates, name);
+        if (matches.Length == 0 && name.EndsWith("窗口", StringComparison.Ordinal))
+        {
+            name = name.Substring(0, name.Length - "窗口".Length).TrimEnd('的', ' ');
+            matches = TargetResolver.Match(candidates, name);
+        }
+        if (matches.Length != 1) return "";
+        var target = matches[0];
+        bool same = working && handsFreeTurn ? SameAppWindow(r.Target, target) :
+            windowTasks.Any(job => job.Running && job.Conversation == r && SameAppWindow(job.Target, target));
+        return same ? "" : name;
+    }
+
+    bool HandleRoomPhrase(VoiceRoom r, string segment, bool typed = false, ListeningIntent liveIntent = null,
+        bool spokenCorrection = false, string separateEdit = "")
     {
         if (!RoomMatches(r) || !typed && (r.Muted || !r.Listening || Muted) || string.IsNullOrWhiteSpace(segment)) return false;
         string emergency = Emergency(segment);
         if (emergency.Length != 0) { RoomCommand(r,emergency); return true; }
+        string words = segment.Trim();
+        bool SafeRequest(string text) => text.Length <= (typed ? 8000 : 1600) &&
+            !prefs.ContainsSavedKey(text) && CompanionContext.PlainText(text, r.Model.Key);
+        // A rejected draft has not interrupted the conversation or its dispatch gate.
+        if (typed && !SafeRequest(words)) return false;
         if (r.AtLimit)
         {
+            r.LimitNotified = true;
+            TraceBook.Mark(TraceEvent.VoiceLimit, r.Limit);
             RoomMessage(r, "已到请求上限", "本轮完成后自动结束。");
             return false;
         }
@@ -440,49 +576,64 @@ sealed partial class PanelUI
             RoomMessage(r,"等你确认","请在主面板核对。语音不会代替你的确认。",true);
             return false;
         }
-        if (working && handsFreeTurn) r.Hold();
-        string words = segment.Trim();
+        if (typed)
+        {
+            separateEdit = SeparateFieldEdit(r, words);
+            r.Intake?.Interrupt();
+            r.ResetSpeech();
+        }
+        if (working && handsFreeTurn || MoreWork) r.Hold();
         long now = stopwatch.ElapsedMilliseconds;
         if (!typed && r.Tail.Length > 0 && now - r.LastSegment < 9000)
+        {
             words = r.Tail + " " + words;
+            // A fresh audio session only knows the last chunk. Judge the complete
+            // utterance once with the selected text model when joining segments.
+            liveIntent = null;
+            separateEdit = SeparateFieldEdit(r, words);
+        }
         r.LastSegment = now;
         ++r.Turn;
         r.Deciding?.Cancel();
         r.Deciding = null;
         r.Tail = "";
-        if (words.Length > (typed ? 8000 : 1600) || prefs.ContainsSavedKey(words) || !CompanionContext.PlainText(words, r.Model.Key))
+        if (!typed && !SafeRequest(words))
         {
             if (r.Holding && working) current?.Cancel();
             r.Release(false);
             RoomMessage(r,"未发送","这段话太长或含有敏感内容，请换一种说法。");
             return false;
         }
-        if (r.Automatic) r.RequestedFocus = SafeFocus();
-        if (typed && !r.Automatic)
+        if (r.Automatic) r.RequestedFocus = !typed && r.EarlyFocus != null ? r.EarlyFocus : SafeFocus();
+        r.EarlyFocus = null;
+        if (typed && !r.Automatic && separateEdit.Length == 0)
         {
             _ = RunRoomTask(r, r.Turn, words, false, false);
             return true;
         }
         r.Tail = words;
-        _ = JudgeRoom(r, r.Turn, words, typed);
+        bool correction = spokenCorrection || separateEdit.Length == 0 && SpeechPriority.Redirect(words);
+        _ = JudgeRoom(r, r.Turn, words, typed, liveIntent, correction, correction ? "" : separateEdit);
         return true;
     }
-    async Task JudgeRoom(VoiceRoom r, int turn, string words, bool typed)
+    async Task JudgeRoom(VoiceRoom r, int turn, string words, bool typed, ListeningIntent liveIntent,
+        bool correction, string separateEdit)
     {
         using var query = r.Deciding = CancellationTokenSource.CreateLinkedTokenSource(r.Lifetime.Token);
-        bool Valid() => room == r && turn == r.Turn && RoomMatches(r) && !query.IsCancellationRequested && (typed || !r.Muted && !Muted);
+        bool Valid() => room == r && !r.NewSpeech && turn == r.Turn && RoomMatches(r) && !query.IsCancellationRequested && (typed || !r.Muted && !Muted);
         try
         {
             RoomMessage(r,"听到了",words);
             // Merge closely spaced final ASR segments, never send unstable partial text.
-            if (!typed) await Task.Delay(150, query.Token);
+            if (!typed && liveIntent == null) await Task.Delay(150, query.Token);
             if (!Valid() || InSheet) return;
             var prior = r.Requests.ToList();
             if (r.ActiveText != null && r.ActiveText.Length <= 320) prior.Add(r.ActiveText);
             if (prior.Count > 3) prior.RemoveAt(0);
             r.ReserveRequest();
-            var decision = await (typed ? TextDecision : ListenDecision)(r.Model, words, prior.ToArray(), working, query.Token);
+            var decision = liveIntent ?? await (typed ? TextDecision : ListenDecision)(r.Model, words, prior.ToArray(), working, query.Token);
             if (!Valid()) return;
+            decision = DirectIntent(decision, words);
             r.Tail = "";
             r.Errors = 0;
             if (decision.Kind == "end" || decision.Kind == "stop" || decision.Kind == "mute")
@@ -491,10 +642,18 @@ sealed partial class PanelUI
                 return;
             }
             if (InSheet) { RoomMessage(r,"等你确认","请在主面板核对。",true); return; }
+            if (!typed && correction && working && handsFreeTurn &&
+                decision.Kind != "act" && decision.Kind != "guide" && decision.Kind != "follow")
+            {
+                if (r.ActiveText != null) RememberRoomText(r, r.ActiveText);
+                current?.Cancel();
+                r.Release(false);
+            }
             if (decision.Kind == "feature")
             {
                 if (working) { r.Release(true); RoomMessage(r, "正在处理", "这一步完成后再打开设置。"); return; }
                 r.Deciding = null;
+                if (decision.Text == "clear" || decision.Text == "tasks") r.Release(true);
                 await OpenFeature(decision.Text);
                 return;
             }
@@ -539,12 +698,34 @@ sealed partial class PanelUI
                 if (!Valid() || InSheet) return;
             }
             r.Deciding = null;
+            if (separateEdit.Length != 0)
+                decision = new ListeningIntent(decision.Kind == "follow" ? "act" : decision.Kind, decision.Text, separateEdit);
+            correction |= decision.Kind == "follow";
+            if (correction) CancelWindowTasks(r);
+            if (!correction && r.Automatic && decision.Kind == "act" &&
+                ParallelRequest.Split(words,out bool allInBackground) is string[] clauses)
+            {
+                r.Release(true);
+                QueueWindowTasks(clauses,r.RequestedFocus,r,background:allInBackground);
+                return;
+            }
+            bool different = working && handsFreeTurn && r.Target != null && !string.IsNullOrWhiteSpace(decision.App) &&
+                TargetResolver.Mentioned(words, decision.App) && !SameAppWindow(r.Target,
+                    TargetResolver.Match(new[] { r.Target },decision.App).FirstOrDefault());
+            if (!correction && (working && handsFreeTurn || MoreWork) &&
+                (separateEdit.Length != 0 || ParallelRequest.Also(words) || different || typed || !working))
+            {
+                r.Release(true);
+                QueueWindowTasks(new[] { words },r.RequestedFocus,r,decision);
+                return;
+            }
             await RunRoomTask(r,turn,words,decision.Kind == "guide",decision.Kind == "follow", decision.App, decision.NeedsImage);
         }
         catch (OperationCanceledException) when (!Valid()) { }
-        catch
+        catch (Exception failure)
         {
             if (!Valid()) return;
+            TraceBook.Mark(TraceEvent.TurnFailure, failure: failure);
             r.Tail = "";
             if (r.Holding && working) current?.Cancel();
             r.Release(false);
@@ -577,7 +758,7 @@ sealed partial class PanelUI
     }
     async Task RunRoomTask(VoiceRoom r, int turn, string text, bool guide, bool follow, string app = "", bool needsImage = false)
     {
-        bool Valid() => turn == r.Turn && RoomMatches(r) && !InSheet;
+        bool Valid() => turn == r.Turn && !r.NewSpeech && RoomMatches(r) && !InSheet;
         if (!Valid()) return;
         try
         {
@@ -604,8 +785,57 @@ sealed partial class PanelUI
             {
                 var focus = r.RequestedFocus;
                 var keep = (follow || FollowPoint.Parse(text) != FollowPoint.Request.None) ? r.Target : null;
-                var choice = await Task.Run(() => ResolveRequest(text, app, focus, keep));
-                if (!Valid()) return;
+                var prepared = r.Hint;
+                var literal = r.HintName;
+                r.Hint = null;
+                r.HintName = "";
+                Resolution choice;
+                using (var pending = CancellationTokenSource.CreateLinkedTokenSource(r.Lifetime.Token))
+                {
+                    r.Deciding = pending;
+                    r.TrackSurface(pending);
+                    try
+                    {
+                        if (!Valid()) return;
+                        var reply = await ApplicationAction(text, app, guide,
+                            action => RoomMessage(r,"正在处理",action), Valid, pending.Token);
+                        if (!Valid() || pending.IsCancellationRequested) return;
+                        if (reply != null)
+                        {
+                            r.Requests.Clear();
+                            r.Clarifying = false;
+                            r.Follow = null;
+                            if (reply.Sent && r.Target != null)
+                            {
+                                r.Target = null;
+                                picker.SelectedItem = null;
+                            }
+                            r.Bar?.Retarget(r.Target == null ? "当前应用" : IndicatorTarget(r.Target));
+                            Answer(reply.Title,reply.Text,false,!reply.Sent);
+                            RoomMessage(r,reply.Title,reply.Text);
+                            return;
+                        }
+                        choice = await Task.Run(() => ResolveRequest(text, app, focus, keep),pending.Token);
+                        if (Valid() && !guide && prepared == null)
+                            await RestoreNamedWindow(choice, text, Valid, pending.Token);
+                        if (!Valid() || pending.IsCancellationRequested) return;
+                    }
+                    catch (OperationCanceledException) when (pending.IsCancellationRequested || !Valid()) { return; }
+                    finally
+                    {
+                        r.ForgetSurface(pending);
+                        if (r.Deciding == pending) r.Deciding = null;
+                    }
+                }
+                if (prepared != null && choice.Match != null && literal.Length != 0 &&
+                    (choice.Name == null || TargetResolver.SameSpelling(choice.Name, literal)) &&
+                    TargetResolver.Mentioned(text, literal) && !SameAppWindow(prepared, choice.Match))
+                {
+                    r.Bar.Retarget("当前应用");
+                    RoomMessage(r, "应用已变化", "请重新说出目标窗口。");
+                    return;
+                }
+                r.Bar.Retarget(choice.Match == null ? "当前应用" : IndicatorTarget(choice.Match));
                 if (choice.Match == null)
                 {
                     r.Requests.Clear();

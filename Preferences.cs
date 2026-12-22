@@ -61,6 +61,7 @@ sealed class Preferences
     public bool Responses, Remember, ReduceMotion, SaveModel, OneReview = true;
     public int Rounds = 12;
     public int ListeningBudget;
+    public bool LocalSpeechOnly;
     internal static readonly int[] ListeningBudgets = { 0, 20, 50, 100, 200 };
     public string Directions = "", FastModel = "", Speaker = "", PanelKey = "";
     public bool QuickCompanion, HideBubbles, PrivateBubbles, DisableUpdateCheck, CheckPortable;
@@ -71,8 +72,15 @@ sealed class Preferences
     public List<Recipe> Recipes = new List<Recipe>();
     public List<string> ProxyProviders = new List<string>();
 
-    internal bool UsesSystemProxy(string endpoint) =>
-        ProxyProviders.Count != 0 && ProxyProviders.Contains(ModelCatalog.ProxyKey(endpoint));
+    // An explicit "use once" after a failed write must not mutate even the
+    // previously saved proxy choice on a later unrelated preferences save.
+    internal bool? TemporaryProxy;
+    internal bool UsesSystemProxy(string endpoint)
+    {
+        if (TemporaryProxy.HasValue && ModelCatalog.ProxyKey(endpoint) == ModelCatalog.ProxyKey(Url))
+            return TemporaryProxy.Value;
+        return ProxyProviders.Count != 0 && ProxyProviders.Contains(ModelCatalog.ProxyKey(endpoint));
+    }
 
     internal bool UsesRealtimeSystemProxy(Uri endpoint)
     {
@@ -91,6 +99,7 @@ sealed class Preferences
         string key = ModelCatalog.ProxyKey(endpoint);
         if (key.Length == 0)
             throw new InvalidOperationException("请先填写服务商的接口地址。");
+        if (TemporaryProxy.HasValue && key == ModelCatalog.ProxyKey(Url)) TemporaryProxy = null;
         if (!enabled) ProxyProviders.Remove(key);
         else if (!ProxyProviders.Contains(key)) ProxyProviders.Add(key);
     }
@@ -163,8 +172,27 @@ sealed class Preferences
             if (!list.Any(existing => existing.Same(item))) list.Add(item.Copy());
         return list;
     }
+    internal void UseOnceAfterFailure(Preferences previous, bool useSystemProxy)
+    {
+        // Keep every saved copy, including a different key for this exact model.
+        // The retry belongs to this window only. No disk access, even on a full drive.
+        var original = previous.SavedDefault();
+        OtherConnection = null;
+        if (original != null)
+        {
+            OtherConnection = new Preferences();
+            original.Apply(OtherConnection);
+        }
+        SavedModels = previous.SavedModels.Select(entry => entry.Copy()).ToList();
+        ProxyProviders = previous.ProxyProviders.ToList();
+        ConnectionId = Guid.NewGuid().ToString("N");
+        PinnedChoice = SaveModel = Remember = AskForKey = false;
+        SessionSelection = true;
+        TemporaryProxy = useSystemProxy;
+    }
     internal void RememberChoice(Preferences previous)
     {
+        TemporaryProxy = null;
         PinnedChoice = false;
         AskForKey = !Remember && !string.IsNullOrEmpty(Key);
         var incoming = SavedModel.From(this);
@@ -207,6 +235,7 @@ sealed class Preferences
     }
     internal void ClearSelection()
     {
+        TemporaryProxy = null;
         PinnedChoice = false;
         ConnectionId = Url = Key = Model = FastModel = Mode = "";
         Responses = Remember = ChooseFastModel = SaveModel = AskForKey = false;
@@ -221,6 +250,7 @@ sealed class Preferences
     internal Preferences OtherConnection;
     internal void CopyConnection(Preferences value)
     {
+        TemporaryProxy = value.TemporaryProxy;
         ConnectionId = value.ConnectionId;
         Url = value.Url;
         Key = value.Key;
@@ -259,6 +289,8 @@ sealed class Preferences
         OneReview = OneReview,
         Rounds = Rounds,
         ListeningBudget = ListeningBudget,
+        LocalSpeechOnly = LocalSpeechOnly,
+        TemporaryProxy = TemporaryProxy,
         Directions = Directions,
         FastModel = FastModel,
         ChooseFastModel = ChooseFastModel,
@@ -328,6 +360,7 @@ sealed class LocalStore
 
     public Preferences Load(out bool failed)
     {
+        using var trace = TraceBook.Begin(TraceEvent.SettingsLoad);
         failed = false;
         var p = new Preferences();
         try
@@ -350,6 +383,7 @@ sealed class LocalStore
                         p.StoreRevision = Revision(selected.Blob);
                         if (main == null)
                         {
+                            TraceBook.Mark(TraceEvent.SettingsBackup);
                             p.SaveModel = false;
                             p.SavedModels.Clear();
                         }
@@ -357,8 +391,12 @@ sealed class LocalStore
                     }
                 }
         }
-        catch (IOException) { failed = true; }
-        catch (UnauthorizedAccessException) { failed = true; }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+        {
+            TraceBook.Mark(TraceEvent.SettingsLoad, failure: ex);
+            failed = true;
+        }
+        if (failed) TraceBook.Mark(TraceEvent.SettingsFallback);
 
         if (!p.SaveModel && p.SavedModels.Count == 0)
         {
@@ -374,29 +412,55 @@ sealed class LocalStore
     {
         if (p == null)
             throw new ArgumentNullException(nameof(p));
-        var copy = p.Copy();
-        copy.RestoreStoredChoice();
-        ApplyRetention(copy);
-        byte[] blob = Encode(copy);
-        string revision = Revision(blob);
-
-        using (AcquireLock())
+        using var journal = TraceBook.Begin(TraceEvent.SettingsSave, (p.SavedModels?.Count ?? 0) + (p.SaveModel ? 1 : 0));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        TraceEvent stage = TraceEvent.CopyChoice;
+        void At(TraceEvent step)
         {
-            var main = Read(FileName, out _);
-            var newest = Read(BackupFile, out _);
-            var older = main != null && newest != null ? null : Read(OlderBackupFile, out _);
-            var current = main ?? newest ?? older;
-            if (copy.StoreRevision != (current == null ? null : Revision(current.Blob)))
-                throw new InvalidOperationException("本地设置或任务库已被其他实例更新。请重新打开应用后再保存。");
+            stage = step;
+            TraceBook.Mark(step, ms: watch.ElapsedMilliseconds);
+        }
+        try
+        {
+            At(TraceEvent.CopyChoice);
+            var copy = p.Copy();
+            copy.RestoreStoredChoice();
+            ApplyRetention(copy);
+            byte[] blob = Encode(copy, At);
+            string revision = Revision(blob);
+            using (AcquireLock(At))
+            {
+                At(TraceEvent.ReadPrimary);
+                var main = Read(FileName, out _);
+                At(TraceEvent.ReadBackups);
+                var newest = Read(BackupFile, out _);
+                var older = main != null && newest != null ? null : Read(OlderBackupFile, out _);
+                var current = main ?? newest ?? older;
+                At(TraceEvent.CompareRevision);
+                if (copy.StoreRevision != (current == null ? null : Revision(current.Blob)))
+                {
+                    stage = TraceEvent.SaveConflict;
+                    throw new InvalidOperationException("本地设置或任务库已被其他实例更新。请重新打开应用后再保存。");
+                }
 
-            // Keep the last two readable generations. A corrupt primary never becomes a backup.
-            if (main != null && newest != null)
-                UpdateBackup(OlderBackupFile, newest, true);
-            else
-                UpdateBackup(OlderBackupFile, older, false);
-            UpdateBackup(BackupFile, main ?? newest, main != null);
-            WriteAtomically(FileName, blob);
-            p.StoreRevision = revision;
+                // A corrupt primary never becomes a backup.
+                At(TraceEvent.RotateOlder);
+                if (main != null && newest != null)
+                    UpdateBackup(OlderBackupFile, newest, true);
+                else
+                    UpdateBackup(OlderBackupFile, older, false);
+                At(TraceEvent.RotateBackup);
+                UpdateBackup(BackupFile, main ?? newest, main != null);
+                WriteAtomically(FileName, blob, At);
+                p.StoreRevision = revision;
+            }
+            At(TraceEvent.Saved);
+        }
+        catch (Exception ex)
+        {
+            TraceBook.Mark(stage, failure: ex, ms: watch.ElapsedMilliseconds);
+            ex.Data[typeof(LocalStore)] = stage;
+            throw;
         }
     }
 
@@ -457,18 +521,34 @@ sealed class LocalStore
             throw new InvalidDataException("设置文件大小超出范围。任务库最多占用 1 MiB。");
     }
 
-    static byte[] Encode(Preferences p)
+    static byte[] Encode(Preferences p, Action<TraceEvent> step = null)
     {
+        step?.Invoke(TraceEvent.Validate);
         Validate(p);
+        step?.Invoke(TraceEvent.Encode);
         byte[] plain = Utf8.GetBytes(Json.Dump(p));
         try
         {
             ValidateSize(plain.Length);
+            step?.Invoke(TraceEvent.Encrypt);
             byte[] blob = ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser);
             ValidateSize(blob.Length);
             return blob;
         }
         finally { Array.Clear(plain, 0, plain.Length); }
+    }
+
+    static FileStream OpenForRead(string path)
+    {
+        for (int retry=0; ; ++retry)
+        {
+            try { return File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete); }
+            catch (IOException e) when (retry < 3 && ((e.HResult & 0xffff) == 32 || (e.HResult & 0xffff) == 33))
+            {
+                TraceBook.Mark(TraceEvent.RetryRead, retry + 1, e);
+                Thread.Sleep(20 << retry);
+            }
+        }
     }
 
     static Snapshot Read(string path, out bool exists, bool allowUnavailable = false)
@@ -477,7 +557,7 @@ sealed class LocalStore
         try
         {
             byte[] blob;
-            using (var reader = new BinaryReader(File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read)))
+            using (var reader = new BinaryReader(OpenForRead(path)))
             {
                 long length = reader.BaseStream.Length;
                 ValidateSize(length);
@@ -496,15 +576,13 @@ sealed class LocalStore
             finally { Array.Clear(plain, 0, plain.Length); }
         }
         catch (FileNotFoundException) { exists = false; }
-        catch (InvalidDataException) { }
-        catch (EndOfStreamException) { }
-        catch (IOException) when (allowUnavailable) { }
-        catch (UnauthorizedAccessException) when (allowUnavailable) { }
-        catch (CryptographicException) { }
-        catch (ArgumentException) { }
-        catch (InvalidOperationException) { }
-        catch (FormatException) { }
-        catch (OverflowException) { }
+        catch (Exception error) when (error is InvalidDataException || error is EndOfStreamException ||
+            allowUnavailable && (error is IOException || error is UnauthorizedAccessException) ||
+            error is CryptographicException || error is ArgumentException || error is InvalidOperationException ||
+            error is FormatException || error is OverflowException)
+        {
+            TraceBook.Mark(TraceEvent.DataRecovery, failure: error);
+        }
         return null;
     }
 
@@ -532,9 +610,11 @@ sealed class LocalStore
         WriteAtomically(path, Encode(p));
     }
 
-    FileStream AcquireLock()
+    FileStream AcquireLock(Action<TraceEvent> step = null)
     {
+        step?.Invoke(TraceEvent.CreateFolder);
         Directory.CreateDirectory(root);
+        step?.Invoke(TraceEvent.TakeLock);
         string path = Path.Combine(root, "preferences.lock");
         for (int attempt = 0; ; attempt++)
         {
@@ -551,21 +631,36 @@ sealed class LocalStore
         }
     }
 
-    void WriteAtomically(string path, byte[] blob)
+    void WriteAtomically(string path, byte[] blob, Action<TraceEvent> step = null)
     {
-        // All writers share this staging slot under the exclusive lock.
-        string staging = FileName + ".tmp";
+        // Do not let an abandoned or locked .tmp file block all later saves.
+        string staging = FileName + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using (var file = File.Open(staging, FileMode.Create, FileAccess.Write, FileShare.None))
+            step?.Invoke(TraceEvent.StageWrite);
+            using (var file = File.Open(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 file.Write(blob, 0, blob.Length);
                 file.Flush(true);
             }
-            if (File.Exists(path))
-                File.Replace(staging, path, null);
-            else
-                File.Move(staging, path);
+            step?.Invoke(TraceEvent.CommitFile);
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    if (File.Exists(path))
+                        File.Replace(staging, path, null);
+                    else
+                        File.Move(staging, path);
+                    break;
+                }
+                catch (IOException error) when (attempt < 4 &&
+                    ((error.HResult & 0xffff) == 32 || (error.HResult & 0xffff) == 33))
+                {
+                    // A scanner may have opened the target without delete sharing.
+                    Thread.Sleep(20 * (attempt + 1));
+                }
+            }
         }
         catch
         {

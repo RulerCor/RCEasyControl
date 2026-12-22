@@ -8,8 +8,8 @@ using System.Runtime.InteropServices;
 [assembly: System.Reflection.AssemblyTitle("RCEasyControl")]
 [assembly: System.Reflection.AssemblyProduct("RCEasyControl")]
 [assembly: System.Reflection.AssemblyCompany("RulerCor")]
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
 
 static class Entry
 {
@@ -48,12 +48,16 @@ static class Entry
         if (args.Length != 0)
             return 2;
         var app = new Application();
+        TraceBook.Start(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "RCEasyControl", "Logs"));
+        app.Exit += (_, __) => { TraceBook.Mark(TraceEvent.Exit); TraceBook.Stop(); };
         using var tray = PanelUI.InstallTray(app);
         var panel = new PanelUI(false);
         app.MainWindow = panel.W;
         app.DispatcherUnhandledException += (s, e) =>
         {
             e.Handled = true;
+            TraceBook.Mark(TraceEvent.UiError, failure: e.Exception);
             (tray?.Primary as PanelUI ?? panel).Recover("界面操作未完成，请检查窗口后再试。");
         };
         return app.Run(panel.W);

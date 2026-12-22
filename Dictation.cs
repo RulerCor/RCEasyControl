@@ -266,7 +266,7 @@ sealed partial class PanelUI
         }
         if (working || mcp || InSheet || selecting || voiceCancel != null)
             return;
-        if (installingVoice && prefs.Voice == StreamingVoice.Language)
+        if (installingVoice && EnhancedVoiceSelected)
         {
             Status("正在安装语音包，完成后即可听写。", true);
             return;
@@ -307,10 +307,10 @@ sealed partial class PanelUI
         Visible("Placeholder", false);
         T("VoiceTitle").Text = ConsumerMode && holdKey == F8Key && string.IsNullOrWhiteSpace(initialText) && target != null && ModelReady
             ? "松开 F8 开始" : holdKey == 0 ? "说完后可以修改" : "松开按键，填入草稿";
-        T("VoiceWords").Text = prefs.Voice == StreamingVoice.Language && !StreamingVoice.Ready
+        T("VoiceWords").Text = EnhancedVoiceSelected && !StreamingVoice.Ready
             ? "正在加载本地语音，开头的声音会保留。"
             : "试试说    在目的地输入上海，然后点击查询";
-        T("VoiceWords").Opacity = .66;
+        T("VoiceWords").Opacity = 1;
         input.IsReadOnly = true;
         var disabled = new[] { "Quick", "MiniQuick", "Arrange", "Local", "Model", "Syntax", "SaveRecipe", "DemoButton", "Watch", "Library", "Connect", "Settings", "Parallel", "Companion", "Actions", "Diagnostics", "Modes", "TargetDrag", "Refresh", "ModelChoice", "More", "Route", "Access", "PreviewPlan", "Lesson", "HandsFree" };
         foreach (var name in disabled)

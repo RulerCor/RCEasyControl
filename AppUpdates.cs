@@ -111,7 +111,7 @@ sealed partial class PanelUI
     static string UpdateLabel => availableUpdate == null ? "版本 " + AppVersion + "   ·   检查新版本" :
         "可更新到 " + availableUpdate.Version;
     bool AutomaticUpdates => !prefs.DisableUpdateCheck && (GetInstalledUpdatePath() != null || prefs.CheckPortable);
-    bool CanRestart => desks.Count == 1 && !closingPanel && !working && room == null && recording == null &&
+    bool CanRestart => desks.Count == 1 && !closingPanel && !working && !MoreWork && room == null && recording == null &&
         !selecting && !installingVoice && !liveAuthorizing && liveCancel == null && flow == null &&
         lesson == null && drawing == null && voiceCancel == null && companion?.IsVisible != true;
     static void SetAvailable(UpdateRelease release)
@@ -141,7 +141,7 @@ sealed partial class PanelUI
                 updateTimer.Interval = TimeSpan.FromMinutes(5);
                 if (closingPanel || updateCheck != null || desks.FirstOrDefault() != this ||
                     nextUpdateCheck > updateClock.ElapsedMilliseconds ||
-                    desks.Any(d => d.InSheet || d.working || d.room != null || d.liveCancel != null) || recording != null) return;
+                    desks.Any(d => d.InSheet || d.working || d.MoreWork || d.room != null || d.liveCancel != null) || recording != null) return;
                 if (!AutomaticUpdates) return;
                 nextUpdateCheck = updateClock.ElapsedMilliseconds + 3600000;
                 using var job = updateCheck = new CancellationTokenSource();
@@ -168,16 +168,12 @@ sealed partial class PanelUI
         string installedPath = GetInstalledUpdatePath();
         bool installed = installedPath != null;
         CancellationTokenSource action = null;
-        TextBlock description = null, state = null;
+        TextBlock description = null, changes = null, state = null;
         CheckBox automatic = null;
         ProgressBar progress = null;
         bool open = true;
         UpdateRelease candidate = availableUpdate;
-        void Report(string text, bool error = false)
-        {
-            state.Text = text;
-            state.Foreground = ColorOf(error ? "Error" : "Secondary");
-        }
+        void Report(string text, bool error = false) => PreferenceStatus(state, text, error);
         bool UpdateInstancesClosed()
         {
             var status = ProbeUpdateInstances(installedPath);
@@ -192,11 +188,15 @@ sealed partial class PanelUI
             if (!open) return;
             description.Text = candidate == null ? "RCEasyControl  " + AppVersion :
                 "发现新版本  " + candidate.Version + "     " + (candidate.Size / 1048576d).ToString("0.0") + " MB";
+            string mode = installed ? "更新会重启软件并保留设置。请先保存草稿，临时密钥需重新输入。"
+                : "安装会保留便携目录。也可从发布页下载新版便携包。";
+            changes.Text = candidate == null ? "当前使用便携版。" : "当前版本 " + AppVersion + "。" + mode;
+            changes.Visibility = candidate != null || !installed ? Visibility.Visible : Visibility.Collapsed;
             B("Accept").Content = candidate == null ? "检查更新" : installed ? "更新并重新打开" : "下载并打开安装包";
             B("Accept").IsEnabled = action == null;
             B("Decline").Content = action == null ? "完成" : "取消";
             automatic.IsEnabled = action == null;
-            progress.Visibility = action != null ? Visibility.Visible : Visibility.Collapsed;
+            progress.Visibility = Visibility.Collapsed;
         }
         void Closed()
         {
@@ -256,7 +256,6 @@ sealed partial class PanelUI
                 {
                     using var feed = OpenUpdateFeed();
                     Report("正在检查 GitHub 稳定版…");
-                    progress.IsIndeterminate = true;
                     var result = await Task.Run(() => feed.Latest(token), token);
                     if (!Valid()) return;
                     SetAvailable(result);
@@ -281,13 +280,14 @@ sealed partial class PanelUI
                 using var downloadFeed = OpenUpdateFeed();
                 Report("正在下载更新…");
                 progress.Value = 0;
-                progress.IsIndeterminate = false;
+                progress.Visibility = Visibility.Visible;
                 var meter = new Progress<int>(value =>
                 {
                     if (Valid())
                     {
                         progress.Value = value;
-                        Report(value == 100 ? "正在核对安装包…" : "正在下载更新   " + value + "%");
+                        PreferenceStatus(state, value == 100 ? "正在核对安装包…" : "正在下载更新  " + value + "%",
+                            announce: value == 100);
                     }
                 });
                 directory = Path.Combine(Path.GetTempPath(), "RCEasyControl-update-" + Guid.NewGuid().ToString("N"));
@@ -337,27 +337,45 @@ sealed partial class PanelUI
             }
         }
         BeginSheet("软件更新", "检查更新", () => _ = Proceed(), Closed);
-        description = Line("", true);
+        description = PreferenceText("", 22, true);
+        description.Padding = new Thickness(14, 9, 14, 9);
+        PreferenceBrush(description, TextBlock.BackgroundProperty, "Crystal", "Surface");
         AutomationProperties.SetAutomationId(description, "UpdateVersion");
-        Line(installed ? "确认更新后会下载并核对安装包，重启应用并保留设置。未保存的草稿和临时密钥会清除。" :
-            "当前使用便携版。可打开发布页下载新版便携包，也可选择安装到当前用户。原目录会保留。");
-        automatic = Flag("自动检查 GitHub 稳定版", AutomaticUpdates);
+        Body.Children.Add(description);
+        changes = PreferenceText("", 15);
+        changes.Margin = new Thickness(0, 8, 0, 0);
+        Body.Children.Add(changes);
+        state = PreferenceText("", 15, true);
+        state.Margin = new Thickness(0, 8, 0, 0);
+        AutomationProperties.SetAutomationId(state, "UpdateStatus");
+        AutomationProperties.SetLiveSetting(state, AutomationLiveSetting.Polite);
+        PreferenceStatus(state, candidate == null ? "" : "已验证发布签名。");
+        Body.Children.Add(state);
+        progress = new ProgressBar { Height = 5, Margin = new Thickness(0, 10, 0, 2), Maximum = 100 };
+        progress.SetResourceReference(Control.ForegroundProperty, "Signal");
+        progress.SetResourceReference(Control.BackgroundProperty, "Muted");
+        AutomationProperties.SetName(progress, "安装包下载进度");
+        Body.Children.Add(progress);
+
+        automatic = new CheckBox
+        {
+            Content = PreferenceText("自动检查稳定版", 16, true), IsChecked = AutomaticUpdates,
+            MinHeight = 44, VerticalContentAlignment = VerticalAlignment.Center
+        };
+        AutomationProperties.SetName(automatic, "自动检查稳定版");
         AutomationProperties.SetAutomationId(automatic, "AutoUpdateCheck");
         automatic.Click += (s,e) => SaveOption();
-        Line("仅检查本项目的发布信息。下载和安装前会等你确认。").Foreground = ColorOf("Secondary");
-        var page = new Button { Content = "打开 GitHub 发布页  ↗", Style = (Style)W.FindResource("Ghost"),
-            HorizontalAlignment = HorizontalAlignment.Left, Foreground = ColorOf("Link") };
-        page.Click += (s,e) =>
+        Body.Children.Add(automatic);
+        Body.Children.Add(PreferenceText("自动检查只读取 GitHub 的发布信息。安装由你确认。"));
+        var page = PreferenceButton("打开发布页", "UpdateReleasePage", (s,e) =>
         {
             if (practiceOnly) return;
             try { using (Process.Start(new ProcessStartInfo(ReleasePage) { UseShellExecute = true })) { } }
             catch { Report("无法打开浏览器。请访问 github.com/RulerCor/RCEasyControl/releases。", true); }
-        };
+        });
+        page.HorizontalAlignment = HorizontalAlignment.Left;
+        page.SetResourceReference(Control.ForegroundProperty, "Link");
         Body.Children.Add(page);
-        progress = new ProgressBar { Height = 5, Margin = new Thickness(0,12,0,2), Maximum = 100 };
-        Body.Children.Add(progress);
-        state = Line(candidate == null ? "" : "已验证发布签名。");
-        AutomationProperties.SetAutomationId(state, "UpdateStatus");
         RefreshAction();
     }
 }

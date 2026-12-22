@@ -29,27 +29,21 @@ sealed partial class PanelUI
         Visible("Foot", false);
         T("PickerPrompt").Text = "跟随当前应用";
         T("Reason").SetResourceReference(TextBlock.ForegroundProperty, "Error");
-        T("Reason").FontSize = 16;
-        T("Reason").MaxHeight = 84;
-        Get<Border>("Composer").Padding = new Thickness(13, 10, 13, 11);
-        Get<Grid>("Editor").Margin = new Thickness(7,4,5,5);
-        input.VerticalContentAlignment = VerticalAlignment.Top;
-        input.MinHeight = 39;
-        input.FontSize = 19;
-        input.Padding = new Thickness(1,3,3,3);
-        input.ToolTip = "输入任务，按 Enter 发送。按住 F8 说一句。";
-        AutomationProperties.SetName(input, "输入任务");
-        var spot = Get<Grid>("PulseSpot");
-        spot.Cursor = Cursors.Hand;
-        spot.ToolTip = "开始或结束持续对话";
-        spot.MouseLeftButtonUp += (s,e) =>
+        input.VerticalContentAlignment = VerticalAlignment.Center;
+        input.Padding = new Thickness(3,5,2,5);
+        input.ToolTip = "按 Enter 发送，Shift + Enter 换行";
+        AutomationProperties.SetName(input,"输入任务");
+        Click("UnpinTarget", () =>
         {
-            if (B("HandsFree").IsEnabled && !InSheet && voiceCancel == null) OfferListening();
-        };
+            picker.SelectedItem = null;
+            automaticTarget = null;
+            SetBar(false);
+            input.Focus();
+        });
         Click("VoicePrefs", () =>
         {
             if (recording != null) { Status("请先结束正在使用的语音。", true); return; }
-            OpenVoiceChoices();
+            OpenFromBar(OpenVoiceChoices, "VoicePrefs");
         });
         Click("DictateOnce", async () => { SetBar(false); await Dictate(); });
         Click("TargetPrefs", () =>
@@ -65,7 +59,7 @@ sealed partial class PanelUI
             }
         });
         Click("NewWorkspace", () => ClickControl("Parallel"));
-        Click("AllTools", TaskOptions);
+        Click("AllTools", () => OpenFromBar(TaskOptions, "AllTools"));
         Click("UseCurrent", () =>
         {
             picker.SelectedItem = null;
@@ -75,7 +69,8 @@ sealed partial class PanelUI
         W.PreviewMouseDown += (s,e) =>
         {
             if (!barOpen || InSheet || picker.IsDropDownOpen) return;
-            if (!Get<DockPanel>("Foot").IsMouseOver && !Get<Border>("Composer").IsMouseOver)
+            if (!Get<DockPanel>("Foot").IsMouseOver && !Get<Border>("Composer").IsMouseOver &&
+                !B("ModelChoice").IsMouseOver)
                 SetBar(false);
         };
         input.GotKeyboardFocus += (s,e) => { if (barOpen && !InSheet) SetBar(false); };
@@ -112,67 +107,103 @@ sealed partial class PanelUI
         Adapt();
         if (open) Settle(Get<DockPanel>("Foot"), -8, 180);
     }
+    void ShowActivity()
+    {
+        if (!ConsumerMode || initializing || closingPanel) return;
+        bool present = working && moment != Pulse.Stage.Idle && moment != Pulse.Stage.Success ||
+            !hasAnswer && (voiceCancel != null || moment == Pulse.Stage.Fault || room != null && !working);
+        Visible("ActiveStrip", present || working);
+        Visible("PulseSpot",present);
+        Visible("Greeting", present);
+        var reason = T("Reason");
+        reason.Visibility = moment == Pulse.Stage.Fault && !string.IsNullOrEmpty(reason.Text)
+            ? Visibility.Visible : Visibility.Collapsed;
+        string words = room?.ActiveText ?? input.Text;
+        bool showWords = working && !string.IsNullOrWhiteSpace(words) && !prefs.ContainsSavedKey(words);
+        T("InFlight").Text = showWords ? words.Replace('\r',' ').Replace('\n',' ') : "";
+        Visible("InFlight",showWords);
+        string phase = T("ProgressLabel").Text;
+        bool duplicate = phase == T("Heading").Text || phase == "等待模型理解要求" ||
+            phase.StartsWith("等待模型",StringComparison.Ordinal) || phase.StartsWith("读取窗口",StringComparison.Ordinal);
+        Visible("ProgressLabel",!present || !duplicate && !showWords);
+    }
+    void FitEditor()
+    {
+        if (!ConsumerMode || initializing) return;
+        var editor = Get<Grid>("Editor");
+        editor.MinHeight = voiceCancel == null ? 56 : 90;
+        editor.MaxHeight = voiceCancel != null ? 130 : W.ActualHeight < 530 || MoreWork ? 114 : 175;
+        editor.Height = double.NaN;
+        Visible("CommandPrompt", input.Text.Length == 0 && voiceCancel == null && !working && !isComposing);
+    }
     void SetSendFace()
     {
         if (!ConsumerMode) return;
         var send = B("Run");
         send.ContentTemplate = (DataTemplate)W.FindResource("SubmitMark");
-        send.Width = send.MinWidth = 44;
+        send.Width = send.MinWidth = W.ActualWidth >= 550 ? 59 : 50;
         send.Padding = new Thickness(0);
-        send.Height = 44;
-        send.Margin = new Thickness(0);
+        send.Height = 56;
+        send.Margin = new Thickness(6,0,0,0);
         bool ready = ModelReady;
-        string name = !ready ? "连接模型" : Guided ? "指给我看" : "发送";
+        string name = !ready ? "连接模型" : Guided ? "指给我看" : "发送任务";
         AutomationProperties.SetName(send, name);
         send.ToolTip = name + "   Enter";
-        bool hasText = input.Text.Trim().Length > 0;
-        send.SetResourceReference(Control.BackgroundProperty, hasText ? "Signal" : "Muted");
-        send.SetResourceReference(Control.ForegroundProperty, hasText ? "OnSignal" : "Ink");
-        var voiceButton = B("HandsFree");
+        bool hasText = !string.IsNullOrWhiteSpace(input.Text);
+        Visible("Run", hasText && voiceCancel == null);
+        send.SetResourceReference(Control.BackgroundProperty, "Signal");
+        send.SetResourceReference(Control.ForegroundProperty, "OnSignal");
+        var speak = B("HandsFree");
         if (room == null)
         {
-            voiceButton.SetResourceReference(Control.BackgroundProperty, hasText ? "Muted" : "Signal");
-            voiceButton.SetResourceReference(Control.ForegroundProperty, hasText ? "Ink" : "OnSignal");
+            speak.SetResourceReference(Control.BackgroundProperty, hasText ? "Muted" : "Signal");
+            speak.SetResourceReference(Control.ForegroundProperty, hasText ? "Ink" : "OnSignal");
         }
+        bool pinned = !AutomaticContext && picker.SelectedItem is Target;
+        Visible("UnpinTarget", pinned);
+        if (pinned)
+        {
+            var target = (Target)picker.SelectedItem;
+            string label = string.IsNullOrWhiteSpace(target.Title) ? target.Exe : target.Title;
+            T("PinnedTarget").Text = label;
+            B("UnpinTarget").ToolTip = "取消固定 " + label;
+            AutomationProperties.SetName(B("UnpinTarget"), "取消固定 " + label);
+        }
+        FitEditor();
     }
     void AdaptComposer(bool tight, bool minimal, bool shortPage, double width)
     {
         Visible("Tools", true);
-        Visible("Parallel", false);
-        Visible("Library", false);
-        Visible("Quick", false);
-        Visible("ToolRule", false);
-        Visible("Compact", false);
-        Visible("Pin", false);
-        Visible("MiniQuick", false);
-        Visible("Read", false);
-        Visible("TargetRow", barOpen && showApplications);
-        Visible("UseCurrent", true);
-        Visible("Mic", voiceCancel != null);
-        Visible("PracticeLine", false);
-        Visible("ModelChoice", true);
-        Visible("Foot", barOpen);
-        Visible("Placeholder", false);
-        Visible("Detail", false);
-        Visible("Diagnostics", false);
-        Visible("SignalLight", false);
-        Visible("State", false);
-        bool expanded = barOpen && showApplications;
-        var heading = T("Heading");
-        heading.FontSize = tight ? 27 : shortPage ? 32 : 35;
-        Get<StackPanel>("Greeting").Margin = new Thickness(0,0,0,barOpen ? 18 : 29);
-        Get<Grid>("PulseSpot").Height = expanded ? 0 : barOpen || tight ? 80 : shortPage ? 102 : 124;
-        T("Reason").Visibility = moment == Pulse.Stage.Fault ? Visibility.Visible : Visibility.Collapsed;
-        Get<Grid>("Editor").Height = voiceCancel != null ? 86 : (input.LineCount > 1 || input.Text.Contains("\n")) ? 84 : 46;
+        foreach (var name in new[]{"Parallel","Library","Quick","ToolRule","Compact","Pin","MiniQuick",
+            "Read","PracticeLine","Placeholder","Detail","Diagnostics","SignalLight","State","Route","Access"})
+            Visible(name,false);
+        Visible("TargetRow",barOpen && showApplications);
+        Visible("UseCurrent",true);
+        Visible("ModelChoice",true);
+        Visible("Foot",barOpen);
+        int margin = tight ? 5 : 8;
+        Get<Border>("Composer").Padding = new Thickness(margin,margin,margin,margin);
+        Get<Grid>("Editor").Margin = new Thickness(tight ? 6 : 15,0,tight ? 5 : 12,0);
+        Get<Grid>("TargetRow").Margin = new Thickness(0,0,0,8);
+        T("Heading").FontSize = tight ? 18 : 21;
+        T("CommandPrompt").FontSize = minimal ? 18 : 21;
+        input.FontSize = tight ? 18 : 21;
+        var tools = Get<WrapPanel>("AccessoryBar");
+        tools.ItemWidth = width < 635 ? Math.Max(92,Math.Floor((width - (tight ? 55 : 85)) / 3)) : double.NaN;
+        Get<ScrollViewer>("WorkScroll").MaxHeight = Math.Max(104,Math.Min(475,
+            W.ActualHeight - (working ? 318 : 258) - (hasAnswer ? 140 : 0)));
+        Get<TextBox>("AnswerText").MaxHeight = Math.Max(78,Math.Min(330,W.ActualHeight - (MoreWork ? 449 : 360)));
+        Get<Border>("Rail").MaxWidth = 1020;
+        T("ModelLabel").MaxWidth = Math.Max(114,Math.Min(445, width - (AutomaticContext ? 145 : tight ? 268 : 310)));
         B("Companion").Content = "浮窗";
-        B("HandsFree").Padding = new Thickness(15,6,15,6);
-        B("HandsFree").Margin = new Thickness(0,0,9,0);
-        Visible("Route", false);
-        Visible("Access", false);
-        B("Mic").Visibility = !working && voiceCancel != null ? Visibility.Visible : Visibility.Collapsed;
-        B("More").Visibility = voiceCancel != null || room != null ? Visibility.Collapsed : Visibility.Visible;
-        B("TargetPrefs").SetResourceReference(Control.BackgroundProperty, showApplications ? "Tint" : "Surface");
-        Get<Border>("Rail").MaxWidth = 692;
+        B("HandsFree").Padding = new Thickness(minimal ? 8 : tight ? 12 : 21,1,minimal ? 8 : tight ? 12 : 21,1);
+        B("HandsFree").Margin = new Thickness();
+        B("HandsFree").MinWidth = tight ? 120 : 164;
+        Visible("HandsFree",voiceCancel == null);
+        Visible("Mic",!working && voiceCancel != null);
+        B("More").Width = minimal ? 40 : 53;
+        B("More").Height = 56;
         SetSendFace();
+        RefreshTaskArea();
     }
 }

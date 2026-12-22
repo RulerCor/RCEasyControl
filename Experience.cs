@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -31,6 +32,7 @@ sealed partial class PanelUI : ITrayPanel
                 if (muted)
                     foreach (var panel in desks.ToArray())
                         panel.MuteInputs();
+                RefreshVoiceInputAvailability();
                 foreach (var panel in desks.ToArray())
                     panel.RefreshCompanion();
             }, () => { StopAll(); StreamingVoice.Shutdown(); application.Shutdown(); });
@@ -60,6 +62,7 @@ sealed partial class PanelUI : ITrayPanel
         foreach (var panel in desks.ToArray())
         {
             panel.CancelVoice();
+            panel.CancelWindowTasks();
             if (panel.room != null || panel.priorTurn != null || panel.working || panel.flow != null || panel.liveCancel != null || panel.liveAuthorizing || panel.drawing != null || panel.selecting)
                 panel.Stop("已停止后续操作，已送达的动作请先核对。");
             else
@@ -169,7 +172,7 @@ sealed partial class PanelUI : ITrayPanel
     TrayPanelState ITrayPanel.ReadTrayState()
     {
         bool open = W.IsVisible && W.WindowState != WindowState.Minimized;
-        bool free = room == null && !working && voiceCancel == null && flow == null && liveCancel == null && !InSheet && !selecting;
+        bool free = room == null && !working && !MoreWork && voiceCancel == null && flow == null && liveCancel == null && !InSheet && !selecting;
         return new TrayPanelState(open, !InSheet && !selecting, !free || drawing != null || priorTurn != null, free, free);
     }
     void ITrayPanel.SetTrayOpen(bool open)
@@ -178,6 +181,16 @@ sealed partial class PanelUI : ITrayPanel
             RevealPanel();
         else
         {
+            // Hiding the regular panel is a presentation choice. Keep its task
+            // rows and visible microphone bar alive. A screen-sharing session
+            // with no persistent indicator must still end when hidden.
+            if (ConsumerMode && liveCancel == null && !observing && (room == null || room.Bar != null))
+            {
+                companion?.Hide();
+                W.Hide();
+                return;
+            }
+            CancelWindowTasks();
             if (observing || liveCancel != null || working || room != null)
                 Stop("已暂停任务，重新打开后请核对。");
             InterruptTalk(VoiceFlowEnd.Cancelled);
@@ -189,17 +202,32 @@ sealed partial class PanelUI : ITrayPanel
     }
     void ITrayPanel.StopFromTray()
     {
+        CancelWindowTasks();
         CancelVoice();
         Stop("已停止，已送达的动作请先核对。");
     }
     void ITrayPanel.OpenTraySettings() => Settings();
     void ITrayPanel.OpenTrayFeedback()
     {
-        BeginSheet("反馈问题", "知道了", Dismiss);
+        FeedbackPage();
+    }
+    void FeedbackPage()
+    {
+        BeginSheet("反馈问题", "知道了", BackSheet);
         Visible("Decline", false);
-        Line("RCEasyControl    1.2.0", true);
-        Line("请附 Windows 版本、目标应用、复现步骤和错误提示。提交前去掉账号、密钥和敏感窗口内容。");
-        Field("问题反馈地址", "https://github.com/RulerCor/RCEasyControl/issues").IsReadOnly = true;
+        var version = PreferenceText("RCEasyControl " + AppVersion, 16, true);
+        AutomationProperties.SetAutomationId(version, "FeedbackVersion");
+        Body.Children.Add(PreferenceGroup(version));
+        Line("请附 Windows 版本、出问题的应用、复现步骤和错误提示。");
+        DetailLogRow("FeedbackLogs", "查看本机记录，按需复制或导出", FeedbackPage);
+        Line("发送前请去掉账号、密钥和敏感窗口内容。");
+        var address = Field("问题反馈地址", "https://github.com/RulerCor/RCEasyControl/issues");
+        address.IsReadOnly = true;
+        address.ClearValue(FrameworkElement.HeightProperty);
+        address.MinHeight = 44;
+        address.FontSize = 15;
+        address.TextWrapping = TextWrapping.Wrap;
+        PreferenceBrush(address, Control.BackgroundProperty, "Field", "Paper");
     }
     void RevealPanel()
     {
@@ -278,17 +306,28 @@ sealed partial class PanelUI : ITrayPanel
         var tone = SelectOption("桌面标注配色", Tones, prefs.CaptionTone);
         var early = Flag("听写时在选定窗口预查控件，仅读取，不上传", prefs.VoicePreview);
         var read = Flag("朗读任务阶段和确认提醒", prefs.ReadStages);
-        var names = new ComboBox { Height = 40, Padding = new Thickness(8), VerticalContentAlignment = VerticalAlignment.Center };
-        Line("本机朗读声音", true);
+        read.FontSize = 15;
+        var narration = new StackPanel();
+        Body.Children.Add(DetailDisclosure("朗读声音与音量", narration));
+        narration.Children.Add(PreferenceText("本机朗读声音", 15, true));
+        var names = new ComboBox
+        {
+            MinHeight = 44, FontSize = 15, Padding = new Thickness(8),
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
         AutomationPropertiesShim(names, "朗读声音");
         names.Items.Add("自动选择，优先中文");
         if (!string.IsNullOrEmpty(prefs.Speaker))
             names.Items.Add(prefs.Speaker);
         names.SelectedIndex = names.Items.Count - 1;
-        Body.Children.Add(names);
-        _ = FillVoices(names);
-        var rate = Field("语速，−10 至 10", prefs.SpeechRate.ToString(CultureInfo.InvariantCulture), 3);
-        var volume = Field("朗读音量，0 至 100", prefs.SpeechVolume.ToString(CultureInfo.InvariantCulture), 3);
+        narration.Children.Add(names);
+        var voiceIssue = PreferenceText("");
+        AutomationProperties.SetLiveSetting(voiceIssue, AutomationLiveSetting.Polite);
+        voiceIssue.Visibility = Visibility.Collapsed;
+        narration.Children.Add(voiceIssue);
+        _ = FillVoices(names, voiceIssue);
+        var rate = NarrationNumber(narration, "语速，−10 至 10", prefs.SpeechRate);
+        var volume = NarrationNumber(narration, "朗读音量，0 至 100", prefs.SpeechVolume);
         return result =>
         {
             result.PanelKey = open.Text.Trim();
@@ -307,7 +346,23 @@ sealed partial class PanelUI : ITrayPanel
             Desktop.Require(int.TryParse(volume.Text, out result.SpeechVolume) && result.SpeechVolume >= 0 && result.SpeechVolume <= 100, "请填写 0 至 100 的音量。");
         };
     }
-    async Task FillVoices(ComboBox names)
+    TextBox NarrationNumber(Panel parent, string label, int current)
+    {
+        var title = PreferenceText(label, 15, true);
+        title.Margin = new Thickness(0, 8, 0, 3);
+        parent.Children.Add(title);
+        var field = new TextBox
+        {
+            Text = current.ToString(CultureInfo.InvariantCulture),
+            MaxLength = 3, MinHeight = 44, FontSize = 15
+        };
+        AutomationPropertiesShim(field, label);
+        AutomationProperties.SetLabeledBy(field, title);
+        PreferenceBrush(field, Control.BackgroundProperty, "Field", "Paper");
+        parent.Children.Add(field);
+        return field;
+    }
+    async Task FillVoices(ComboBox names, TextBlock issue)
     {
         try
         {
@@ -315,7 +370,12 @@ sealed partial class PanelUI : ITrayPanel
                 if (!names.Items.Contains(voiceName.Name))
                     names.Items.Add(voiceName.Name);
         }
-        catch { names.ToolTip = "无法列出本机声音。"; }
+        catch
+        {
+            const string message = "无法列出本机声音。";
+            names.ToolTip = message;
+            PreferenceStatus(issue, message, true);
+        }
     }
     NarrationSettings SpeechOutput => new NarrationSettings(prefs.Speaker, prefs.SpeechRate, prefs.SpeechVolume);
     void Announce(NarrationStage phase)
@@ -348,8 +408,10 @@ sealed partial class PanelUI : ITrayPanel
         bool accepted = false;
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         BeginSheet("朗读以下文字？", "仅在本机朗读", () => { accepted = true; Dismiss(); }, () => tcs.TrySetResult(accepted));
-        Line("声音会从本机扬声器或耳机播放，请先检查周围环境与文字内容。");
-        Line(text, true);
+        Line("会通过本机扬声器或耳机读出这段文字。请先确认周围环境适合播放。");
+        var selection = PreferenceText(text, 16);
+        AutomationProperties.SetAutomationId(selection, "NarrationSelectionPreview");
+        Body.Children.Add(PreferenceGroup(selection));
         if (!await tcs.Task || !VoiceSurfaceOpen || recording != null)
             return;
         var result = await speaker.ReadSelectionAsync(text, NarrationSelectionSource.LocalReadAction, NarrationPrivacy.ReviewedNonSensitive, SpeechOutput);
@@ -360,52 +422,106 @@ sealed partial class PanelUI : ITrayPanel
     {
         if (working || mcp || InSheet || voiceCancel != null || flow != null || liveCancel != null)
             return;
-        BeginSheet("耗时与任务记录", "完成", Dismiss);
+        BeginSheet("耗时与任务记录", "完成", BackSheet);
         Visible("Decline", false);
         var snapshot = Ledger.Shared.GetSnapshot();
-        Line(GraphicsBridge.Name, true);
+        DetailLogRow("DiagnosticLogs", "查看或导出本机故障记录", Diagnostics);
+        if (snapshot.Tasks.Count == 0)
+            Line(snapshot.ActiveTasks > 0 ? "任务正在运行，结束后会显示用时。" : "还没有任务记录。完成一次任务或离线练习后可在这里查看。", true);
+        else
+        {
+            Line("最近任务", true);
+            foreach (var task in snapshot.Tasks.OrderByDescending(task => task.Id).Take(16))
+            {
+                var phases = new StackPanel();
+                phases.Children.Add(PreferenceText("记录编号 " + task.Id, 14));
+                if (task.Phases.Count == 0)
+                    phases.Children.Add(PreferenceText("没有单独记录阶段用时。"));
+                foreach (var phase in task.Phases)
+                    phases.Children.Add(PreferenceText(ActivityJournal.PhaseLabel(phase.Kind) +
+                        "，" + phase.Count + " 次，合计 " + DiagnosticDuration(phase.Total)));
+                string category = ActivityJournal.TaskLabel(task.Kind);
+                string result = task.Succeeded ? "完成" : "中止";
+                string elapsed = DiagnosticDuration(task.Elapsed);
+                var taskDetails = DetailDisclosure(category + "  ·  " + result + "  ·  " + elapsed,
+                    phases, task.Succeeded ? "Ink" : "Error");
+                AutomationPropertiesShim(taskDetails, "#" + task.Id + "    " + category + "    " + result + "    " + elapsed);
+                Body.Children.Add(taskDetails);
+            }
+            const string copyLabel = "复制匿名耗时摘要";
+            var copy = new Button { Content = copyLabel, FontSize = 15, MinHeight = 44, Margin = new Thickness(0, 8, 0, 0) };
+            copy.SetResourceReference(FrameworkElement.StyleProperty, "Ghost");
+            AutomationProperties.SetLiveSetting(copy, AutomationLiveSetting.Polite);
+            copy.Click += (s, e) =>
+            {
+                try { Clipboard.SetText(snapshot.ToSummaryText()); copy.Content = "已复制"; }
+                catch { copy.Content = "剪贴板被占用，再试一次"; }
+            };
+            Body.Children.Add(copy);
+        }
+        var stats = new StackPanel();
+        stats.Children.Add(PreferenceText(GraphicsBridge.Name, 16, true));
         if (displayed?.View.image != null)
         {
             var v = displayed.View;
-            Line(GraphicsBridge.Route(v.frameRoute) + "    " + v.sourceWidth + " × " + v.sourceHeight + "    →    " + v.image.PixelWidth + " × " + v.image.PixelHeight, true);
+            stats.Children.Add(PreferenceText(GraphicsBridge.Route(v.frameRoute) + "  ·  " + v.sourceWidth + " × " + v.sourceHeight +
+                " → " + v.image.PixelWidth + " × " + v.image.PixelHeight, 15, true));
             if (v.frameRoute != 0)
             {
-                if (v.token != null)
-                    Line(string.Format("准备 {0:F2} ms    取帧 {1:F2} ms    回读 {2:F2} ms", v.setupUs / 1000d, v.frameUs / 1000d, v.copyUs / 1000d));
-                else
-                    Line(string.Format("实时预览    回读 {0:F2} ms", v.copyUs / 1000d));
+                string capture = v.token != null
+                    ? string.Format("准备 {0:F2} ms，取帧 {1:F2} ms，回读 {2:F2} ms", v.setupUs / 1000d, v.frameUs / 1000d, v.copyUs / 1000d)
+                    : string.Format("实时预览回读 {0:F2} ms", v.copyUs / 1000d);
+                stats.Children.Add(PreferenceText(capture));
             }
         }
-        Line("P50 是一半记录能在这个时间内完成，P95 是 95% 的记录能在这个时间内完成。分别满 5、20、100 次才显示 P50、P95、P99。");
-        Line("任务总时长包含等待你确认的时间。图形项单独记录回读像素所用的时间。同一任务的多个阶段可能重叠。");
-        if (!snapshot.Tasks.Any())
-            Line("还没有记录。试跑一次离线示例，再打开这里。", true);
-        string Ms(TimeSpan? d) => d.HasValue ? d.Value.TotalMilliseconds.ToString("0.##") + " ms" : "—";
         foreach (var group in snapshot.Groups)
         {
-            Line(ActivityJournal.TaskLabel(group.Kind) + "    " + group.Total.Count + " 次    " + group.Total.Succeeded + " 次完成", true);
-            Line("P50   " + Ms(group.Total.P50) + "      P95   " + Ms(group.Total.P95) + "      P99   " + Ms(group.Total.P99));
-            foreach (var p in group.Phases)
-                Line(ActivityJournal.PhaseLabel(p.Kind) + "    " + p.Latency.Count + " 次    P50  " + Ms(p.Latency.P50) + "    P95  " + Ms(p.Latency.P95));
+            var heading = PreferenceText(ActivityJournal.TaskLabel(group.Kind) + "，" + group.Total.Count +
+                " 条记录，" + group.Total.Succeeded + " 次完成", 16, true);
+            heading.Margin = new Thickness(0, 10, 0, 3);
+            stats.Children.Add(heading);
+            stats.Children.Add(PreferenceText("总耗时  " + DiagnosticPercentiles(group.Total, true)));
+            foreach (var phase in group.Phases)
+                stats.Children.Add(PreferenceText(ActivityJournal.PhaseLabel(phase.Kind) + "，" + phase.Latency.Count +
+                    " 次  " + DiagnosticPercentiles(phase.Latency, false)));
         }
-        if (snapshot.Tasks.Count > 0)
+        if (snapshot.Groups.Count > 0)
         {
-            Line("最近任务", true);
-            foreach (var t in snapshot.Tasks.OrderByDescending(t => t.Id).Take(16))
-            {
-                var details = new Expander { Header = "#" + t.Id + "    " + ActivityJournal.TaskLabel(t.Kind) + "    " + (t.Succeeded ? "完成" : "中止") + "    " + Ms(t.Elapsed), Padding = new Thickness(0, 7, 0, 7) };
-                details.Content = new TextBlock
-                {
-                    Text = string.Join("\n", t.Phases.Select(p => ActivityJournal.PhaseLabel(p.Kind) + "    " + p.Count + " 次    " + Ms(p.Total))),
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(21, 8, 0, 5)
-                };
-                Body.Children.Add(details);
-            }
-            var copy = new Button { Content = "复制匿名耗时摘要", Margin = new Thickness(0, 14, 0, 0) };
-            copy.Click += (s, e) => { try { Clipboard.SetText(snapshot.ToSummaryText()); copy.Content = "已复制"; } catch { copy.Content = "剪贴板被占用，再试一次"; } };
-            Body.Children.Add(copy);
+            var legend = PreferenceText("P50 表示一半样本在该时间内结束，P95 和 P99 分别对应 95% 和 99%。显示这些数值分别需要至少 " +
+                ActivityJournal.MinP50Samples + "、" + ActivityJournal.MinP95Samples + "、" + ActivityJournal.MinP99Samples + " 个样本。");
+            legend.Margin = new Thickness(0, 8, 0, 0);
+            stats.Children.Add(legend);
+            stats.Children.Add(PreferenceText("任务总耗时包含等待确认的时间。图形回读单独计时，各阶段可能重叠。"));
         }
-        Line("记录只保存在当前进程，关闭后清除。不记录任务原文、窗口名称、音频或截图。");
+        var metrics = DetailDisclosure("统计与图形明细", stats);
+        AutomationProperties.SetAutomationId(metrics, "DiagnosticStatistics");
+        Body.Children.Add(metrics);
+        Line("耗时记录仅在本次运行中保留。不记录任务原文、窗口名称、音频或截图。");
+    }
+    Expander DetailDisclosure(string label, FrameworkElement content, string ink = "Ink")
+    {
+        var header = PreferenceText(label, 15, true);
+        header.SetResourceReference(TextBlock.ForegroundProperty, ink);
+        content.Margin = new Thickness(12, 0, 10, 6);
+        var section = new Expander { Header = header, Content = content, Margin = new Thickness(0, 3, 0, 2) };
+        AutomationPropertiesShim(section, label);
+        return section;
+    }
+    void DetailLogRow(string id, string help, Action back)
+    {
+        var link = LinkRow("详细日志", help, OpenLogPanel, id, back);
+        link.ClearValue(Control.BackgroundProperty);
+        if (link.Content is DockPanel face && face.Children[0] is TextBlock arrow)
+            arrow.SetResourceReference(TextBlock.ForegroundProperty, "Secondary");
+    }
+    static string DiagnosticDuration(TimeSpan? duration) => duration.HasValue
+        ? duration.Value.TotalMilliseconds.ToString("0.##") + " ms" : "样本不足";
+
+    static string DiagnosticPercentiles(ActivityJournal.LatencyStatistics stats, bool includeP99)
+    {
+        if (!stats.P50.HasValue)
+            return "样本不足";
+        string summary = "P50 " + DiagnosticDuration(stats.P50) + "，P95 " + DiagnosticDuration(stats.P95);
+        return includeP99 ? summary + "，P99 " + DiagnosticDuration(stats.P99) : summary;
     }
 }

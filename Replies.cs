@@ -124,6 +124,7 @@ sealed partial class PanelUI
     void HideResult()
     {
         hasAnswer = false;
+        ResetCopyFeedback();
         bubble?.Hide();
         T("AnswerHeadline").Text = "";
         Get<TextBox>("AnswerText").Clear();
@@ -133,15 +134,37 @@ sealed partial class PanelUI
             if (!working && voiceCancel == null) SetMoment(Pulse.Stage.Idle);
         }
     }
-    void CopyReply()
+    int copyRevision;
+    internal Action<string> CopyReplyText = Clipboard.SetText;
+    void ResetCopyFeedback()
     {
-        if (!hasAnswer) return;
+        ++copyRevision;
+        if (!ConsumerMode || closingPanel) return;
+        B("CopyAnswer").Content = "复制";
+        AutomationProperties.SetName(B("CopyAnswer"), "复制回复");
+        Visible("CopyIssue",false);
+    }
+    async void CopyReply()
+    {
+        if (!hasAnswer || closingPanel) return;
+        var answer = Get<TextBox>("AnswerText");
+        ResetCopyFeedback();
+        int expected = copyRevision;
         try
         {
-            Clipboard.SetText(Get<TextBox>("AnswerText").Text);
-            Status("已复制回复。");
+            CopyReplyText(answer.Text);
         }
-        catch { Status("剪贴板忙，请再试一次。", true); }
+        catch
+        {
+            Visible("CopyIssue",true);
+            answer.Focus();
+            if (answer.SelectionLength == 0) answer.SelectAll();
+            return;
+        }
+        B("CopyAnswer").Content = "已复制";
+        AutomationProperties.SetName(B("CopyAnswer"), "已复制回复");
+        await System.Threading.Tasks.Task.Delay(1650);
+        if (!closingPanel && expected == copyRevision) ResetCopyFeedback();
     }
     void EndReplySession()
     {
@@ -189,6 +212,7 @@ sealed partial class PanelUI
         if (!ConsumerMode || closingPanel) return;
         runningModel = false;
         hasAnswer = true;
+        ResetCopyFeedback();
         T("AnswerHeadline").Text = title;
         T("AnswerHeadline").Foreground = ColorOf(failed ? "Error" : paused ? "Ink" : "Success");
         var answer = Get<TextBox>("AnswerText");

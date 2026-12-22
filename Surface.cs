@@ -14,10 +14,24 @@ sealed partial class PanelUI
     Pulse pulse;
     Pulse.Stage moment = Pulse.Stage.Idle;
     bool inspectRequested, detailsOpen, closingPanel, isComposing;
-    bool runtimeDark;
+
     void InstallSurface()
     {
         ApplyPalette();
+        ContextHint.Install(W, () => motion && !contrastMode);
+        W.SourceInitialized += (s,e) =>
+        {
+            var source = PresentationSource.FromVisual(W) as System.Windows.Interop.HwndSource;
+            source?.AddHook(ThemeChange);
+        };
+        if (!ConsumerMode)
+        {
+            Grid.SetColumn(Get<Grid>("Editor"), 0);
+            Grid.SetColumnSpan(Get<Grid>("Editor"), 3);
+            Grid.SetRow(Get<StackPanel>("RunArea"), 2);
+            Get<DockPanel>("RailDock").VerticalAlignment = VerticalAlignment.Center;
+            Visible("More", false);
+        }
         if (ConsumerMode)
         {
             R("Model").IsChecked = true;
@@ -33,13 +47,13 @@ sealed partial class PanelUI
                 e.Handled = true;
                 if (!e.IsRepeat) _ = Local(false, false);
             };
-            TextCompositionManager.AddPreviewTextInputStartHandler(input, (s, e) => isComposing = true);
-            TextCompositionManager.AddPreviewTextInputHandler(input, (s, e) => isComposing = false);
-            input.LostKeyboardFocus += (s, e) => isComposing = false;
+            TextCompositionManager.AddPreviewTextInputStartHandler(input, (s, e) => { isComposing = true; FitEditor(); });
+            TextCompositionManager.AddPreviewTextInputHandler(input, (s, e) => { isComposing = false; FitEditor(); });
+            input.LostKeyboardFocus += (s, e) => { isComposing = false; FitEditor(); };
             input.GotKeyboardFocus += (s, e) => Get<Border>("Composer").SetResourceReference(Border.BorderBrushProperty, "Link");
             input.LostKeyboardFocus += (s, e) => Get<Border>("Composer").SetResourceReference(Border.BorderBrushProperty, "Line");
             InstallAccessoryBar();
-            Click("ModelChoice", OpenModelSetup);
+            Click("ModelChoice", () => OpenFromBar(OpenModelSetup, "ModelChoice"));
             Click("HandsFree", OfferListening);
             Visible("HandsFree", true);
             Click("CopyAnswer", CopyReply);
@@ -51,10 +65,17 @@ sealed partial class PanelUI
             W.Closing += (s, e) => { closingPanel = true; EndReplySession(); };
             W.Closed += (s, e) => { bubble?.Dispose(); bubble = null; };
         }
-        else if (!mcp)
+        else if (mcp)
+        {
+            B("StopReviewShare").SetBinding(UIElement.VisibilityProperty,
+                new System.Windows.Data.Binding(nameof(UIElement.Visibility)) { Source = B("Stop") });
+            Click("StopReviewShare", () => Stop("已停止共享"));
+        }
+        else
         {
             Visible("ScriptTools", true);
             Visible("Foot", true);
+            Visible("Placeholder", true);
             foreach (var tool in new[] { "NewWorkspace", "DictateOnce", "VoicePrefs", "TargetPrefs", "AllTools" })
                 Visible(tool, false);
             Visible("Access", true);
@@ -76,70 +97,101 @@ sealed partial class PanelUI
         Click("InspectToggle", () => SetDetails(!detailsOpen, true));
         Click("StopWatch", () => Stop("已停止观察。"));
         Click("CloseDetails", () => { if (observing) Stop("已停止观察。"); SetDetails(false); });
-        W.PreviewMouseDown += (s, e) =>
-        {
-            if (e.ChangedButton != MouseButton.Left || !motion) return;
-            var child = e.OriginalSource as DependencyObject;
-            while (child is Visual && !(child is Button))
-                child = VisualTreeHelper.GetParent(child);
-            if (child is Button button && button.IsEnabled)
-            {
-                var transform = new ScaleTransform(1, 1);
-                button.RenderTransformOrigin = new Point(.5,.5);
-                button.RenderTransform = transform;
-                var down = new DoubleAnimation(1, .972, TimeSpan.FromMilliseconds(72))
-                { AutoReverse = true, EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop };
-                transform.BeginAnimation(ScaleTransform.ScaleXProperty, down);
-                transform.BeginAnimation(ScaleTransform.ScaleYProperty, down);
-            }
-        };
     }
+    IntPtr ThemeChange(IntPtr hwnd, int message, IntPtr wparam, IntPtr lparam, ref bool handled)
+    {
+        if ((message == 0x001A || message == 0x031A) && contrastMode != SystemParameters.HighContrast)
+            W.Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
+            {
+                if (!closingPanel) { ApplyPalette(); Adapt(); pulse?.Set(moment, !motion, true); }
+            }));
+        return IntPtr.Zero;
+    }
+    static System.Windows.Media.Imaging.BitmapSource sharedArt;
+    static System.Windows.Media.Imaging.BitmapFrame badge;
+    bool contrastMode;
+    void LoadArtwork()
+    {
+        // A fixed illustration from the executable. No desktop sampling,
+        // always-on composition loop or file access in the input path.
+        if (badge == null)
+        {
+            using var pack = typeof(PanelUI).Assembly.GetManifestResourceStream("Brand.ico");
+            if (pack != null)
+            {
+                var icons = new System.Windows.Media.Imaging.IconBitmapDecoder(pack,
+                    System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,
+                    System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                badge = icons.Frames.OrderBy(f => Math.Abs(f.PixelWidth - 80)).First();
+                if (badge.CanFreeze) badge.Freeze();
+            }
+        }
+        if (badge != null)
+        {
+            W.Icon = badge;
+            Get<Image>("BrandMark").Source = badge;
+        }
+        if (SystemParameters.HighContrast || !ConsumerMode) return;
+        if (sharedArt == null)
+        {
+            using var image = typeof(PanelUI).Assembly.GetManifestResourceStream("Strata.jpg");
+            if (image != null)
+            {
+                sharedArt = System.Windows.Media.Imaging.BitmapFrame.Create(image,
+                    System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,
+                    System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                if (sharedArt.CanFreeze) sharedArt.Freeze();
+            }
+        }
+        Get<Image>("Terrain").Source = sharedArt;
+    }
+
     void ApplyPalette()
     {
-        bool dark = false;
-        if (!practiceOnly && !SystemParameters.HighContrast)
-        {
-            try
-            {
-                dark = Equals(0, Microsoft.Win32.Registry.GetValue(
-                    @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1));
-            }
-            catch { /* Default to the light palette if the system preference is unavailable. */ }
-        }
-        SetPalette(dark, SystemParameters.HighContrast);
+        try { LoadArtwork(); }
+        catch { Visible("BrandMark", false); }
+        SetPalette(true, SystemParameters.HighContrast);
     }
     internal void SetPalette(bool dark, bool contrast)
     {
-        runtimeDark = dark;
-        string[] names = { "Paper", "Surface", "Ink", "Secondary", "Muted", "Line", "Link", "Hint", "Success", "Error", "Tint", "Hover", "Signal", "OnSignal" };
-        string[] colors = dark
-            ? new[] { "#17181C", "#24252B", "#F5F5F7", "#BBC0CE", "#32343A", "#41434C", "#81BCFF", "#B0B6C5", "#60D7A0", "#FF9B96", "#173357", "#20A6C5FF", "#0066CC", "#FFFFFF" }
-            : new[] { "#F6F7FA", "#FFFFFF", "#1D1D1F", "#555D6F", "#ECEEF3", "#DDE1E8", "#005FC0", "#656B7D", "#147348", "#B52B28", "#E6F1FF", "#10003872", "#0066CC", "#FFFFFF" };
+        // The command surface has a fixed dark art direction. Use system
+        // colors (including the foreground on highlighted controls) in HC.
+        contrastMode = contrast;
+        string[] names = { "Paper", "Surface", "Ink", "Secondary", "Muted", "Line", "Link", "Hint", "Success", "Error", "Tint", "Hover", "Signal", "OnSignal", "Divider", "Deck", "Crystal", "Field", "Veil", "Solid", "WhiteInk", "Hot", "Press", "OnError", "Edge", "Focus", "Pale", "Nav" };
+        string[] colors = { "#11191D", "#1D262B", "#F7F9F5", "#CFDBD9", "#314046", "#677B7E", "#6BF5CB", "#E6F2ED", "#D4ED83", "#FF9189", "#184D45", "#28536A69", "#64F3C9", "#071B18", "#46656567", "#EE152026", "#B82D393E", "#162025", "#C5040B10", "#091317", "#F4FEFB", "#CDEFA1", "#4D091013", "#260509", "#A49BDAC8", "#A4FFDB", "#E4ECEC", "#D8081117" };
         for (int i = 0; i < names.Length; i++)
         {
-            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(colors[i]));
-            brush.Freeze();
-            W.Resources[names[i]] = brush;
+            var ink = new SolidColorBrush((Color)ColorConverter.ConvertFromString(colors[i]));
+            ink.Freeze();
+            W.Resources[names[i]] = ink;
         }
         if (contrast)
         {
-            foreach (var key in new[] { "Surface", "Paper", "Muted", "Tint", "Hover" }) W.Resources[key] = SystemColors.WindowBrush;
-            foreach (var key in new[] { "Ink", "Secondary", "Link", "Line", "Success", "Hint" }) W.Resources[key] = SystemColors.WindowTextBrush;
-            W.Resources["Signal"] = W.Resources["Error"] = SystemColors.HighlightBrush;
+            foreach (var name in new[] { "Surface", "Deck", "Paper", "Muted", "Tint", "Hover", "Solid", "Veil", "Field", "Nav", "Crystal", "Press" })
+                W.Resources[name] = SystemColors.WindowBrush;
+            foreach (var name in new[] { "Ink", "WhiteInk", "Secondary", "Line", "Divider", "Success", "Hint", "Link", "Hot", "Pale", "Edge", "Focus", "Error" })
+                W.Resources[name] = SystemColors.WindowTextBrush;
+            W.Resources["Signal"] = SystemColors.HighlightBrush;
             W.Resources["OnSignal"] = SystemColors.HighlightTextBrush;
-            B("Stop").Foreground = SystemColors.HighlightTextBrush;
+            W.Resources["OnError"] = SystemColors.WindowBrush;
         }
-        Get<Border>("SurfaceShadow").Visibility = contrast || !ConsumerMode ? Visibility.Collapsed : Visibility.Visible;
+        Visible("Surround", ConsumerMode && !contrast);
+        Visible("SurfaceShadow", ConsumerMode && !contrast);
+        Get<Border>("Composer").BorderThickness = contrast ? new Thickness(1) : new Thickness(0,0,0,2);
     }
     void Settle(FrameworkElement item, double y, double ms = 195)
     {
         if (!motion || !item.IsVisible) return;
-        var movement = new TranslateTransform();
-        item.RenderTransform = movement;
-        movement.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(y, 0, TimeSpan.FromMilliseconds(ms))
+        // Interactive rows stay where the pointer or key navigation found them.
+        if (item is TextBlock)
+        {
+            var movement = new TranslateTransform();
+            item.RenderTransform = movement;
+            movement.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(y, 0, TimeSpan.FromMilliseconds(ms))
+            { FillBehavior = FillBehavior.Stop, EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        }
+        item.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(.72, 1, TimeSpan.FromMilliseconds(Math.Min(ms,165)))
         { FillBehavior = FillBehavior.Stop, EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
-        item.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(.78, 1, TimeSpan.FromMilliseconds(ms * .68))
-        { FillBehavior = FillBehavior.Stop });
     }
     void SetDetails(bool on, bool animate = false)
     {
@@ -156,65 +208,58 @@ sealed partial class PanelUI
         double width = Math.Max(W.ActualWidth, W.MinWidth);
         double height = Math.Max(W.ActualHeight, W.MinHeight);
         var drawer = Get<Border>("Drawer");
-        drawer.Width = Math.Min(570, width - 32);
-        drawer.MaxHeight = Math.Max(228, height - 92);
-        drawer.Padding = width < 520 || height < 660 ? new Thickness(19,14,15,17) : new Thickness(28,22,24,24);
-        bool shortPage = height < 650, narrow = width < 825, small = width < 540;
-        bool show = detailsOpen && !(width < 844 && working && !observing) && (ConsumerMode || mcp || width >= 844);
-        bool solo = show && width < 844 && ConsumerMode;
+        bool snug = width < 580 || height < 586;
+        double inset = width < 500 ? 5 : 14;
+        drawer.Width = Math.Min(width >= 1050 ? 654 : 580, width - 2 * inset - 4);
+        drawer.MaxHeight = Math.Max(222, height - 54 - inset * 2);
+        drawer.Padding = snug ? new Thickness(15,11,13,14) : new Thickness(25,20,22,21);
+        drawer.Margin = new Thickness(inset,1,inset,inset);
+        drawer.HorizontalAlignment = width < 680 ? HorizontalAlignment.Center : HorizontalAlignment.Right;
+        var group = Get<Grid>("SheetActions");
+        group.Margin = new Thickness(0,snug ? 10 : 16,0,0);
+
+        bool shortPage = height < 570, narrow = width < 840, small = width < 540;
+        bool classic = !ConsumerMode && !mcp;
+        bool show = detailsOpen && !(width < 844 && working && !observing) &&
+            (!classic || width >= 844 || !working && displayed != null);
+        bool solo = show && width < 844 && !mcp;
         Visible("Rail", !solo);
         Visible("Inspector", show);
-        var railWidth = show && !solo ? Math.Min(498, Math.Max(397, width * .46)) : Math.Min(width, 762);
+        double railWidth = show && !solo ? Math.Min(520, Math.Max(391, width * .46)) : Math.Min(width, 1020);
         Get<ColumnDefinition>("LeftCol").Width = solo ? new GridLength(0) : show ? new GridLength(railWidth) : new GridLength(1, GridUnitType.Star);
         Get<ColumnDefinition>("RightCol").Width = show ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         Visible("Tools", !narrow && !mcp && !compact);
         Visible("MiniQuick", !mcp && (narrow || compact));
         Visible("Pin", !small);
-        Visible("Max", !compact && !small);
+        Visible("Max", !compact && width >= 480);
         Visible("Mode", !small);
         T("Wordmark").FontSize = small ? 16 : 18;
+        Get<Image>("BrandMark").Width = small ? 27 : 32;
+        Get<Grid>("TitleBar").Margin = new Thickness(small ? 10 : 19,1,6,1);
         if (mcp) return;
-        bool tight = railWidth < 550;
-        bool minimal = railWidth < 463;
-        Get<Border>("Rail").Padding = new Thickness(tight ? 10 : 36,0,tight ? 10 : 36,0);
-        Get<Grid>("Inspector").Margin = solo ? new Thickness(14,5,14,0) : new Thickness(6,12,22,9);
-        Get<Grid>("Editor").Height = shortPage || hasAnswer || !ConsumerMode ? 86 : 113;
-        var spot = Get<Grid>("PulseSpot");
-        bool minimalHeight = height < 588;
-        bool expanded = Get<StackPanel>("Access").Visibility == Visibility.Visible;
-        spot.Height = minimalHeight ? (voice != null || working ? 52 : 0) : shortPage || tight || expanded ? 76 : 114;
-        T("Reason").Visibility = minimalHeight || expanded ? Visibility.Collapsed : Visibility.Visible;
-        Get<Grid>("Editor").Height = minimalHeight ? 69 : shortPage || hasAnswer || !ConsumerMode || expanded ? 82 : 113;
+        bool tight = railWidth < 555;
+        bool minimal = railWidth < 464;
+        var rail = Get<Border>("Rail");
+        rail.Padding = new Thickness(tight ? 9 : width < 692 ? 20 : 34,0,tight ? 9 : width < 692 ? 20 : 34,0);
+        // The composer stays anchored while tasks, toolbars and receipts appear.
+        rail.Margin = new Thickness(0,0,0,ConsumerMode && !show ? Math.Min(40,Math.Max(6,(height - 400) * .12)) : 6);
+        Get<Grid>("Inspector").Margin = solo ? new Thickness(14,4,14,0) : new Thickness(6,8,20,7);
         if (!ConsumerMode)
         {
-            Visible("PracticeLine", !minimalHeight);
-            Visible("Access", !minimalHeight);
+            Visible("PracticeLine", height >= 565);
             Visible("More", false);
-        }
-        Get<StackPanel>("Greeting").Margin = new Thickness(0,0,0,shortPage ? 18 : 28);
-        T("Heading").FontSize = tight || shortPage ? 27 : 35;
-        T("Reason").FontSize = tight ? 15 : 16;
-        T("ModelLabel").MaxWidth = Math.Max(95, Math.Min(396, railWidth - (tight ? 262 : 337)));
-        if (ConsumerMode)
-        {
-            B("Companion").Content = tight ? "F9" : "浮窗  F9";
-            B("HandsFree").Padding = new Thickness(tight ? 6 : 12,6,tight ? 6 : 12,6);
+            Get<Grid>("Editor").Height = height < 600 ? 66 : 92;
         }
         T("Detail").MaxWidth = Math.Min(415, width * .43);
         Visible("Detail", !narrow && !show || working && !small);
         Visible("Read", !ConsumerMode || !minimal);
         B("Read").Content = tight ? "查看" : "查看窗口";
         B("Read").Padding = new Thickness(tight ? 6 : 12,6,tight ? 6 : 12,6);
-        B("Run").MinWidth = tight ? 82 : 105;
-        B("Run").Padding = new Thickness(tight ? 12 : 22,7,tight ? 12 : 22,7);
         B("InspectToggle").Content = detailsOpen ? "返回任务" : "查看记录";
         Visible("InspectToggle", detailsOpen || log.Text.Length > 0 || displayed != null);
         B("InspectToggle").IsEnabled = !working || width >= 844;
-        Visible("Greeting", ConsumerMode && !hasAnswer);
         Visible("AnswerCard", ConsumerMode && hasAnswer);
-        Visible("PracticeLine", !ConsumerMode ? !minimalHeight : !ModelReady && !working && !hasAnswer && !expanded);
-        if (!ConsumerMode) Visible("Inspector", !compact && !narrow);
-        else AdaptComposer(tight, minimalHeight, shortPage, railWidth);
+        if (ConsumerMode) AdaptComposer(tight, minimal, shortPage, railWidth);
     }
     void SetCompact(bool enabled)
     {
@@ -252,10 +297,11 @@ sealed partial class PanelUI
         if (!ConsumerMode || initializing) return;
         bool ready = ModelReady;
         var options = prefs.Options();
+        SpeakFace();
         string suffix = string.IsNullOrEmpty(options.Mode) ? "" : " · " + ModelCatalog.ModeName(options.Mode);
         T("ModelLabel").Text = ready ? ModelCatalog.ModelName(options.Model) + suffix : "连接模型";
         B("ModelChoice").ToolTip = ready ? options.Model + suffix + (options.UseSystemProxy ? " · 系统代理" : "") + "   更换模型或速度" : "选择服务和模型";
-        T("Placeholder").Text = "";
+        T("CommandPrompt").Text = Guided ? "想找什么位置？" : followArmed ? "接着说" : "输入任务";
         B("Run").Content = !ready ? "连接模型" : Guided ? "指给我看" : "开始";
         Visible("ModelChoice", true);
         Visible("PracticeLine", false);
@@ -283,7 +329,7 @@ sealed partial class PanelUI
             case Pulse.Stage.Paused: title = "已暂停"; copy = "可以修改要求再继续。"; break;
             case Pulse.Stage.Fault: title = "需要你看一下"; copy = T("State").Text; break;
             default:
-                title = followArmed ? "接下来呢？" : "想让我做什么？";
+                title = room == null ? "" : room.Muted ? "已静音" : "正在连接麦克风";
                 copy = !string.IsNullOrWhiteSpace(input.Text) ? "按 Enter 开始，按住 F8 补充文字。" :
                     picker.SelectedItem == null ? "说出应用名，或直接在当前应用里开始。" :
                     Guided ? "只告诉你怎么做，操作由你完成。" : "按住 F8 说话，或输入要求后按 Enter。";
@@ -297,6 +343,7 @@ sealed partial class PanelUI
         T("Reason").Visibility = next == Pulse.Stage.Fault && !string.IsNullOrWhiteSpace(T("Reason").Text)
             ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetHelpText(T("Heading"), next == Pulse.Stage.Idle ? "" : hint ?? copy);
+        ShowActivity();
         if (changed && !InSheet && !hasAnswer) Settle(T("Heading"), 3, 130);
     }
     void ReflectStatus(string text, bool problem)
@@ -310,26 +357,59 @@ sealed partial class PanelUI
         }
         if (!working) { if (!hasAnswer) SetMoment(Pulse.Stage.Idle); return; }
         if (text.StartsWith("等待模型", StringComparison.Ordinal))
-            SetMoment(Pulse.Stage.Thinking);
+        {
+            if (task != null && lastDispatch == "已读回窗口" && stopwatch.ElapsedMilliseconds - lastDispatchAt < 3000)
+                OperationTitle(task, "已读回窗口，正在核对结果");
+            else SetMoment(Pulse.Stage.Thinking);
+        }
         else if (text.StartsWith("读取", StringComparison.Ordinal) || text.StartsWith("准备", StringComparison.Ordinal))
             SetMoment(Pulse.Stage.Reading);
         else if (text.StartsWith("等待操作", StringComparison.Ordinal) || text.StartsWith("正在操作", StringComparison.Ordinal))
             SetMoment(Pulse.Stage.Acting);
+        else if (!string.IsNullOrEmpty(text))
+        {
+            T("Heading").Text = text;
+            if (moment == Pulse.Stage.Idle) moment = Pulse.Stage.Reading;
+            pulse?.Set(moment,!motion || !W.IsVisible || InSheet);
+            ShowActivity();
+        }
     }
-    Button LinkRow(string label, string detail, Action action, string id)
+    Button LinkRow(string label, string detail, Action action, string id, Action parent = null)
     {
         var row = new Button
         {
-            MinHeight = 46, Padding = new Thickness(15,5,14,5), Margin = new Thickness(0,2,0,2),
-            HorizontalContentAlignment = HorizontalAlignment.Stretch, Background = ColorOf("Paper"),
-            VerticalContentAlignment = VerticalAlignment.Center
+            MinHeight = 48, Padding = new Thickness(12,5,10,5), Margin = new Thickness(0,2,0,2),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center
         };
+        row.SetResourceReference(Control.BackgroundProperty,"Paper");
         row.Style = (Style)W.FindResource("RowButton");
         var group = new DockPanel { LastChildFill = true };
-        var arrow = new TextBlock { Text = "›", Foreground = ColorOf("Secondary"), FontSize = 22,
-            Margin = new Thickness(12,0,0,0), VerticalAlignment = VerticalAlignment.Center };
+        var arrow = new System.Windows.Shapes.Path { Data = Geometry.Parse("M1,1 L6,6 1,11"), StrokeThickness = 1.6,
+            Margin = new Thickness(7,0,2,0), VerticalAlignment = VerticalAlignment.Center };
+        arrow.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,"Secondary");
         DockPanel.SetDock(arrow, Dock.Right);
         group.Children.Add(arrow);
+        string drawing = id switch
+        {
+            "Models" => "M3 6 L12 1 21 6 21 17 12 22 3 17 Z M3 6 L12 11 21 6 M12 11 V22 M8 4 L17 8",
+            "ProxyOptions" => "M1 5 H17 M13 1 L17 5 13 9 M22 17 H6 M10 13 L6 17 10 21 M1 16 V11 M22 6 V11",
+            "VoiceOptions" => "M8 5 A4 4 0 0 1 16 5 V11 A4 4 0 0 1 8 11 Z M4 10 V11 A8 8 0 0 0 20 11 V10 M12 19 V23",
+            "ControlOptions" => "M2 6 H7 M11 6 H22 M2 16 H13 M17 16 H22 M7 2 V10 H11 V2 Z M13 12 V20 H17 V12 Z",
+            "OutputOptions" => "M2 3 H22 V17 H11 L6 22 V17 H2 Z M6 8 H18 M6 12 H14",
+            "McpOptions" => "M10 6 H7 A5 5 0 1 0 7 16 H10 M14 6 H17 A5 5 0 1 1 17 16 H14 M7 11 H17",
+            "TryPractice" => "M2 2 H22 V21 H2 Z M9 7 L16 12 9 16 Z",
+            "UpdateSettings" => "M4 10 A8 8 0 0 1 19 6 L21 9 M21 3 V9 H15 M20 14 A8 8 0 0 1 5 18 L3 15 M3 21 V15 H9",
+            "OpenLogs" => "M3 1 H15 L21 7 V22 H3 Z M15 1 V7 H21 M7 12 H17 M7 17 H13",
+            _ => null
+        };
+        if (drawing != null)
+        {
+            var icon = new System.Windows.Shapes.Path { Data = Geometry.Parse(drawing), StrokeThickness = 1.65,
+                Stretch = Stretch.Uniform, Width = 21, Height = 21, Margin = new Thickness(0,0,11,0), VerticalAlignment = VerticalAlignment.Center };
+            icon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,"Link");
+            DockPanel.SetDock(icon,Dock.Left);
+            group.Children.Add(icon);
+        }
         var lines = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         lines.Children.Add(new TextBlock { Text = label, FontSize = 16, FontWeight = FontWeights.Medium, TextWrapping = TextWrapping.Wrap });
         if (!string.IsNullOrWhiteSpace(detail))
@@ -348,44 +428,67 @@ sealed partial class PanelUI
                 T("SheetTitle").Text = "正在收音，请先结束对话";
                 return;
             }
-            Dismiss();
-            action();
+            if (parent != null) OpenChild(action, parent, id);
+            else { Dismiss(); action(); }
         };
         Body.Children.Add(row);
         return row;
     }
     void OpenOptions()
     {
-        BeginSheet("设置", "完成", Dismiss);
+        BeginSheet("设置", "完成", BackSheet);
         Visible("Decline", false);
-        LinkRow("模型与速度", ModelReady ? T("ModelLabel").Text : "选择服务，连接模型", OpenModelSetup, "Models");
-        LinkRow("系统代理", "选择跟随 Windows 系统代理的模型服务商", OpenProxyChoices, "ProxyOptions");
-        LinkRow("语音输入", "听写语言、语音包和全局听写", OpenVoiceChoices, "VoiceOptions");
-        LinkRow("操作偏好", "快捷键、动作速度和模型偏好", OpenControlChoices, "ControlOptions");
-        LinkRow("回复与显示", "弹窗、朗读、标注和减少动态效果", OpenOutputChoices, "OutputOptions");
-        LinkRow("连接 Codex 与其他客户端", "通过 MCP 使用窗口工具", ConnectionPanel, "McpOptions");
+        LinkRow("模型与速度", ModelReady ? T("ModelLabel").Text : "选择服务，连接模型", OpenModelSetup, "Models", Settings);
+        LinkRow("系统代理", "选择跟随 Windows 系统代理的模型服务商", OpenProxyChoices, "ProxyOptions", Settings);
+        LinkRow("语音输入", "听写语言、语音包和全局听写", OpenVoiceChoices, "VoiceOptions", Settings);
+        LinkRow("操作偏好", "快捷键、动作速度和模型偏好", OpenControlChoices, "ControlOptions", Settings);
+        LinkRow("回复与显示", "弹窗、朗读、标注和减少动态效果", OpenOutputChoices, "OutputOptions", Settings);
+        LinkRow("连接客户端", "通过 MCP 连接 Codex 或其他客户端", ConnectionPanel, "McpOptions", Settings);
         LinkRow("离线练习", "只操作随程序打开的练习窗口", () => _ = Local(false, true), "TryPractice");
-        LinkRow("软件更新", UpdateLabel, OpenUpdates, "UpdateSettings");
+        LinkRow("软件更新", UpdateLabel, OpenUpdates, "UpdateSettings", Settings);
+        LinkRow("详细日志", "查看、复制或导出本机诊断记录", OpenLogPanel, "OpenLogs", Settings);
+        var items = Body.Children.OfType<Button>().ToArray();
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        for (int i = 0; i < 5; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int i = 0; i < items.Length; i++)
+        {
+            var item = items[i];
+            Body.Children.Remove(item);
+            int column = i == 0 ? 0 : (i - 1) % 2;
+            item.MinHeight = 55;
+            item.Margin = new Thickness(column == 1 ? 3 : 0, 3, column == 0 && i > 0 ? 3 : 0, 3);
+            Grid.SetRow(item, (i + 1) / 2);
+            Grid.SetColumn(item, column);
+            if (i == 0)
+            {
+                Grid.SetColumnSpan(item,2);
+                item.SetResourceReference(Control.BackgroundProperty,"Tint");
+            }
+            grid.Children.Add(item);
+        }
+        Body.Children.Add(grid);
     }
     void TaskOptions()
     {
         if (mcp || working || InSheet || voiceCancel != null || room != null) return;
         if (!ConsumerMode) { QuickFind(); return; }
-        BeginSheet("更多操作", "完成", Dismiss);
+        BeginSheet("更多操作", "完成", BackSheet);
         Visible("Decline", false);
         if (!Guided) LinkRow("指给我看", "让模型标出位置，由你操作", () => { R("Guide").IsChecked = true; input.Focus(); }, "GuideOnce");
-        else LinkRow("帮我操作", "回到后台操作", () => { R("Silent").IsChecked = true; input.Focus(); }, "ReturnToWork");
+        else LinkRow("帮我操作", "直接执行，明确指定时才用后台", () => { R("Silent").IsChecked = true; input.Focus(); }, "ReturnToWork");
         LinkRow("只看下一步", "会请求模型，不执行动作", () => _ = Local(false, false, previewOnly: true), "ShowPlan");
-        LinkRow("保存任务", "Ctrl + S", SaveRecipe, "SaveText");
+        LinkRow("保存任务", "Ctrl + S", SaveRecipe, "SaveText", TaskOptions);
         LinkRow("查看窗口", "只在本机查看，Ctrl + R", () => _ = Local(true, false), "InspectHere");
         LinkRow("持续观察", "留在本机，随时停止", () => _ = Watch(), "Observe");
         LinkRow("桌面讲解", "选择一个窗口或显示器", OpenLesson, "PresentDesktop");
         LinkRow("离线练习", "只操作程序自带的练习窗口", () => _ = Local(false, true), "PracticeMore");
-        LinkRow("查找功能", "Ctrl + K", () => QuickFind(), "FindMore");
-        LinkRow("任务库", null, Library, "MyTasks");
+        LinkRow("查找功能", "Ctrl + K", () => QuickFind(), "FindMore", TaskOptions);
+        LinkRow("任务库", null, Library, "MyTasks", TaskOptions);
         LinkRow("紧凑模式", null, () => SetCompact(!compact), "ToggleSize");
         LinkRow(W.Topmost ? "取消置顶" : "窗口置顶", null, () => ClickControl("Pin"), "AlwaysOnTop");
-        LinkRow("查看耗时", null, Diagnostics, "ViewLatency");
+        LinkRow("查看耗时", null, Diagnostics, "ViewLatency", TaskOptions);
         var choices = Body.Children.OfType<Button>().ToArray();
         var group = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
         foreach (var item in choices)

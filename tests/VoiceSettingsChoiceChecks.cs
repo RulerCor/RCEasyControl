@@ -33,7 +33,7 @@ internal static class VoiceSettingsChoiceChecks
                 PanelUI.CheckSimpleVoiceRecovery();
                 Console.WriteLine("PASS automatic Chinese dictation and explicit recovery with advanced settings collapsed.");
                 await PanelUI.CheckReopenWhileCancelling();
-                Console.WriteLine("PASS dismissal, reopen before cancellation completes, and retention selection.");
+                Console.WriteLine("PASS dismissal, reopen before cancellation completes, and legacy preference preservation.");
                 await PanelUI.CheckCancelFileChoice();
                 Console.WriteLine("PASS cancelled picker result, repair controls restored, no source started.");
                 await PanelUI.CheckDeclineRepair();
@@ -59,6 +59,7 @@ internal static class VoiceSettingsChoiceChecks
 sealed partial class PanelUI
 {
     private bool ConsumerMode => false;
+    private void SpeakFace() { }
     private bool KeepsVoiceRunning => false;
     private bool IsDictating => false;
     private TextBlock T(string name) => throw new InvalidOperationException(name);
@@ -92,8 +93,9 @@ sealed partial class PanelUI
             var actions = panel.Body.Children.OfType<WrapPanel>().Single().Children.OfType<Button>().ToArray();
             var online = actions.Single(button => Equals(button.Content, "在线安装增强语音"));
             Require(!advanced.IsExpanded && ReferenceEquals(speech.Parent, details) &&
-                details.Children.OfType<ComboBox>().Count() == 2 && speech.SelectedIndex == 0,
-                "The default view must keep automatic selection and group language and retention under advanced settings.");
+                details.Children.OfType<ComboBox>().SequenceEqual(new[] { speech }) &&
+                !panel.Body.Children.OfType<ComboBox>().Any() && speech.SelectedIndex == 0,
+                "Automatic selection must remain selected, with only the language choice in collapsed details.");
             Require(message.Text.Contains(scenario.Status) && (online.Visibility == Visibility.Visible) == scenario.CanInstall,
                 "The setup status and online recovery must reflect available Chinese dictation.");
             Require(panel.voiceInstallJob == null && VoicePack.Inspections == 0, "Opening setup must not start installation.");
@@ -123,9 +125,9 @@ sealed partial class PanelUI
         panel.DismissVoiceSheet();
         Require(token.IsCancellationRequested, "Dismissing the sheet must cancel the real pending job.");
         var reopened = panel.OpenVoiceSheet();
-        Require(panel.voiceInstallJob != null && !pending.Task.IsCompleted && !old.Retention.IsEnabled,
+        Require(panel.voiceInstallJob != null && !pending.Task.IsCompleted && !old.Speech.IsEnabled,
             "The original job must still own its old, disabled controls.");
-        CheckRetention(reopened);
+        CheckLanguageOnly(reopened);
         Require(panel.accept.IsEnabled, "A newly opened sheet must have its own usable Save button.");
         // A stale finally must also leave a Save button disabled by the new sheet alone.
         panel.accept.IsEnabled = false;
@@ -133,11 +135,11 @@ sealed partial class PanelUI
         pending.SetResult(new VoicePack.RepairPlan());
         await panel.WaitForRepair();
         Require(old.Message.Text == "操作已取消。", "The old job must exit through the cancellation handler.");
-        Require(!panel.accept.IsEnabled && !old.Retention.IsEnabled && !old.Speech.IsEnabled,
+        Require(!panel.accept.IsEnabled && !old.Speech.IsEnabled,
             "Old cleanup must not enable the new sheet's Save button or the old detached choices.");
         Require(ReferenceEquals(panel.voiceModelLine, reopened.ModelLine) &&
             ReferenceEquals(panel.voiceLanguageChoice, reopened.Speech), "Old cleanup lost the reopened controls.");
-        CheckRetention(reopened);
+        CheckLanguageOnly(reopened);
         RequireNoSources();
         panel.DismissVoiceSheet();
     }
@@ -197,7 +199,7 @@ sealed partial class PanelUI
         var pending = VoicePack.PauseNextRepair();
         Click(repair);
         Require(voiceInstallJob != null && installingVoice && VoicePack.WaitingForRepair &&
-            !accept.IsEnabled && !sheet.Speech.IsEnabled && !sheet.Retention.IsEnabled &&
+            !accept.IsEnabled && !sheet.Speech.IsEnabled &&
             sheet.Cancel.Visibility == Visibility.Visible, "A pending repair must lock its sheet controls.");
         return pending;
     }
@@ -216,27 +218,25 @@ sealed partial class PanelUI
             sheet.Reinstall.IsEnabled && sheet.Replace.IsEnabled && sheet.Manual.IsEnabled &&
             !sheet.Online.IsEnabled && !sheet.Local.IsEnabled && sheet.Cancel.Visibility == Visibility.Collapsed,
             "Cancelling repair must restore the controls for an existing damaged pack.");
-        CheckRetention(sheet);
+        CheckLanguageOnly(sheet);
     }
 
-    private static void CheckRetention(VoiceSheet sheet)
+    private static void CheckLanguageOnly(VoiceSheet sheet)
     {
-        Require(sheet.Retention.IsEnabled && sheet.Retention.SelectedIndex == 2,
-            "The enhanced language must allow editing the saved 60-second choice.");
+        Require(sheet.Body.Children.OfType<ComboBox>().SequenceEqual(new[] { sheet.Speech }) && sheet.Speech.IsEnabled,
+            "Classic settings must keep the language choice and omit the retention choice.");
         sheet.Speech.SelectedIndex = 0;
-        Require(!sheet.Retention.IsEnabled, "System language must disable retention.");
         sheet.Speech.IsEnabled = false;
         sheet.Speech.SelectedItem = StreamingVoice.Language;
-        Require(!sheet.Retention.IsEnabled, "A disabled speech control must keep retention disabled.");
         sheet.Speech.IsEnabled = true;
         sheet.Speech.SelectedIndex = 0;
+        Require(sheet.Speech.SelectedIndex == 0, "System language must remain selectable.");
         sheet.Speech.SelectedItem = StreamingVoice.Language;
-        Require(sheet.Retention.IsEnabled, "Selecting enhanced language again must restore retention.");
-        sheet.Retention.SelectedIndex = 3;
-        var updated = new Preferences();
+        Require(Equals(sheet.Speech.SelectedItem, StreamingVoice.Language), "Enhanced language must remain selectable.");
+        var updated = new Preferences { VoiceWarmSeconds = 15, ListeningBudget = 50, LocalSpeechOnly = true };
         sheet.Apply(updated);
-        Require(updated.VoiceWarmSeconds == 300, "The reopened retention choice must apply to in-memory settings.");
-        sheet.Retention.SelectedIndex = 2;
+        Require(updated.VoiceWarmSeconds == 15 && updated.ListeningBudget == 50 && updated.LocalSpeechOnly,
+            "The voice package controls must not rewrite legacy settings, request limits, or audio routing.");
     }
 
     private static void RequireNoSources()
@@ -277,7 +277,8 @@ sealed partial class PanelUI
 
     private sealed class VoiceSheet
     {
-        internal readonly ComboBox Speech, Retention;
+        internal readonly StackPanel Body;
+        internal readonly ComboBox Speech;
         internal readonly TextBlock Message, ModelLine;
         internal readonly Button Verify, Online, Local, Reinstall, Replace, Manual, Cancel;
         internal readonly Action<Preferences> Apply;
@@ -285,7 +286,7 @@ sealed partial class PanelUI
         internal VoiceSheet(StackPanel body, ComboBox speech, TextBlock modelLine, Action<Preferences> apply)
         {
             Speech = speech;
-            Retention = body.Children.OfType<ComboBox>().Single(combo => combo != speech);
+            Body = body;
             Message = body.Children.OfType<TextBlock>().First();
             ModelLine = modelLine;
             var buttons = body.Children.OfType<WrapPanel>().Single().Children.OfType<Button>().ToArray();
@@ -312,10 +313,11 @@ sealed partial class PanelUI
     private Window W => ownerWindow ?? throw new InvalidOperationException("The detached sheet must not use a window.");
     private Window companion => null;
     private object recording => null;
+    private object room => null;
     private object liveCancel => null;
     private Button talkMic => null;
     private bool InSheet { get; set; }
-    private bool Muted => false;
+    private static bool Muted => false;
     private bool practiceOnly => true;
     private bool mcp => false;
 
@@ -330,13 +332,6 @@ sealed partial class PanelUI
         return line;
     }
 
-    private ComboBox SelectOption(string label, string[] entries, int index)
-    {
-        var combo = new ComboBox { ItemsSource = entries, SelectedIndex = index };
-        Body.Children.Add(combo);
-        return combo;
-    }
-
     private sealed class AudioStub
     {
         internal Task StopAsync() => throw new InvalidOperationException("Unexpected playback stop.");
@@ -348,6 +343,7 @@ internal sealed class Preferences
     internal string Voice;
     internal int VoiceWarmSeconds;
     internal int ListeningBudget;
+    internal bool LocalSpeechOnly;
 }
 
 internal enum VoiceFlowEnd { Cancelled, SessionChanged }
@@ -355,6 +351,7 @@ internal enum VoiceModelState { Cold, Warming, Ready, Installing, Failed }
 
 internal static class PilotVoice
 {
+    internal static string[] Languages() => Array.Empty<string>();
     internal static bool IsChineseLanguage(string language) =>
         language.Equals("zh", StringComparison.OrdinalIgnoreCase) ||
         language.StartsWith("zh-", StringComparison.OrdinalIgnoreCase);
@@ -366,8 +363,7 @@ internal static class StreamingVoice
     internal static int InstallAttempts { get; private set; }
     internal static VoiceModelState ModelState => VoiceModelState.Cold;
     internal static event Action ModelStateChanged { add { } remove { } }
-    internal static void SetRetention(int seconds) => throw new InvalidOperationException("Unexpected retention change.");
-    internal static void Release() => throw new InvalidOperationException("Unexpected voice release.");
+    internal static void SetAutomaticWarmth(bool foreground, bool conversation) => throw new InvalidOperationException("Unexpected warmth change.");
     internal static Task WarmAsync() => throw new InvalidOperationException("Unexpected voice warmup.");
 
     internal static Task<IDisposable> HoldForInstallAsync(CancellationToken cancel)

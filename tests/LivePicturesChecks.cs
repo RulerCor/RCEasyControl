@@ -121,6 +121,15 @@ static class LivePicturesChecks
             AssertSummary(request, original, direction);
             Complete(fixture, request, turn, "text_picture", "已看到夹具按钮。", recommendButton: true);
 
+            Reject<ArgumentException>(() => Take(live.SupplementAsync("   ", None)));
+            Check(ReferenceEquals(original, fixture.Scope.Last) && !fixture.Peer.HasBytes, "空白补充未取图，未传输");
+            turn = Take(live.RefreshPictureAsync(None));
+            request = fixture.Peer.Next("response.create");
+            Check(!ReferenceEquals(original, fixture.Scope.Last), "明确补图时重新读取");
+            AssertSummary(request, fixture.Scope.Last, direction);
+            AssertJpeg(Contents(request)[1], LivePicturesWindow.Width, LivePicturesWindow.BaseColor);
+            Complete(fixture, request, turn, "explicit_picture", "已按明确请求更新画面。");
+
             window.Present("显示敏感标签");
             const string sensitiveDirection = "核对是否还有可用观察";
             turn = Take(live.SendAsync(sensitiveDirection, None));
@@ -132,8 +141,8 @@ static class LivePicturesChecks
             Equal(1, Contents(request).Length, "敏感控件出现时整张 JPEG 省略");
             AssertSummary(request, original, sensitiveDirection);
             Complete(fixture, request, turn, "sensitive_omitted", "已核对允许分享的控件。");
-            Reject<InvalidOperationException>(() => Take(live.SupplementAsync("", None)));
-            Check(live.Read().Requests == 2 && !fixture.Peer.HasBytes, "仅补图无法绕过敏感标签屏蔽");
+            Reject<InvalidOperationException>(() => Take(live.RefreshPictureAsync(None)));
+            Check(live.Read().Requests == 3 && !fixture.Peer.HasBytes, "仅补图无法绕过敏感标签屏蔽");
         }
 
         window.Present("初始");
@@ -282,7 +291,7 @@ static class LivePicturesChecks
             fixture.Release();
             AssertSilent(fixture, 1);
             Equal(LiveSession.State.Interrupted, live.Read().Status, "取消后会话报告本轮已停止");
-            Reject<InvalidOperationException>(() => Take(live.SupplementAsync("", None)));
+            Reject<InvalidOperationException>(() => Take(live.RefreshPictureAsync(None)));
 
             const string barrier = "检查取消后新一轮";
             turn = Take(live.SendAsync(barrier, None));

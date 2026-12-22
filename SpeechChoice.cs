@@ -185,12 +185,24 @@ sealed partial class PanelUI
 
     void WireSpeechChoice(Window window, TextBox editor, SpeechChoice card)
     {
+        var pending = PendingSpeech(editor);
+        var removed = new HashSet<string>(StringComparer.Ordinal);
         editor.TextChanged += (s, e) =>
         {
-            if (PendingSpeech(editor).Count != 0)
+            if (pending.Count != 0 || removed.Count != 0)
             {
                 string text = editor.Text.Replace("\r\n", "\n");
-                PendingSpeech(editor).RemoveAll(original => text.IndexOf(original, StringComparison.Ordinal) < 0);
+                bool Present(string original) => text.IndexOf(original, StringComparison.Ordinal) >= 0;
+                pending.AddRange(removed.Where(Present));
+                // 原话离开草稿后仍可能被撤销恢复。撤销历史清除后才丢弃缺席的原话。
+                if (e.UndoAction == UndoAction.Clear)
+                    removed.Clear();
+                else
+                {
+                    removed.RemoveWhere(Present);
+                    removed.UnionWith(pending.Where(original => !Present(original)));
+                }
+                pending.RemoveAll(original => !Present(original));
             }
             ClearSpeechChoices();
         };

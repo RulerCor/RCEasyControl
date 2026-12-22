@@ -88,7 +88,9 @@ internal static class SpeechChoiceChecks
             Label(card, "SpeechChoiceDetail").Contains("歧义"), "歧义应保留原话并禁用采用");
         Click(Find<Button>(card, "KeepSpeechOriginal"));
         Require(!card.Showing && Input(panel).Text == "点击直答", "保留原话改变了输入框");
+        await EditAndUndo(panel, target, Input(panel), panel.Get<Button>("Run"), "点击直答", "直达");
         Input(panel).Clear();
+        await Read(panel);
         await Dictate(panel, "点击 #1");
         Require(!Card(panel).Showing && Input(panel).Text == "点击 #1", "显式编号应经过既有语法");
     }
@@ -314,11 +316,39 @@ internal static class SpeechChoiceChecks
         await WaitUntil(() => card.Showing, "浮窗应显示冲突备选警示");
         Require(!Adopt(card).IsVisible, "与其他可见控件冲突时不能采用");
         Click(Find<Button>(win, "KeepDraft"));
+        await EditAndUndo(panel, target, Field<TextBox>(panel, "phrase"), Find<Button>(win, "TalkAction"),
+            "点击索引画板", "词汇查阅");
+    }
+
+    static async Task EditAndUndo(PanelUI panel, Fixture target, TextBox editor, Button run, string raw, string correctedName)
+    {
+        panel.Get<CheckBox>("Dry").IsChecked = false;
         long version = Field<long>(panel, "revision");
-        Click(Find<Button>(win, "TalkAction"));
-        await Drain();
-        Require(Field<TextBox>(panel, "phrase").Text == "点击索引画板" &&
-            Field<long>(panel, "revision") == version && target.Clicks == 0, "保留浮窗原话不能绕过核实");
+        void RequireBlocked(string message)
+        {
+            Click(run);
+            Require(editor.Text == raw && Field<long>(panel, "revision") == version && target.Clicks == 0 &&
+                !Visible(panel, "Shade") && Text(panel, "State").Contains("这段听写需要核实"), message);
+        }
+
+        RequireBlocked("加入输入框的歧义原话必须先核实");
+        editor.Select(2, raw.Length - 2);
+        editor.SelectedText = correctedName;
+        string corrected = "点击" + correctedName;
+        Require(editor.Text == corrected && editor.CanUndo, "需要一条可撤销的控件名改写");
+        editor.Undo();
+        Require(editor.Text == raw && editor.CanRedo, "WPF 撤销应恢复听写原话");
+        RequireBlocked("WPF 撤销恢复的歧义原话必须继续要求核实");
+
+        editor.Redo();
+        Require(editor.Text == corrected, "WPF 重做应恢复已改写的指令");
+        Click(run);
+        await WaitUntil(() => Visible(panel, "Shade"), "改用准确的控件名后应进入操作确认");
+        Require(Field<long>(panel, "revision") > version && target.Clicks == 0 &&
+            (string)panel.Get<Button>("Accept").Content == "允许本次操作", "改写后仍须先确认操作");
+        Click(panel, "Decline");
+        await WaitUntil(() => !Field<bool>(panel, "working"), "拒绝后应结束这次操作");
+        Require(target.Clicks == 0, "拒绝后不得操作夹具控件");
     }
 
     static async Task WindowsFinalEvidence(LocalStore store)
@@ -355,6 +385,8 @@ internal static class SpeechChoiceChecks
     static PanelUI Open(LocalStore store, Fixture target, Fixture other = null)
     {
         var panel = Create(store);
+        Require(panel.Get<RadioButton>("Local").IsChecked == true && panel.Get<CheckBox>("Picture").IsChecked == false &&
+            panel.Get<CheckBox>("Ocr").IsChecked == false, "语音夹具只能在本地控件模式运行");
         panel.W.Show();
         var picker = panel.Get<ComboBox>("Picker");
         picker.ItemsSource = other == null ? new[] { target.Target } : new[] { target.Target, other.Target };

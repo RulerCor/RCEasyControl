@@ -16,7 +16,7 @@ sealed partial class PanelUI
         liveCommands = new UniformGrid { Rows = 1, Visibility = Visibility.Collapsed };
         BuildLiveCallout(liveCommands, create);
         pauseLink = create("HoldLive", "暂停本轮", HoldLive);
-        refreshLink = create("RefreshLive", "补充画面", () => _ = SendLive("", true));
+        refreshLink = create("RefreshLive", "补充画面", () => _ = SendLive("", true, pictureOnly: true));
         followLink = create("FollowLive", "停止跟随", ToggleFollow);
         refreshLink.ToolTip = "为当前文字指令重新读取并发送一张窗口画面，将产生新一轮用量。";
         followLink.ToolTip = "只为尚未提交的指令补充变化图。关闭后仍会按原授权附上首次画面。";
@@ -39,9 +39,22 @@ sealed partial class PanelUI
             "中止当前回复，停止收音与画面跟随，保留连接和输入框内容。";
         refreshLink.Visibility = livePictureAllowed ? Visibility.Visible : Visibility.Collapsed;
         followLink.Visibility = liveFollowAllowed ? Visibility.Visible : Visibility.Collapsed;
-        refreshLink.IsEnabled = NewLiveTurn && livePictureAllowed && !liveMicReserved;
+        RefreshSupplementControls();
         followLink.IsEnabled = NewLiveTurn && liveFollowAllowed;
         followLink.Content = liveFollowing ? "停止跟随" : "恢复跟随";
+    }
+    void RefreshSupplementControls()
+    {
+        if (!liveReady || talkHintButton == null || refreshLink == null)
+            return;
+        string anchor = live.TextDirection;
+        bool ready = NewLiveTurn && anchor != null;
+        refreshLink.IsEnabled = ready && livePictureAllowed && !liveMicReserved;
+        talkHintButton.IsEnabled = ready && !string.IsNullOrWhiteSpace(phrase.Text);
+        string caption = anchor == null ? "请先发送新的文字指令。" :
+            "沿用本轮文字指令　" + (anchor.Length <= 44 ? anchor : anchor.Substring(0, 44) + "…");
+        talkHintButton.ToolTip = caption + (livePictureAllowed ? "\n会按授权重新读窗，附上可分享的画面。" : "");
+        refreshLink.ToolTip = caption + "\n仅重新读取和发送获准的窗口画面，不提交编辑框的草稿。";
     }
     void HoldLive()
     {

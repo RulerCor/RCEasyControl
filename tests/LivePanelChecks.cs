@@ -325,6 +325,17 @@ static partial class LivePanelChecks
                         "回环收到尺寸受限的可解码 JPEG。");
                 }
             }
+            var original = scope.Last;
+            var before = f.Panel.LiveFixtureSession.Read().Requests;
+            f.Panel.LiveFixturePhrase.Text = "   ";
+            var extra = f.CompanionButton("TalkGuide");
+            Require(!extra.IsEnabled && f.CompanionButton("RefreshLive").IsEnabled, "空白补充说明禁用，可单独选择补充画面。");
+            DispatchClick(extra);
+            PumpFor(200);
+            Require(ReferenceEquals(scope.Last, original) && !peer.HasBytes && before == f.Panel.LiveFixtureSession.Read().Requests,
+                "空白补充不会取消建议、重读或发图。");
+            f.Panel.LiveFixturePhrase.Text = "只解释这个按钮";
+            Require(extra.IsEnabled && extra.ToolTip.ToString().Contains("查看选定夹具画面"), "有文字后可补充，并能核实原指令。");
             Click(f.CompanionButton("HideCompanion"));
             Require(!f.Panel.LiveFixtureConnecting && !scope.Active, "收起已连接的浮窗即撤销画面授权。");
             f.ShowCompanion();

@@ -98,6 +98,12 @@ static class LiveSessionChecks
             Equal("样例按钮", old.Label, "只读建议包含可见名称");
             Equal(0, window.Dispatches, "模型输出不能操作窗口");
 
+            int reads = window.Reads;
+            foreach (var blank in new string[] { null, "", " ", "\t\n" })
+                Reject<ArgumentException>(() => Take(live.SupplementAsync(blank, None)));
+            Require(!peer.HasBytes && window.Reads == reads && live.Read().Suggestion?.Turn == old.Turn &&
+                live.TextDirection == "查看可控项", "空白补充没有新增观察、发送或作废当前建议");
+
             window.Sensitive = true;
             var next = Take(live.SupplementAsync("补充一条说明", None));
             var supplied = peer.Next("response.create");
@@ -294,6 +300,10 @@ static class LiveSessionChecks
         {
             var live = fixture.Session;
             var peer = fixture.Peer;
+            const string textBeforeSpeech = "前一轮的文字方向";
+            var initial = Request(fixture, textBeforeSpeech);
+            Give(peer, initial, "prior_text_round", "这里有按钮。", "press", 1, "");
+            Wait(() => live.Read().CanReview && live.TextDirection == textBeforeSpeech, "语音前有未处理的文字建议");
             live.StartMic(true);
             var input = Take(fixture.Opened.Task);
             input.HoldRelease = releaseMicrophone;
@@ -313,11 +323,18 @@ static class LiveSessionChecks
                 peer.AudioCommitted("review_voice_item");
                 peer.AudioItem("review_voice_item");
                 var response = peer.Next("response.create");
+                Require(!Json.Dump(UserPayload(response)).Contains(textBeforeSpeech) && live.TextDirection == null,
+                    "新语音轮没有带入前一轮未处理文字");
                 Give(peer, response, "review_voice", "请核对这个操作。", "press", 1, "");
                 peer.Next("conversation.item.delete");
                 peer.AudioDeleted("review_voice_item");
                 Wait(() => live.Read().CanReview, "得到可核对音频建议");
                 Require(live.Read().MicActive && live.MicrophoneBusy, "核对前仍可监听");
+                int reads = fixture.Mock.Reads;
+                Reject<InvalidOperationException>(() => Take(live.SupplementAsync("不要沿用旧文字", None)));
+                Reject<InvalidOperationException>(() => Take(live.RefreshPictureAsync(None)));
+                Require(!peer.HasBytes && live.Read().CanReview && fixture.Mock.Reads == reads,
+                    "语音后不能补发旧文字或图片，保留当前建议");
 
                 var entered = Signal<bool>();
                 var approve = Signal<bool>();

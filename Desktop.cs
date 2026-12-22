@@ -132,6 +132,12 @@ static class Native
         return GetClassName(h, name, name.Capacity) > 0 ? name.ToString() : "";
     }
 
+    internal static bool IsWpfWindow(IntPtr h)
+    {
+        string cls = ClassName(h);
+        return cls.StartsWith("HwndWrapper[", StringComparison.Ordinal) && cls.EndsWith("]", StringComparison.Ordinal);
+    }
+
     static bool IsRichEdit(string cls) => cls.Equals("RichEdit20W", StringComparison.OrdinalIgnoreCase) ||
         cls.Equals("RichEdit50W", StringComparison.OrdinalIgnoreCase) || cls.Equals("RichEditD2DPT", StringComparison.OrdinalIgnoreCase);
 
@@ -973,6 +979,7 @@ class Item
     internal string nativeName;
     internal bool? selected;
     internal bool? checkState;
+    internal bool wpfCheckBox;
     internal string selectionDenial;
     internal bool SelectionRow => kind == "TreeItem" || kind == "DataItem";
     internal string SelectionName => nativeName != null ? Desktop.Short(nativeName) :
@@ -998,7 +1005,7 @@ class View
     public Target target;
     public DateTime created = DateTime.UtcNow;
     public bool truncated;
-    internal bool classic;
+    internal bool classic, wpf;
     internal int sourceWidth, sourceHeight;
     internal Int32Rect crop;
     internal uint frameRoute, setupUs, frameUs, copyUs;
@@ -1042,8 +1049,10 @@ static class Desktop
         UI.IsScrollPatternAvailableProperty,ScrollPattern.VerticallyScrollableProperty,ScrollPattern.VerticalScrollPercentProperty,
         UI.IsExpandCollapsePatternAvailableProperty,ExpandCollapsePattern.ExpandCollapseStateProperty};
     static readonly AutomationProperty[] ValidationProperties = ItemProperties.Where(p => p != UI.BoundingRectangleProperty).ToArray();
+    static readonly AutomationProperty[] WpfItemProperties = ItemProperties.Concat(new[] { UI.FrameworkIdProperty, UI.ClassNameProperty }).ToArray();
     static readonly CacheRequest Details = Cache(TreeScope.Element, Automation.RawViewCondition, ValidationProperties);
     static readonly CacheRequest LocationDetails = Cache(TreeScope.Element, Automation.RawViewCondition, ItemProperties);
+    static readonly CacheRequest WpfLocationDetails = Cache(TreeScope.Element, Automation.RawViewCondition, WpfItemProperties);
 
     static CacheRequest Cache(TreeScope scope, System.Windows.Automation.Condition filter, params AutomationProperty[] properties)
     {
@@ -1127,8 +1136,10 @@ static class Desktop
             // Validate the projection against a raw snapshot that included hidden and non-control peers.
             var filter = new AndCondition(Automation.ControlViewCondition, new PropertyCondition(UI.ProcessIdProperty, target.Pid),
                 new PropertyCondition(UI.IsPasswordProperty, false));
-            var tree = root.GetUpdatedCache(Cache(TreeScope.Subtree, filter, includeBounds ? ItemProperties : ValidationProperties));
-            var result = new View { target = target };
+            bool wpf = includeBounds && !foreign && Native.IsWpfWindow(target.H);
+            var props = wpf ? WpfItemProperties : includeBounds ? ItemProperties : ValidationProperties;
+            var tree = root.GetUpdatedCache(Cache(TreeScope.Subtree, filter, props));
+            var result = new View { target = target, wpf = wpf };
             var queue = new Queue<UI>();
             foreach (UI child in tree.CachedChildren)
                 queue.Enqueue(child);
@@ -1149,7 +1160,7 @@ static class Desktop
                 Require(seen.Add(id), "窗口返回了重复的控件身份，请重新读取窗口。");
                 if (e.Cached.ControlType == ControlType.TitleBar)
                     continue;
-                var item = ReadItem(target, e, id, includeBounds);
+                var item = ReadItem(target, e, id, includeBounds, wpf);
                 if (item != null)
                 {
                     if (result.items.Count == MaxItems)
@@ -1250,21 +1261,19 @@ static class Desktop
         return string.Join(".", rid);
     }
 
-    static Item CurrentItem(Target t, UI e, bool includeBounds = false)
-    {
-        var node = e.GetUpdatedCache(includeBounds ? LocationDetails : Details);
-        return ReadItem(t, node, RuntimeId(node), includeBounds);
-    }
-
     static Item CurrentItem(Target t, Item item, bool includeBounds = false)
     {
         if (item.hwnd == IntPtr.Zero)
-            return CurrentItem(t, item.node, includeBounds);
+        {
+            bool wpf = includeBounds && item.wpfCheckBox && Native.IsWpfWindow(t.H);
+            var node = item.node.GetUpdatedCache(wpf ? WpfLocationDetails : includeBounds ? LocationDetails : Details);
+            return ReadItem(t, node, RuntimeId(node), includeBounds, wpf);
+        }
         Item live;
         return Native.TryFormsItem(t, item.hwnd, out live, includeBounds) ? live : null;
     }
 
-    static Item ReadItem(Target t, UI node, string rid, bool includeBounds)
+    static Item ReadItem(Target t, UI node, string rid, bool includeBounds, bool wpf)
     {
         var c = node.Cached;
         var h = new IntPtr(c.NativeWindowHandle);
@@ -1333,8 +1342,16 @@ static class Desktop
             name = "垂直滚动区域";
         if (name == "" && op == "range")
             name = "滑块";
+        bool wpfCheckBox = wpf && op == "toggle" && h == IntPtr.Zero &&
+            Equals(node.GetCachedPropertyValue(UI.FrameworkIdProperty, true), "WPF") &&
+            Equals(node.GetCachedPropertyValue(UI.ClassNameProperty, true), "CheckBox");
+        bool? checkState = null;
         if (op == "toggle" && node.GetCachedPropertyValue(TogglePattern.ToggleStateProperty, true) is ToggleState state)
+        {
             name += " [" + state + "]";
+            if (wpfCheckBox && (state == ToggleState.On || state == ToggleState.Off))
+                checkState = state == ToggleState.On;
+        }
         if (selectionRow ? selected == true : op == "select" && Flag(node, SelectionItemPattern.IsSelectedProperty))
             name += " [已选]";
         return new Item
@@ -1346,6 +1363,8 @@ static class Desktop
             rid = rid,
             nativeName = richClass == null ? c.Name : name,
             selected = selected,
+            checkState = checkState,
+            wpfCheckBox = wpfCheckBox,
             selectionDenial = !selectionRow || op == "select" ? null : !c.IsEnabled ? "此项目已禁用，无法选择。" :
                 "此项目未提供可核实的辅助功能选择。",
             minimum = minimum,
@@ -1376,6 +1395,7 @@ static class Desktop
             bool owned = Native.CheckChildren(t, cancel);
             if (picture)
                 Require(owned, Foreign);
+            result.wpf &= owned;
             t.Check();
             return result;
         }, cancel);
@@ -1456,7 +1476,8 @@ static class Desktop
     internal static bool SameItem(Item original, Item live, bool selectionReceipt = false)
     {
         if (live == null || live.rid != original.rid || live.op != original.op || live.kind != original.kind ||
-            (selectionReceipt ? live.nativeName != original.nativeName : live.checkState != original.checkState || live.name != original.name || live.selected != original.selected) ||
+            (selectionReceipt ? live.nativeName != original.nativeName : live.name != original.name || live.selected != original.selected ||
+                original.hwnd != IntPtr.Zero && live.checkState != original.checkState) ||
             live.direct != original.direct || live.richClass != original.richClass || live.minimum != original.minimum ||
             live.maximum != original.maximum || live.position != original.position || !Native.RadioRoute.Same(original.radio, live.radio))
             return false;
@@ -1563,6 +1584,9 @@ static class Desktop
         var live = ReadWindow(v.target, () => CurrentItem(v.target, retained ?? item, verifyLocation), cancel);
         Require(SameItem(original, live) && (!expansion || live.expansion == original.expansion) &&
             (!verifyLocation || live.bounds == original.bounds && live.nativeName == original.nativeName), Changed);
+        bool wpfSwitch = verifyLocation && s.op == "toggle" && original.wpfCheckBox;
+        if (wpfSwitch)
+            Require(live.wpfCheckBox && live.checkState.HasValue && live.checkState == original.checkState, Changed);
         bool direct = live.IsDirect(s.op);
         Require(!strict || direct, "控件不支持定向消息。");
         v.target.Check();
@@ -1637,6 +1661,9 @@ static class Desktop
                     break;
                 case "toggle":
                     var toggle = (TogglePattern)node.GetCurrentPattern(TogglePattern.Pattern);
+                    if (wpfSwitch)
+                        Require(Equals(node.GetCurrentPropertyValue(TogglePattern.ToggleStateProperty, true),
+                            live.checkState == true ? ToggleState.On : ToggleState.Off), Changed);
                     Native.BeforeControlDispatch(cancel, beforeDispatch);
                     toggle.Toggle();
                     break;

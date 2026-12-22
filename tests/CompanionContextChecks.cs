@@ -43,6 +43,7 @@ static class CompanionContextChecks
             var cases = new (string Name, Func<Task> Run)[]
             {
                 ("绑定、最近三轮、短文字、到期和迟到完成", ContextState),
+                ("指代只在明确沿用后进入模型授权，不能沿用听写或粘贴", ExplicitContinuation),
                 ("引导后修改要求，完整预览与逐步确认", GuideThenAction),
                 ("批准后只投递一次后台动作，动作摘要不续接", ApproveBackgroundAction),
                 ("逐次选择沿用，取消后从新要求开始", SingleUse),
@@ -104,6 +105,36 @@ static class CompanionContextChecks
             Must(!context.HasHistory, "未经校验的短文本进入历史");
         }
         return Task.CompletedTask;
+    }
+
+    static async Task ExplicitContinuation()
+    {
+        using var rig = new Rig();
+        const string reference = "请帮我点它。";
+        await rig.Seed();
+        rig.Editor.Text = reference;
+        Click(rig.Action);
+        Must(!rig.InSheet && rig.Server.Received.Length == 1 && rig.Clicks == 0, "未主动沿用时接受了指代");
+        Click(rig.Continue);
+        await rig.Review(reference);
+        Must(rig.ReviewText.Contains(First) && rig.ReviewText.Contains(reference) &&
+            rig.Server.Received.Length == 1 && rig.Clicks == 0, "确认前缺少沿用内容或已外发");
+        Click(rig.Button("Decline"));
+        await rig.Idle();
+        Must(rig.Server.Received.Length == 1 && !rig.Continue.IsVisible && rig.Clicks == 0, "拒绝指代后仍外发、执行或保留上下文");
+
+        await rig.Seed();
+        Click(rig.Continue);
+        rig.Editor.RaiseEvent(new DataObjectPastingEventArgs(new DataObject(DataFormats.UnicodeText, Next), false, DataFormats.UnicodeText));
+        rig.Editor.Text = Next;
+        Click(rig.Action);
+        Must(!rig.InSheet && rig.Server.Received.Length == 2 && rig.Clicks == 0, "粘贴指代绕过沿用来源检查");
+        rig.Reopen();
+        await rig.Seed();
+        Click(rig.Continue);
+        rig.Panel.AdoptFixtureSpeech(reference);
+        Click(rig.Action);
+        Must(!rig.InSheet && rig.Server.Received.Length == 3 && rig.Clicks == 0, "听写指代绕过沿用来源检查");
     }
 
     static async Task GuideThenAction()

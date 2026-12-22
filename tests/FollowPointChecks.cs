@@ -16,10 +16,12 @@ internal static class FollowPointChecks
 {
     const string Locate = "查询按钮在哪？";
     const string Follow = "帮我点刚才那个";
+    const string DarkMode = "深色模式";
     static readonly TimeSpan Limit = TimeSpan.FromSeconds(5);
+    static volatile ForegroundFixture foregroundFixture;
 
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
         Console.OutputEncoding = new UTF8Encoding(false);
         const string prefix = "RCEasyControl-RangeChecks-";
@@ -31,6 +33,8 @@ internal static class FollowPointChecks
             Console.Error.WriteLine("请用 PrivateRun 创建隔离桌面。");
             return 2;
         }
+        if (args.Length > 1 || args.Length == 1 && args[0] != "--legacy" && args[0] != "--wpf")
+            return 2;
         foreach (var key in new[] { "URL", "MODEL", "KEY", "RESPONSES" })
             Environment.SetEnvironmentVariable("RCEASYCONTROL_" + key, null, EnvironmentVariableTarget.Process);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -61,6 +65,19 @@ internal static class FollowPointChecks
                 ("先定位再开关、同状态、批准时变化与实际回读", LinkedSwitch),
                 ("两块面板各自核对", ParallelPanels)
             };
+            var wpf = new (string Name, Func<Rig, Task> Run)[]
+            {
+                ("WPF 两轮指代、确认、前台许可、二态回读及无操作", WpfSwitchRoundTrip),
+                ("WPF 默认模板同名文字沿用位置选择", WpfDefaultCaption),
+                ("WPF 严格后台和未选择协作模式均拒绝投递", WpfSwitchRoutes),
+                ("WPF 核对前后状态变化、重名、同址替换及位置移动", WpfSwitchDrift),
+                ("WPF 目标出现密码控件时拒绝投递", WpfSwitchPrivacy),
+                ("WPF 半选拒绝，切成半选时停止且不重试", WpfThreeState),
+                ("WPF 回读出现同名控件时停止", WpfReceiptDuplicate),
+                ("WPF 控件名称与窗口来源限制", WpfSwitchSource)
+            };
+            if (args.Length == 1 && args[0] == "--wpf")
+                cases = wpf;
             int passed = 0;
             foreach (var check in cases)
             {
@@ -387,6 +404,268 @@ internal static class FollowPointChecks
         Require(presses == 3, "标签伪造的状态触发切换");
     }
 
+    static async Task WpfSwitchRoundTrip(Rig rig)
+    {
+        rig.Mode("Automatic");
+        var box = rig.Primary.AddSwitch(DarkMode);
+        var other = rig.Secondary.AddSwitch(DarkMode);
+        int changes = 0;
+        box.Checked += (_, __) => changes++;
+        box.Unchecked += (_, __) => changes++;
+
+        var observed = await LocateWpfSwitch(rig);
+        Require(observed.wpfCheckBox && observed.checkState == false && !observed.direct && box.IsChecked == false,
+            "定位应通过 UIA 读到 Off，无需投递。");
+        await rig.Submit("关闭它", false);
+        Require(rig.State.Contains("无需操作") && changes == 0, "WPF 已关闭时无需切换。");
+
+        await LocateWpfSwitch(rig);
+        await ReviewWpfSwitch(rig, true);
+        Require(changes == 0, "批准前不得切换 WPF 复选框。");
+        Click(rig.Panel.Get<Button>("Decline"));
+        await rig.Idle();
+        Require(changes == 0, "拒绝后仍投递。");
+
+        await LocateWpfSwitch(rig);
+        await ReviewWpfSwitch(rig, true);
+        await AcceptWpfSwitch(rig, grant: false);
+        Require(changes == 0 && rig.State.Contains("已停止前台协作"), "前台许可失败后仍投递。" + rig.State);
+
+        await LocateWpfSwitch(rig);
+        await ReviewWpfSwitch(rig, true);
+        await AcceptWpfSwitch(rig);
+        Require(changes == 1 && box.IsChecked == true && other.IsChecked == false && rig.State.Contains("当前已勾选"),
+            "只应切换授权窗口一次并读到 On。" + rig.State);
+        await LocateWpfSwitch(rig);
+        await rig.Submit("帮我打开它", false);
+        Require(changes == 1 && rig.State.Contains("无需操作"), "重复打开 WPF 复选框仍投递。");
+
+        await LocateWpfSwitch(rig);
+        await ReviewWpfSwitch(rig, false);
+        await AcceptWpfSwitch(rig);
+        Require(changes == 2 && box.IsChecked == false && rig.State.Contains("当前未勾选"), "关闭后的状态未核实。" + rig.State);
+    }
+
+    static async Task WpfSwitchRoutes(Rig rig)
+    {
+        var box = rig.Primary.AddSwitch(DarkMode);
+        rig.Mode("Guide");
+        await LocateWpfSwitch(rig);
+        await rig.Refuse("帮我打开它", "后台模式已停止");
+        rig.Compatible();
+        await LocateWpfSwitch(rig);
+        await rig.Refuse("帮我打开它", "「自动」或「前台」");
+        Require(box.IsChecked == false, "缺少合适的前台协作路线时仍切换。");
+    }
+
+    static async Task WpfDefaultCaption(Rig rig)
+    {
+        rig.Mode("Automatic");
+        var box = rig.Primary.AddSwitch(DarkMode, caption: DarkMode);
+        rig.Start(DarkMode + "在哪", true);
+        await Until(() => rig.Panel.FollowSheet || !rig.Panel.FollowBusy, "等待同名文字的位置选择");
+        Require(rig.Panel.FollowSheet && rig.SheetTitle == "选择要标记的位置", "同名文字仍应保留位置选择。" + rig.State);
+        var choices = rig.Panel.Get<StackPanel>("SheetBody").Children.OfType<ListBox>().Single();
+        var entries = choices.Items.OfType<ListBoxItem>().ToArray();
+        Require(entries.Any(e => ((LocalGuide.Candidate)e.Tag).ControlKind == "Text"), "默认模板应暴露同名文字。");
+        choices.SelectedItem = entries.Single(e => ((LocalGuide.Candidate)e.Tag).ControlKind == "CheckBox");
+        await rig.Accept();
+        Require(rig.State.Contains("控件列表") && box.IsChecked == false, "选择位置时不得提前切换。" + rig.State);
+        await ReviewWpfSwitch(rig, true);
+        await AcceptWpfSwitch(rig);
+        Require(box.IsChecked == true && rig.State.Contains("当前已勾选"), "选择复选框后应核对并打开。" + rig.State);
+    }
+
+    static async Task WpfSwitchDrift(Rig rig)
+    {
+        rig.Mode("Together");
+        var box = rig.Primary.AddSwitch(DarkMode);
+        await LocateWpfSwitch(rig);
+        box.IsChecked = true;
+        await rig.Refuse("帮我打开它", "位置已变化");
+
+        box.IsChecked = false;
+        await LocateWpfSwitch(rig);
+        await ReviewWpfSwitch(rig, true);
+        box.IsChecked = true;
+        await AcceptWpfSwitch(rig);
+        Require(box.IsChecked == true && rig.State.Contains("位置已变化"), "确认期间状态改变仍切换。" + rig.State);
+
+        box.IsChecked = false;
+        await LocateWpfSwitch(rig);
+        await ReviewWpfSwitch(rig, true);
+        var sibling = rig.Primary.AddSwitch(DarkMode, 126);
+        sibling.IsEnabled = false;
+        await AcceptWpfSwitch(rig);
+        Require(box.IsChecked == false && sibling.IsChecked == false && rig.State.Contains("同名"), "出现禁用的重名控件后仍切换。" + rig.State);
+        rig.Primary.Remove(sibling);
+
+        await LocateWpfSwitch(rig);
+        await ReviewWpfSwitch(rig, true);
+        rig.Primary.Remove(box);
+        var replacement = rig.Primary.AddSwitch(DarkMode);
+        await AcceptWpfSwitch(rig);
+        Require(replacement.IsChecked == false && rig.State.Contains("位置已变化"), "旧指代落在同址新控件上。" + rig.State);
+
+        await LocateWpfSwitch(rig);
+        await ReviewWpfSwitch(rig, true);
+        Canvas.SetTop(replacement, 126);
+        rig.Primary.Window.UpdateLayout();
+        await AcceptWpfSwitch(rig);
+        Require(replacement.IsChecked == false && rig.State.Contains("位置已变化"), "复选框位置移动后仍投递。" + rig.State);
+    }
+
+    static async Task WpfSwitchPrivacy(Rig rig)
+    {
+        rig.Mode("Automatic");
+        var box = rig.Primary.AddSwitch(DarkMode);
+        await LocateWpfSwitch(rig);
+        await ReviewWpfSwitch(rig, true);
+        rig.Primary.AddPasswordField();
+        await AcceptWpfSwitch(rig);
+        Require(box.IsChecked == false && rig.State.Contains("发现密码控件"), "窗口出现密码框后仍投递。" + rig.State);
+    }
+
+    static async Task WpfThreeState(Rig rig)
+    {
+        rig.Mode("Automatic");
+        var box = rig.Primary.AddSwitch(DarkMode);
+        box.IsThreeState = true;
+        box.IsChecked = null;
+        var observed = await LocateWpfSwitch(rig);
+        Require(observed.wpfCheckBox && observed.checkState == null && observed.name.EndsWith("[Indeterminate]", StringComparison.Ordinal),
+            "半选状态不可用于指代切换。" + observed.name);
+        await rig.Refuse("关闭它", "仅支持状态明确");
+        Require(box.IsChecked == null, "半选状态仍切换。");
+
+        box.IsChecked = true;
+        int indeterminate = 0, uncheckedCount = 0;
+        box.Indeterminate += (_, __) => indeterminate++;
+        box.Unchecked += (_, __) => uncheckedCount++;
+        await LocateWpfSwitch(rig);
+        await ReviewWpfSwitch(rig, false);
+        await AcceptWpfSwitch(rig);
+        Require(box.IsChecked == null && indeterminate == 1 && uncheckedCount == 0 && rig.State.Contains("无法核实"),
+            "三态控件 On → Indeterminate 必须停在第一次切换并报告未知。" + rig.State);
+        await rig.Refuse("关闭它", "一次核对");
+        Require(indeterminate == 1 && uncheckedCount == 0, "未知结果后发生了第二次切换。");
+    }
+
+    static async Task WpfReceiptDuplicate(Rig rig)
+    {
+        rig.Mode("Automatic");
+        var box = rig.Primary.AddSwitch(DarkMode);
+        int changes = 0;
+        box.Checked += (_, __) => { changes++; rig.Primary.AddSwitch(DarkMode, 126); };
+        await LocateWpfSwitch(rig);
+        await ReviewWpfSwitch(rig, true);
+        await AcceptWpfSwitch(rig);
+        Require(changes == 1 && box.IsChecked == true && rig.State.Contains("无法核实"),
+            "回读出现重名时不得发布成功。" + rig.State);
+    }
+
+    static async Task WpfSwitchSource(Rig rig)
+    {
+        rig.Mode("Automatic");
+        var box = rig.Primary.AddSwitch(DarkMode + " [Off]");
+        box.IsChecked = true;
+        var item = await LocateWpfSwitch(rig, DarkMode + " [Off]");
+        Require(item.checkState == true, "状态应来自 UIA。" + item.name);
+        await rig.Refuse("帮我关闭它", "仅支持状态明确");
+
+        using var form = new Forms.Form { Text = "自建 WPF 宿主", Width = 300, Height = 220, ShowInTaskbar = false };
+        form.Show();
+        using var child = new HwndSource(new HwndSourceParameters("自建子窗口", 200, 50)
+        {
+            ParentWindow = form.Handle,
+            WindowStyle = 0x50000000,
+            PositionX = 18,
+            PositionY = 18
+        });
+        var hosted = new CheckBox { Content = "启用", IsChecked = false, Width = 140, Height = 30 };
+        AutomationProperties.SetName(hosted, DarkMode);
+        child.RootVisual = hosted;
+        hosted.UpdateLayout();
+        var target = NewTarget(form.Handle, form.Text);
+        rig.Picker.ItemsSource = new[] { target };
+        rig.Picker.SelectedItem = target;
+        var embedded = await LocateWpfSwitch(rig);
+        Require(!rig.Panel.FollowFrame.View.wpf && !embedded.wpfCheckBox && embedded.checkState == null &&
+            embedded.name == DarkMode + " [Off]", "非 WPF 顶层窗口的 UIA 状态只能展示。" + embedded.name);
+        await rig.Refuse("帮我打开它", "仅支持状态明确");
+        Require(box.IsChecked == true && hosted.IsChecked == false, "来源或名称不合格的控件仍切换。");
+    }
+
+    static async Task<Item> LocateWpfSwitch(Rig rig, string label = DarkMode)
+    {
+        rig.Start(label + "在哪", true);
+        await Until(() => rig.Panel.FollowSheet || !rig.Panel.FollowBusy, "等待 WPF 定位");
+        var view = rig.Panel.FollowFrame?.View;
+        Require(rig.State.Contains("控件列表") && view != null && view.image == null, "应从控件列表定位复选框。" +
+            rig.State + " / " + rig.SheetTitle + " / " + string.Join(", ", view?.items.Select(i => i.kind + "=" + i.name) ?? Array.Empty<string>()));
+        return view.items.Single(i => i.kind == "CheckBox" && i.nativeName == label);
+    }
+
+    static async Task ReviewWpfSwitch(Rig rig, bool desired)
+    {
+        rig.Start(desired ? "帮我打开它" : "帮我关闭它", false);
+        await Until(() => rig.Panel.FollowSheet || !rig.Panel.FollowBusy, "等待前台开关核对");
+        var lines = rig.Panel.Get<StackPanel>("SheetBody").Children.OfType<TextBlock>().Select(b => b.Text).ToArray();
+        Require(rig.Panel.FollowSheet && rig.SheetTitle.Contains("前台") &&
+            lines.Any(s => s.Contains(DarkMode) && s.Contains(desired ? "目标为勾选" : "目标为取消勾选")) &&
+            lines.Any(s => s.Contains("15 秒内") && s.Contains("可能使目标窗口切换到前台") && s.Contains("三态")),
+            "核对须展示目标状态及前台和三态提示。" + rig.State + "\n" + string.Join("\n", lines));
+    }
+
+    static async Task AcceptWpfSwitch(Rig rig, bool grant = true)
+    {
+        var fixture = new ForegroundFixture(rig.Panel.FollowScope, grant);
+        foregroundFixture = fixture;
+        try { await rig.Accept(); }
+        finally { foregroundFixture = null; }
+        Require(fixture.Opened, "本次 WPF 投递应先申请前台许可。" + rig.State);
+    }
+
+    internal static bool BeginFixtureLease(Session scope, CancellationToken operation, out ControlLease lease)
+    {
+        var fixture = foregroundFixture;
+        Require(fixture != null && fixture.Scope == scope, "测试禁止访问输入桌面，且只能为已核对会话提供模拟许可。");
+        fixture.Opened = true;
+        return fixture.Begin(operation, out lease);
+    }
+
+    sealed class ForegroundFixture : IControlLeaseSource
+    {
+        internal readonly Session Scope;
+        internal volatile bool Opened;
+        ControlLeaseObservation sample;
+
+        internal ForegroundFixture(Session scope, bool grant)
+        {
+            Scope = scope;
+            sample = new ControlLeaseObservation(1000, grant ? ControlLeaseWindow.OtherWindow : ControlLeaseWindow.DesktopUnavailable, 900);
+        }
+
+        internal bool Begin(CancellationToken operation, out ControlLease lease)
+        {
+            bool claimed = ControlLease.TryBegin(Scope.Target, Scope.Token, operation, @"Local\RCEasyControl.FollowPoint." + Guid.NewGuid(),
+                _ => this, false, out lease);
+            if (claimed && sample.Window == ControlLeaseWindow.OtherWindow)
+            {
+                for (ulong time = 1100; time <= 2300; time += 300)
+                {
+                    sample = new ControlLeaseObservation(time, ControlLeaseWindow.TargetActive, 1100);
+                    lease.Refresh();
+                }
+                Require(lease.Ready.IsCompleted && lease.Ready.Result, "模拟前台许可未生效。");
+            }
+            return claimed;
+        }
+
+        public ControlLeaseObservation Read() => sample;
+        public void Dispose() { }
+    }
+
     static async Task ParallelPanels(Rig first)
     {
         using var second = new Rig();
@@ -478,6 +757,33 @@ internal static class FollowPointChecks
         {
             content.Children.Remove(Query);
             Query = Add("查询", "主按钮", 48);
+        }
+
+        internal CheckBox AddSwitch(string label, int top = 88, string caption = "启用")
+        {
+            var box = new CheckBox { Content = caption, Width = 160, Height = 30 };
+            AutomationProperties.SetName(box, label);
+            AutomationProperties.SetAutomationId(box, "复选框-" + top);
+            Canvas.SetLeft(box, 32);
+            Canvas.SetTop(box, top);
+            content.Children.Add(box);
+            Window.UpdateLayout();
+            return box;
+        }
+
+        internal void AddPasswordField()
+        {
+            var password = new PasswordBox { Width = 120, Height = 26 };
+            Canvas.SetLeft(password, 32);
+            Canvas.SetTop(password, 172);
+            content.Children.Add(password);
+            Window.UpdateLayout();
+        }
+
+        internal void Remove(CheckBox box)
+        {
+            content.Children.Remove(box);
+            Window.UpdateLayout();
         }
 
         public void Dispose() => Window.Close();
@@ -606,6 +912,12 @@ internal static class FollowPointChecks
     [DllImport("user32")] static extern IntPtr GetThreadDesktop(uint thread);
     [DllImport("user32", CharSet = CharSet.Unicode)]
     static extern bool GetUserObjectInformation(IntPtr handle, int index, StringBuilder name, int length, out int needed);
+}
+
+sealed partial class Session
+{
+    partial void FixtureLease(CancellationToken operation, ref bool? claimed, ref ControlLease lease) =>
+        claimed = FollowPointChecks.BeginFixtureLease(this, operation, out lease);
 }
 
 sealed partial class PanelUI

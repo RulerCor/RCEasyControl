@@ -495,6 +495,7 @@ sealed partial class Session
         Desktop.Require(!checkAfter.HasValue || verifyObservation != null, "开关操作需要指定已核对的位置。");
         Desktop.Require(!image || Picture, "窗口画面尚未授权。");
         Desktop.Require(readOcr != true || image && Ocr, "未授权文字识别。");
+        var switchTarget = checkAfter.HasValue ? (Target.H, Target.Pid, Target.Start) : default;
         Item i = null;
         bool direct = point != null;
         Review review;
@@ -536,10 +537,18 @@ sealed partial class Session
         if (checkAfter.HasValue)
         {
             review.Message += checkAfter.Value ? "\n\n当前未勾选，目标为勾选。" : "\n\n当前已勾选，目标为取消勾选。";
-            review.Warning = "本次只切换一次。请不要同时修改目标。只核对勾选状态，应用内设置是否保存请另行确认。";
+            const string switchWarning = "本次只切换一次。请不要同时修改目标。只核对勾选状态，应用内设置是否保存请另行确认。";
+            if (direct)
+                review.Warning = switchWarning;
+            else
+            {
+                verifyObservation(v);
+                review.Warning += "\n" + switchWarning + "\n辅助功能无法判断复选框是否支持三态。切换后可能出现半选，此时会停止，请手动核对。";
+            }
         }
         Check(ct);
         bool foreground = NeedsForeground(direct);
+        Desktop.Require(!checkAfter.HasValue || direct || foreground, "辅助功能复选框需要在「自动」或「前台」模式下逐步确认。");
         if (foreground)
         {
             Desktop.Require(ask != null, "前台协作需要单独确认。");
@@ -596,7 +605,10 @@ sealed partial class Session
             var f = await Ledger.Measure(Activity, ActivityJournal.PhaseKind.ReadBack,
                 () => ReadFresh(image, readOcr, ct, allowPoint)).ConfigureAwait(false);
             if (checkAfter.HasValue)
-                FollowPoint.CheckReceipt(f.View, i, checkAfter.Value);
+            {
+                Desktop.Require((Target.H, Target.Pid, Target.Start) == switchTarget, "回读时目标窗口身份已变化。请核对目标窗口。");
+                FollowPoint.CheckReceipt(v, f.View, i, checkAfter.Value);
+            }
             if (step != null && Step.IsExpansion(step.op))
                 Desktop.CheckExpansion(v, f.View, i, step);
             if (step?.op == "select" && i.SelectionRow)

@@ -377,23 +377,34 @@ sealed partial class LiveSession : IDisposable
         Completion = Finish();
     }
 
-    public Task<long> SendAsync(string text, CancellationToken ct) => QueueText(text, false, ct);
+    enum TextIntent { New, AddText, RefreshImage }
 
-    public Task<long> SupplementAsync(string text, CancellationToken ct) => QueueText(text, true, ct);
+    internal string TextDirection
+    {
+        get { lock (gate) return closed ? null : direction; }
+    }
 
-    Task<long> QueueText(string text, bool supplement, CancellationToken ct)
+    public Task<long> SendAsync(string text, CancellationToken ct) => QueueText(text, TextIntent.New, ct);
+
+    public Task<long> SupplementAsync(string text, CancellationToken ct) => QueueText(text, TextIntent.AddText, ct);
+
+    public Task<long> RefreshPictureAsync(CancellationToken ct) => QueueText("", TextIntent.RefreshImage, ct);
+
+    Task<long> QueueText(string text, TextIntent intent, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (!link.CanShareText(text, supplement ? 6000 : 2000 - (GuidanceOnly ? GuideDirection.Length : 0)) ||
-            (!supplement && string.IsNullOrWhiteSpace(text)))
+        bool supplement = intent != TextIntent.New;
+        bool pictureOnly = intent == TextIntent.RefreshImage;
+        if ((!pictureOnly && string.IsNullOrWhiteSpace(text)) ||
+            !link.CanShareText(text, supplement ? 6000 : 2000 - (GuidanceOnly ? GuideDirection.Length : 0)))
             throw new ArgumentException("请输入有效且不含敏感信息的实时文字。");
         lock (gate)
         {
             RequireOpen();
             if (running?.Approved == true)
                 throw new InvalidOperationException(BusyApplying);
-            if (supplement && (direction == null || (text.Length == 0 && !pictures)))
-                throw new InvalidOperationException("请先发送实时指令，再补充文字或已授权画面。");
+            if (supplement && (direction == null || (pictureOnly && !PictureAuthorized)))
+                throw new InvalidOperationException("请先发送新的文字指令，再补充文字或已授权画面。");
             string nextDirection = supplement ? direction : text;
             string nextTranscript = !supplement ? "" : JoinTranscript(transcript, text);
             if (!link.CanShareText(nextTranscript, 6000))
@@ -405,7 +416,7 @@ sealed partial class LiveSession : IDisposable
             {
                 Direction = direction,
                 Transcript = transcript,
-                NeedsImage = supplement && text.Length == 0
+                NeedsImage = pictureOnly
             };
             Enqueue(work);
             return UntilCancelled(work.Result.Task, ct);
@@ -1024,7 +1035,10 @@ sealed partial class LiveSession : IDisposable
                     case LiveMicrophone.PacketKind.SpeechStarted:
                         if (running?.Approved == true)
                             return Task.CompletedTask;
-                        string nextDirection = direction ?? (GuidanceOnly ? GuideAudioDirection : AudioDirection);
+                        // A spoken turn supersedes text. Never replay an older instruction as the
+                        // direction for a new utterance or as the anchor of a later supplement.
+                        direction = transcript = null;
+                        string nextDirection = GuidanceOnly ? GuideAudioDirection : AudioDirection;
                         Interrupt(State.Observing, "");
                         speech = new Speech();
                         Enqueue(new Work(WorkKind.Audio, lifetime.Token, CancellationToken.None)

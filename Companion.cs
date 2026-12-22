@@ -185,7 +185,11 @@ sealed partial class PanelUI
         talkPlaceholder.Foreground = SystemParameters.HighContrast ? SystemColors.GrayTextBrush : new SolidColorBrush(Color.FromRgb(91, 96, 96));
         talkPlaceholder.IsHitTestVisible = false;
         prompt.Children.Add(talkPlaceholder);
-        phrase.TextChanged += (s, e) => talkPlaceholder.Visibility = phrase.Text.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
+        phrase.TextChanged += (s, e) =>
+        {
+            talkPlaceholder.Visibility = phrase.Text.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
+            RefreshSupplementControls();
+        };
         BuildCompanionContext(body, Btn);
         body.Children.Add(prompt);
         talkSpeech = Txt();
@@ -335,6 +339,8 @@ sealed partial class PanelUI
         talkLink.Content = live ? "断开连接" : "实时连接";
         talkLink.IsEnabled = live || !listening && !working && !InSheet && !hasDraft && target != null && voiceCancel == null;
         talkHintButton.Content = live ? "补充说明" : "指给我看";
+        if (!live)
+            talkHintButton.ToolTip = null;
         talkAct.Content = live ? "发送指令" : working ? "改方向" : "帮我做";
         talkReview.Content = live ? "核对建议" : InSheet ? "去确认" : "主面板";
         talkReview.Visibility = liveGuideOnly ? Visibility.Collapsed : Visibility.Visible;
@@ -534,10 +540,10 @@ sealed partial class PanelUI
         var follow = FollowPoint.Parse(text);
         if (liveCancel != null)
         {
-            if (follow == FollowPoint.Request.None)
+            if (follow == FollowPoint.Request.None || guide && liveReady && live.TextDirection != null)
                 await SendLive(text, guide);
             else
-                Status("当前模式无法使用刚才的指代。请重新明确指定控件。", true);
+                Status("实时指令请写明控件名称。可用「补充说明」续接本轮文字，或用「核对建议」查看可执行的建议。", true);
             return;
         }
         if (string.IsNullOrWhiteSpace(text))
@@ -560,7 +566,10 @@ sealed partial class PanelUI
         }
         if (InSheet)
             return;
-        if (follow != FollowPoint.Request.None)
+        // A reviewed model continuation refers to prior user text, never to a stored local control.
+        // BeginCompanionTurn rechecks scope, provenance and expiry before requesting read consent.
+        bool modelContinuation = CanChooseContinuation && companionContext.Armed;
+        if (follow != FollowPoint.Request.None && !modelContinuation)
         {
             if (follow == FollowPoint.Request.Unclear)
             {
@@ -568,7 +577,7 @@ sealed partial class PanelUI
                 Status("这句话可能包含否定、多个动作或不明确的位置。请用完整按钮名称重新指定。", true);
             }
             else if (R("Local").IsChecked != true)
-                Status("当前模式无法使用刚才的指代。请重新明确指定控件。", true);
+                Status("当前模式无法沿用本机标记。请明确指定控件，或在模型模式中先选「继续上次」。", true);
             else
                 await FollowControl(picker.SelectedItem as Target, text, guide);
             return;

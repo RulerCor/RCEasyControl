@@ -76,6 +76,11 @@ foreach ($name in 'PlannerChecks','StorageChecks','VoiceChecks','VoicePackChecks
         else { & $exe }
     }
 }
+Invoke-CheckGroup 'FollowWpfSwitchChecks' {
+    Build-Check 'FollowPointChecks'
+    Build-Check 'PrivateRun'
+    & (Join-Path $scratch 'PrivateRun.exe') (Join-Path $scratch 'FollowPointChecks.exe') --wpf
+}
 Invoke-CheckGroup 'PrivacyPerfChecks' {
     Build-Check 'PrivateRun'
     Build-Check 'PrivacyPerfChecks'

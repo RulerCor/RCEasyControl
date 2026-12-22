@@ -44,7 +44,7 @@
 
 ### 在主面板按住 F8
 
-先读取练习窗，用空白草稿试说「在目的地输入上海，然后点击查询」。按住 **F8** 说完再松开，此时会把听写结果填入草稿。等待或核对条件也可以直接键入。先检查转写中的名称、数字、否定词、多步顺序，再按 **Ctrl + Enter** 演练。如果听写显示「填入草稿」，请先核对原话、控件、动作和要填写的值。按下后程序会重新读取目标，身份、名称或授权发生变化时请重新听写。「听写时在选定窗口预查控件」可在本机提前找候选。相近的名称或多个动作有分歧时可手工编辑。按 **Esc** 可取消本次听写，切离主面板会结束按住 F8 的录音。按住听写最长两分钟。
+先读取练习窗，用空白草稿试说「在目的地输入上海，然后点击查询」。按住 **F8** 说完再松开，此时会把听写结果填入草稿。等待或核对条件也可以直接键入。先检查转写中的名称、数字、否定词、多步顺序，再按 **Ctrl + Enter** 演练。如果听写显示「填入草稿」，请先核对原话、控件、动作和要填写的值。按下后程序会重新读取目标，身份、名称或授权发生变化时请重新听写。「听写时在选定窗口预查控件」可在本机提前找候选。听写有歧义时，请手动写清控件名称或编号。改写后用 **Ctrl + Z** 撤销，若有歧义的原句又回到输入框，仍需核实。按 **Esc** 可取消本次听写，切离主面板会结束按住 F8 的录音。按住听写最长两分钟。
 
 打开 **听写时在选定窗口预查控件**，按 **Ctrl + R** 手动读窗后的 30 秒内，试说「查询按钮在哪」或「在目的地输入上海」。程序等转写稳定至少 220 毫秒，再用刚读到的控件核对名称、类型和位置。如果能唯一识别，会在可见的控件行画虚线。已有 8 秒内的整窗预览时，也能在图上指出位置，不为描边另外截图。改口、松键、过期或换窗都会清除提示。F9 连听等每个分句结束后再定位。提示只供查看，不会点击。
 
@@ -61,7 +61,7 @@
 
 **先问位置，再请它点。** 在本地指令模式的浮窗，用「查询按钮在哪」和**指给我看**找出按钮。两分钟内说或写「帮我点它」，再点**帮我做**，检查弹出的单次确认。仅支持名称为「查询、搜索、查找、查看、预览」或对应英文的低风险按钮。程序重新核实控件和位置，如果换过目标、改了路线、收起过浮窗或出现新的同名项，请重新指明目标。只看到听写时的虚线，还需要先用**指给我看**确定位置。
 
-**先找复选框，再明确开或关。** 在行程查询练习窗试问「只看直达在哪」。点**指给我看**后说「帮我打开它」，再点**帮我做**。已勾选会报告无需操作。需要改变时，核对页写清当前状态和目标状态。确认后只尝试切换一次，读回预期勾选状态才报告成功。也可以说「把它关掉」。这项接续操作限状态明确、名称唯一的传统 WinForms 复选框，名称限「只看直达」「深色模式」「夜间模式」或对应英文。目标正在变化时请先停下。检查与实际点击之间仍有极短的时间差，其他操作可能改变结果。读到勾选不代表应用已经保存设置。
+**先找复选框，再明确开或关。** 在行程查询练习窗试问「只看直达在哪」。点**指给我看**后说「帮我打开它」，再点**帮我做**。已勾选会报告无需操作。需要改变时，核对页写清当前状态和目标状态。确认后只尝试切换一次，读回预期勾选状态才报告成功。也可以说「把它关掉」。此操作限状态明确、名称唯一的复选框，名称须为「只看直达」「深色模式」「夜间模式」或对应英文。支持可定向操作的传统 WinForms 复选框。部分 WPF 窗口还可选**自动**或**前台**，允许后按提示切回目标。若位置列表里有同名文字，请选复选框。Windows 辅助功能无法预先区分所有三态控件，半选时程序会停止，请手动核对。目标正在变化时请先停下。检查与实际点击之间仍有极短的时间差，其他操作可能改变结果。读到勾选不代表应用已经保存设置。
 
 ### 安装增强语音
 
@@ -129,7 +129,7 @@
 
 保存接口、模型和加密保存密钥是分开的选项。未保存模型配置时可从启动进程读取 `RCEASYCONTROL_URL`、`RCEASYCONTROL_MODEL`、`RCEASYCONTROL_KEY` 和 `RCEASYCONTROL_RESPONSES`。接入 Codex 或其他 MCP 客户端由客户端配置模型，可从标题栏点**接入 Codex**检查接入状态。每次共享只选一个窗口，画面与识别文字按勾选范围提供，执行仍需确认。点**停止共享**撤回授权，闲置五分钟也会关闭共享。详见 [MCP 接入指南](mcp.md)。
 
-用协作浮窗运行普通模型任务后，若同一窗口出现**继续上次**，可点开查看要沿用的过往要求，再输入本次新增或修改的内容。最多沿用最近三条符合条件的手输要求，三分钟后失效。每次续接仍要核对随请求发送的文字。
+用协作浮窗运行普通模型任务后，若同一窗口出现**继续上次**，可点开查看要沿用的过往要求，再输入本次新增或修改的内容。最多沿用最近三条符合条件的手输要求，三分钟后失效。程序不会带上上轮模型的回答。想引用回答里的具体步骤，请在本次要求中写明。每次续接仍要核对随请求发送的文字，提议的动作另行确认。
 
 ## 实时协作
 
@@ -138,8 +138,8 @@
 1. 核对服务、窗口、费用和选项，勾选确认，再点**仅本次连接**。文字轮次会重新读取当前控件，发送本轮文字和最多 48 个可用控件的名称、能力。默认从文字开始。要附上 JPEG，先在主面板开启**附带画面**，在连接核对时再授权。
 2. 先点**发送指令**，例如「查询按钮在哪里？」。收到带控件的建议后，点实时浮窗里的**指给我看**。应用会在本机重新读取该控件并在主面板的控件列表中选中。请在 12 秒内切回目标窗口查看桌面指引。纯文字连接也能使用。建议过期或控件变化时，请重新提交指令。
 3. 在主面板选**引导**后再连接，整次连接仅用于引导，由你自行操作。选择执行路线时，可另点**核对建议**，在主面板确认目标和操作。实时浮窗里的**指给我看**用于定位已收到的建议。本地浮窗里的同名按钮用于提交输入框中的定位请求。
-4. 可编辑文字并点**补充说明**，接着当前要求提问。已授权画面时可点**补充画面**发起一轮新请求，也可在连接前单独允许画面跟随。同一轮最多补一张变化图，每次检查至少间隔 0.8 秒，整次连接最多检查 24 次、补发 8 张。
-5. 需要直接上传音频时，连接前单独允许语音直传，连上后再点**语音直传**开始。语音带图还有独立选项。一次连接最多两分钟，每轮音频最多 15 秒、累计最多 90 秒。浮窗失焦、静音或点**停止收音**会结束采集。收起浮窗、切换授权目标或最小化主面板会断开。
+4. 想接着当前文字要求提问，请写好新内容并点**补充说明**。悬停可查看要沿用的文字开头。已授权画面时，点**补充画面**会重新读窗并发起新请求，保留输入框里尚未发出的草稿。也可在连接前单独允许画面跟随。同一轮最多补一张变化图，每次检查至少间隔 0.8 秒，整次连接最多检查 24 次、补发 8 张。
+5. 需要直接上传音频时，连接前单独允许语音直传，连上后再点**语音直传**开始。语音带图还有独立选项。语音另起一轮，之后要继续补文字或补图，请先用**发送指令**开始新的文字轮次。一次连接最多两分钟，每轮音频最多 15 秒、累计最多 90 秒。浮窗失焦、静音或点**停止收音**会结束采集。收起浮窗、切换授权目标或最小化主面板会断开。
 6. **暂停本轮**取消当前回复、停止收音和跟随，保留连接及输入草稿。恢复后需手动提交，收音和跟随分别恢复。点**断开连接**可结束本次授权。
 
 浮窗显示剩余时间、请求轮数和累计 token。用量阈值默认 32,000，可填 512–1,000,000。用量按服务报告或保守估算。过半会暂停收音和新请求，核对后可继续。达到阈值后不会启动新一轮，最后一轮仍可能超过阈值。图片、音频和文字均可能产生费用，额度与留存按服务商规则处理。
@@ -201,7 +201,7 @@ Press **Ctrl + L** or drag the crosshair to a window. **Ctrl + R** reads it. **C
 
 Hold **F8** in the task panel, then release and review the draft. Press **F9** to open **协作**, then click **连续说话** or tap **F8** in the companion for up to 45 seconds of local dictation. Finish and choose **加入输入框** to edit the result. Try **指给我看** for guidance or **帮我做** to request actions and review them. Use **设置** to select a Windows desktop recognizer or [install enhanced local dictation](#安装增强语音). Ctrl + J arranges spoken text into local instructions.
 
-With the local voice preview enabled, a recent manual read lets the panel outline an unambiguous control while you speak. A partial transcript never clicks. In local mode, use **指给我看** on a query or search button, then say “click it” in the same companion within two minutes and select **帮我做**. Recheck the named control and allow the action once. A changed position, window or ambiguous target requires a new guide. For the **只看直达** checkbox in the practice window, ask **只看直达在哪** then **打开它** or **关闭它**. A matching state needs no click. A different state requires approval for a single toggle and a matching readback. Keep the target stable during the action. Check persistence in the target app separately.
+With the local voice preview enabled, a recent manual read lets the panel outline an unambiguous control while you speak. A partial transcript never clicks. In local mode, use **指给我看** on a query or search button, then say “click it” in the same companion within two minutes and select **帮我做**. Recheck the named control and allow the action once. A changed position, window or ambiguous target requires a new guide. For the **只看直达** checkbox in the practice window, ask **只看直达在哪** then **打开它** or **关闭它**. A matching state needs no click. A different state requires approval for a single toggle and a matching readback. Eligible WinForms checkboxes support background control. For eligible WPF checkboxes use **自动** or **前台**, select the checkbox if its caption also appears, and follow the foreground prompt. Verify any indeterminate state yourself. Keep the target stable during the action. Check persistence in the target app separately.
 
 ### Commands and tasks
 
@@ -209,4 +209,4 @@ Use one instruction per line, up to 32 lines and 8,000 characters. Refresh contr
 
 ### Models, data and overrides
 
-**模型任务** asks for an HTTPS model endpoint, model name and optional key. HTTP is available on loopback. Authorize the data before the request, including when rehearsing. **实时连接** in the companion uses a Realtime WebSocket endpoint. It grants one window for up to two minutes. Images, direct audio and image following have separate opt-ins. Review proposals locally. **桌面讲解** uses the Windows picker to preview a window or display. Use the local OCR or choose a region and review a question with one picture before sending. Its reply provides guidance in the preview. Both online features may incur provider charges. Check the scope, usage and retention terms before connecting. Offline practice, local instructions and local dictation require no model service. For client-managed models, see the [MCP client guide](mcp.md#client-guide).
+**模型任务** asks for an HTTPS model endpoint, model name and optional key. HTTP is available on loopback. Authorize the data before the request, including when rehearsing. **实时连接** in the companion uses a Realtime WebSocket endpoint. It grants one window for up to two minutes. Images, direct audio and image following have separate opt-ins. Use **补充说明** to add text to the current written request or **补充画面** to refresh its image without submitting your draft. Sending audio starts a new turn. Submit a new written request before adding details again. For regular model tasks, **继续上次** includes up to three recent eligible typed requests and omits earlier responses. Review proposals locally. **桌面讲解** uses the Windows picker to preview a window or display. Use the local OCR or choose a region and review a question with one picture before sending. Its reply provides guidance in the preview. Both online features may incur provider charges. Check the scope, usage and retention terms before connecting. Offline practice, local instructions and local dictation require no model service. For client-managed models, see the [MCP client guide](mcp.md#client-guide).

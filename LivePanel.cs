@@ -332,10 +332,22 @@ sealed partial class PanelUI
             }
         }
     }
-    async Task SendLive(string text, bool supplement)
+    async Task SendLive(string text, bool supplement, bool pictureOnly = false)
     {
-        if (!liveReady || string.IsNullOrEmpty(text) && (!supplement || !livePictureAllowed))
+        if (!liveReady)
             return;
+        if (pictureOnly && (!supplement || !livePictureAllowed || liveMicReserved || !string.IsNullOrEmpty(text)))
+            return;
+        if (!pictureOnly && string.IsNullOrWhiteSpace(text))
+        {
+            Status(supplement ? "请先填写补充说明。单独补图请用「补充画面」。" : "请先填写新的指令。");
+            return;
+        }
+        if (supplement && live.TextDirection == null)
+        {
+            Status("当前没有可补充的文字指令。请用「发送指令」开始新一轮。");
+            return;
+        }
         ShowLiveCost(live.Read());
         if (livePaused)
             return;
@@ -353,11 +365,13 @@ sealed partial class PanelUI
         reply.Clear();
         try
         {
-            if (supplement)
+            if (pictureOnly)
+                await channel.RefreshPictureAsync(token);
+            else if (supplement)
                 await channel.SupplementAsync(text, token);
             else
                 await channel.SendAsync(text, token);
-            if (channel == live && generation == liveGeneration && phrase.Text.Trim() == text)
+            if (!pictureOnly && channel == live && generation == liveGeneration && phrase.Text.Trim() == text)
                 phrase.Clear();
         }
         catch (OperationCanceledException) { }

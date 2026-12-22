@@ -106,7 +106,7 @@ internal sealed class FollowPoint
         classic = view.classic;
         this.button = button;
         observed = view.created;
-        sameName = NamedButtons(view).ToArray();
+        sameName = NamedControls(view, button).ToArray();
     }
 
     internal static FollowPoint Bind(Frame frame, Item item, out string problem)
@@ -150,25 +150,31 @@ internal sealed class FollowPoint
 
     // Use the state returned by the provider, never parse a label that looks like a state.
     internal static bool AllowedSwitch(View view, Item item) =>
-        view.classic && !view.truncated && view.crop == Int32Rect.Empty && item.kind == "CheckBox" &&
-        item.checkState.HasValue && item.hwnd != IntPtr.Zero && item.IsDirect("toggle") &&
+        !view.truncated && view.crop == Int32Rect.Empty && item.kind == "CheckBox" && item.checkState.HasValue &&
+        (view.classic && item.hwnd != IntPtr.Zero && item.IsDirect("toggle") ||
+            view.wpf && item.wpfCheckBox && item.node != null && item.hwnd == IntPtr.Zero && !item.IsDirect("toggle") && !item.bounds.IsEmpty) &&
         item.op == "toggle" && !string.IsNullOrEmpty(item.rid) &&
         SwitchLabels.Contains(item.nativeName, StringComparer.OrdinalIgnoreCase) &&
         !Runbook.IsRisk(item.nativeName) && item.name == item.nativeName + (item.checkState.Value ? " [On]" : " [Off]");
 
-    internal static void CheckReceipt(View view, Item original, bool desired)
+    internal static void CheckReceipt(View before, View view, Item original, bool desired)
     {
         var same = view.items.Where(row => row.rid == original.rid).Take(2).ToArray();
-        Desktop.Require(same.Length == 1 && same[0].id == original.id && AllowedSwitch(view, same[0]) &&
+        Desktop.Require(ReferenceEquals(view.target, before.target) && view.classic == before.classic && view.created >= before.created &&
+            same.Length == 1 && same[0].id == original.id && AllowedSwitch(view, same[0]) &&
+            same[0].wpfCheckBox == original.wpfCheckBox && (!original.wpfCheckBox || same[0].bounds == original.bounds) &&
             same[0].checkState == desired && Desktop.SameItem(original, same[0], selectionReceipt: true) &&
-            view.items.Count(row => row.kind == "CheckBox" && string.Equals(Label(row.nativeName),
-                Label(original.nativeName), StringComparison.OrdinalIgnoreCase)) == 1,
+            NamedControls(view, original).Take(2).Count() == 1,
             "没有读到预期的勾选状态。已停止，请核对目标窗口。");
     }
 
-    IEnumerable<Item> NamedButtons(View view) => view.items.Where(item =>
-        item.kind == button.kind && string.Equals(Label(IsSwitch ? button.nativeName : button.name),
-            Label(IsSwitch ? item.nativeName : item.name), StringComparison.OrdinalIgnoreCase));
+    static IEnumerable<Item> NamedControls(View view, Item original)
+    {
+        bool toggle = original.op == "toggle";
+        string label = Label(toggle ? original.nativeName : original.name);
+        return view.items.Where(item => item.kind == original.kind &&
+            string.Equals(label, Label(toggle ? item.nativeName : item.name), StringComparison.OrdinalIgnoreCase));
+    }
 
     internal TimeSpan Remaining(DateTime utcNow)
     {
@@ -188,7 +194,7 @@ internal sealed class FollowPoint
         Desktop.Require(current.Length == 1 && SameButton(button, current[0]) &&
             view.items.Count(item => item.rid == button.rid) == 1, Changed);
         Desktop.Require(!IsSwitch || AllowedSwitch(view, current[0]), Changed);
-        var names = NamedButtons(view).ToArray();
+        var names = NamedControls(view, button).ToArray();
         Desktop.Require(names.Length == sameName.Length &&
             sameName.All(before => names.Count(after => SameButton(before, after)) == 1), Ambiguous);
         return current[0];
@@ -202,5 +208,6 @@ internal sealed class FollowPoint
     }
 
     static bool SameButton(Item before, Item after) => before.id == after.id &&
-        before.bounds == after.bounds && before.nativeName == after.nativeName && Desktop.SameItem(before, after);
+        before.bounds == after.bounds && before.nativeName == after.nativeName && before.checkState == after.checkState &&
+        before.wpfCheckBox == after.wpfCheckBox && Desktop.SameItem(before, after);
 }

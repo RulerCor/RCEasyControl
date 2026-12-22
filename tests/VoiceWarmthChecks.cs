@@ -10,12 +10,16 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Threading;
 
 internal static class VoiceWarmthChecks
 {
     private const string PackVariable = "RCEASYCONTROL_VOICE_WARMTH_TEST_PACK";
     private const string RootVariable = "RCEASYCONTROL_VOICE_WARMTH_TEST_ROOT";
     private const string ModeVariable = "RCEASYCONTROL_VOICE_WARMTH_TEST_MODE";
+    private const string RoomMode = "--room-only";
+    private const string RoomWorker = "room-fixture";
     private static string root;
 
     [DllImport("kernel32.dll")]
@@ -36,9 +40,11 @@ internal static class VoiceWarmthChecks
             return 2;
         if (args.Length == 1 && args[0] == "--streaming-worker")
             return Worker();
-        if (args.Length != 2 || !Directory.Exists(args[0]) || !Directory.Exists(args[1]))
+        bool roomOnly = args.Length == 2 && args[0] == RoomMode;
+        if (args.Length != 2 || (!roomOnly && !Directory.Exists(args[0])) || !Directory.Exists(args[1]))
         {
             Console.Error.WriteLine("用法  VoiceWarmthChecks <已解包语音目录> <独立测试目录>");
+            Console.Error.WriteLine("用法  VoiceWarmthChecks --room-only <独立测试目录>");
             return 2;
         }
         var desktop = new StringBuilder(128);
@@ -53,7 +59,7 @@ internal static class VoiceWarmthChecks
             Environment.SetEnvironmentVariable("RCEASYCONTROL_" + key, null);
         root = Path.Combine(Path.GetFullPath(args[1]), "voice-warmth-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        Environment.SetEnvironmentVariable(PackVariable, Path.GetFullPath(args[0]));
+        Environment.SetEnvironmentVariable(PackVariable, roomOnly ? null : Path.GetFullPath(args[0]));
         Environment.SetEnvironmentVariable(RootVariable, root);
         Environment.SetEnvironmentVariable(ModeVariable, null);
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -62,7 +68,10 @@ internal static class VoiceWarmthChecks
         {
             try
             {
-                await Exercise();
+                if (roomOnly)
+                    await CheckRoomWarmth();
+                else
+                    await Exercise();
                 result = 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); }
@@ -84,6 +93,23 @@ internal static class VoiceWarmthChecks
         using (var process = Process.GetCurrentProcess())
             File.WriteAllText(Path.Combine(folder, "child-" + process.Id), "");
         string mode = Environment.GetEnvironmentVariable(ModeVariable);
+        if (mode == RoomWorker)
+        {
+            // 只模拟就绪握手和连续流开启，模型池仍管理真实的子进程。
+            using var input = new BinaryReader(Console.OpenStandardInput());
+            using var output = new BinaryWriter(Console.OpenStandardOutput());
+            if (input.ReadInt32() != StreamingWorker.Signature)
+                return 2;
+            output.Write(StreamingWorker.Signature);
+            output.Flush();
+            try
+            {
+                if (input.ReadInt32() != StreamingWorker.BeginContinuous)
+                    return 2;
+                return input.BaseStream.ReadByte() == -1 ? 0 : 2;
+            }
+            catch (EndOfStreamException) { return 0; }
+        }
         if (mode == "slow")
             Thread.Sleep(8000);
         return StreamingWorker.Run(mode == "fail"
@@ -102,6 +128,7 @@ internal static class VoiceWarmthChecks
         Require(pcm?.Length > 0, "缺少 zh-CN 合成语音，无法生成试听夹具。");
         await CheckIdleAndDictation(pcm);
         await CheckPanels();
+        await CheckRoomWarmth();
         await CheckShutdown();
     }
 
@@ -374,6 +401,124 @@ internal static class VoiceWarmthChecks
         Console.WriteLine("通过 跨窗口停止当前与待播朗读，等待播放资源释放");
     }
 
+    private static async Task CheckRoomWarmth()
+    {
+        var releaseFirst = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inputs = new[] { new RoomInput(releaseFirst.Task), new RoomInput(Task.CompletedTask) };
+        int opened = 0;
+        var targetWindow = new Window
+        {
+            Title = "持续对话测试窗口", Width = 240, Height = 140,
+            ShowActivated = false, ShowInTaskbar = false
+        };
+        PanelUI panel = null;
+        SetMode(RoomWorker);
+        try
+        {
+            targetWindow.Show();
+            using var process = Process.GetCurrentProcess();
+            var target = new Target
+            {
+                H = new WindowInteropHelper(targetWindow).Handle, Pid = process.Id,
+                Start = Native.Start(process.Id), Title = targetWindow.Title, Exe = "语音测试"
+            };
+            int workers = Children().Length;
+            // 使用正式面板路径，包含持续对话结束时的模型回收。
+            panel = new PanelUI(false, new LocalStore(Path.Combine(root, "room-preferences")),
+                windows: () => new List<Target> { target });
+            panel.BindFixtureRoom(target, language =>
+            {
+                Require(language == StreamingVoice.Language, "未选择增强语音。");
+                int index = Interlocked.Increment(ref opened) - 1;
+                Require(index < inputs.Length, "持续对话重复打开了识别器。");
+                return inputs[index];
+            });
+            panel.W.ShowActivated = false;
+            panel.W.ShowInTaskbar = false;
+            panel.W.Show();
+            await Until(() => StreamingVoice.Ready, 5000, "语音模型夹具未就绪。");
+            using var worker = await LaunchedAfter(workers);
+
+            panel.StartFixtureRoom();
+            await Until(() => panel.FixtureRoomListening, 5000, "持续对话未开始收音。");
+            panel.W.WindowState = WindowState.Minimized;
+            await panel.W.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            Require(panel.W.WindowState == WindowState.Minimized && panel.FixtureRoomListening &&
+                inputs[0].CanStart() && inputs[0].Stops == 0 && StreamingVoice.Ready && !worker.HasExited,
+                "主窗口最小化时，在线且未静音的持续对话或增强模型被停止。");
+
+            panel.Stop("已结束测试对话。");
+            panel.StartFixtureRoom();
+            await Until(() => inputs[0].Stops == 1, 5000, "结束对话后旧识别器未收到停止信号。");
+            Require(panel.FixtureRoomWaitingForRelease && Volatile.Read(ref opened) == 1,
+                "快速重开未等待旧识别器释放。");
+            releaseFirst.TrySetResult(true);
+            await Until(() => panel.FixtureRoomListening, 5000, "旧识别器释放后未恢复收音。");
+            await panel.W.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            Require(Volatile.Read(ref opened) == 2 && inputs[0].Disposals == 1 && inputs[1].CanStart() &&
+                inputs[1].Stops == 0 && StreamingVoice.Ready && !worker.HasExited && Children().Length == workers + 1,
+                "上一场对话的延迟释放取消了快速重开的收音或模型。");
+
+            panel.Stop("已结束测试对话。");
+            await Until(() => inputs[1].Disposals == 1 && panel.FixtureRoomReleased && worker.HasExited,
+                5000, "最小化时结束对话未释放收音和增强模型。");
+            Require(inputs[1].Stops == 1 && StreamingVoice.ModelState == VoiceModelState.Cold,
+                "结束持续对话后资源状态未恢复。");
+
+            // 用真实的流式识别会话和无音频输入检查静音时的取消路径。
+            var silent = new StreamingChecks.PacedInput(Array.Empty<byte>(), realTime: false, holdToTalk: true);
+            panel.OpenRoomInput = language =>
+            {
+                Require(language == StreamingVoice.Language, "静音检查未选择增强语音。");
+                return new StreamingVoice(() => silent);
+            };
+            panel.StartFixtureRoom();
+            await Until(() => panel.FixtureRoomListening && silent.Started.IsSet && StreamingVoice.Ready,
+                5000, "静音前增强语音未开始收音。");
+            using var mutedWorker = await LaunchedAfter(workers + 1);
+            panel.MuteFixtureRoom();
+            await Until(() => panel.FixtureRoomMutedAndReleased && mutedWorker.HasExited &&
+                StreamingVoice.ModelState == VoiceModelState.Cold, 5000,
+                "静音后未释放收音和增强模型，或意外结束了持续对话。");
+        }
+        finally
+        {
+            releaseFirst.TrySetResult(true);
+            panel?.W.Close();
+            targetWindow.Close();
+            await StreamingVoice.ReleaseAsync();
+            SetMode(null);
+        }
+        Console.WriteLine("通过  在线时最小化保留增强语音、快速重开、结束释放模型和静音停止收音");
+    }
+
+    private sealed class RoomInput : PilotVoice.IContinuousRecognitionSession
+    {
+        private readonly Task release;
+        private int stops, disposals;
+        internal int Stops => Volatile.Read(ref stops);
+        internal int Disposals => Volatile.Read(ref disposals);
+        internal Func<bool> CanStart { get; private set; }
+        public PilotVoice.InputMeter Meter { private get; set; }
+
+        internal RoomInput(Task release) => this.release = release;
+
+        public bool StartContinuous(Action<string> segment, Func<bool> canStart, Action<Exception> completed)
+        {
+            CanStart = canStart;
+            return canStart();
+        }
+
+        public Task StopContinuousAsync()
+        {
+            Interlocked.Increment(ref stops);
+            return release;
+        }
+
+        public void Finish() => throw new InvalidOperationException("夹具应当停止持续收音。");
+        public void Dispose() => Interlocked.Increment(ref disposals);
+    }
+
     private sealed class NarrationProbe : INarrationEngine
     {
         internal volatile bool Started, Cancelled, Disposed;
@@ -428,13 +573,13 @@ internal static class VoiceWarmthChecks
 
     private static Task Exited(Process child, int ms = 3000) => Until(() => child.HasExited, ms);
 
-    private static async Task Until(Func<bool> condition, int ms = 26000)
+    private static async Task Until(Func<bool> condition, int ms = 26000, string message = "等待夹具状态超时。")
     {
         var clock = Stopwatch.StartNew();
         while (!condition())
         {
             if (clock.ElapsedMilliseconds >= ms)
-                throw new TimeoutException("等待夹具状态超时。");
+                throw new TimeoutException(message);
             await Task.Delay(20);
         }
     }
@@ -452,6 +597,31 @@ sealed partial class PanelUI
     internal string FixtureVoiceCaption => B("Mic").Content as string;
     internal string FixtureLanguage => prefs.Voice;
     internal static Task FixtureQuietForInput() => QuietForInputAsync();
+
+    internal void BindFixtureRoom(Target target, Func<string, PilotVoice.IContinuousRecognitionSession> open)
+    {
+        prefs.Url = "http://127.0.0.1:1/v1/chat/completions";
+        prefs.Model = "voice-warmth-fixture";
+        prefs.Voice = StreamingVoice.Language;
+        prefs.VoiceWarmSeconds = 300;
+        prefs.DisableUpdateCheck = true;
+        R("Silent").IsChecked = true;
+        C("Strict").IsChecked = true;
+        C("Picture").IsChecked = false;
+        picker.ItemsSource = new[] { target };
+        picker.SelectedItem = target;
+        OpenRoomInput = open;
+        ListenDecision = (_, __, ___, ____, _____) => throw new InvalidOperationException("夹具不应请求模型。");
+        BindFixtureVoiceWarmth();
+    }
+
+    internal bool FixtureRoomListening => room?.Online == true && room.Listening && !room.Muted;
+    internal bool FixtureRoomWaitingForRelease => room?.Online == true && room.Starting && !room.Releasing.IsCompleted;
+    internal bool FixtureRoomMutedAndReleased => room?.Online == true && room.Muted && !room.Listening &&
+        room.Releasing.Status == TaskStatus.RanToCompletion;
+    internal bool FixtureRoomReleased => room == null && recording != this;
+    internal void StartFixtureRoom() => StartRoom((Target)picker.SelectedItem, prefs.Options(), false, 0);
+    internal void MuteFixtureRoom() => MuteRoom(room);
 
     internal void BindFixtureNarrator(Narrator narrator)
     {

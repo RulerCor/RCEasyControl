@@ -7,7 +7,7 @@ sealed partial class PanelUI
 {
     long summonGeneration;
     bool awaitingTarget;
-    bool BusyForShortcut => working || selecting || flow != null || liveCancel != null || liveAuthorizing ||
+    bool BusyForShortcut => room != null || working || selecting || flow != null || liveCancel != null || liveAuthorizing ||
         voiceCancel != null || installingVoice || drawing != null;
     bool EmptyForShortcut => !BusyForShortcut && !InSheet && picker.SelectedItem == null &&
         string.IsNullOrWhiteSpace(input.Text) && string.IsNullOrWhiteSpace(phrase?.Text) &&
@@ -19,15 +19,21 @@ sealed partial class PanelUI
     {
         if (window == IntPtr.Zero || Native.GetWindowThreadProcessId(window, out int pid) == 0 || pid <= 0)
             return null;
-        var target = Native.List(pid).FirstOrDefault(t => t.H == window);
-        target?.Check();
-        return target;
+        try { return Native.Identity(window); }
+        catch (ArgumentException) { return null; }
+        catch (InvalidOperationException) { return null; }
+        catch (System.ComponentModel.Win32Exception) { return null; }
     }
 
     void Summon()
     {
         if (mcp || practiceOnly)
             return;
+        if (room != null)
+        {
+            if (InSheet) RevealReview(); else room.Bar?.ToggleInput();
+            return;
+        }
         if (CloseShortcut())
             return;
         if (InSheet || installingVoice)
@@ -122,13 +128,13 @@ sealed partial class PanelUI
 
     void SelectForShortcut(Target candidate)
     {
-        // Never reuse an existing agent, enabled picture sharing or execution
-        // setting when a shortcut creates a new workspace.
+        // A new workspace gets fresh capabilities but never inherits consent.
         ++listVersion;
         R("Silent").IsChecked = true;
-        R("Local").IsChecked = true;
-        C("Picture").IsChecked = false;
-        C("Dry").IsChecked = true;
+        R(ConsumerMode ? "Model" : "Local").IsChecked = true;
+        C("Picture").IsChecked = ConsumerMode;
+        C("Ocr").IsChecked = C("Points").IsChecked = ConsumerMode;
+        C("Dry").IsChecked = !ConsumerMode;
         picker.ItemsSource = new[] { candidate };
         picker.SelectedItem = candidate;
         Visible("Prompt", false);

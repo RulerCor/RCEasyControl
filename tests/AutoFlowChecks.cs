@@ -212,7 +212,7 @@ static class AutoFlowChecks
                 var runTwo = jobTwo.Start(deadline);
                 Check((await Soon(readyOne.Task)).Contains("甲处写入") && (await Soon(readyTwo.Task)).Contains("乙处写入"), "并发确认内容串窗。");
                 var queuedJob = Job(queued, "取消的写入", _ => throw new Exception("同窗任务提前进入确认。"),
-                    phase => { if (phase.Contains("等待同一窗口")) waiting.TrySetResult(true); });
+                    phase => { if (phase == WindowQueue.Waiting) waiting.TrySetResult(true); });
                 var waitingTask = queuedJob.Start(cancel.Token);
                 await Soon(waiting.Task);
                 cancel.Cancel();

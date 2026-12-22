@@ -76,7 +76,7 @@ static class ParallelChecks
                 var release = Gate();
                 var waiting = Gate();
                 var a = Job(targets[0], "深圳", _ => { first.TrySetResult(true); return release.Task; });
-                var b = Job(targets[0], "重庆", _ => Task.FromResult(true), s => { if (s.Contains("等待同一窗口")) waiting.TrySetResult(true); });
+                var b = Job(targets[0], "重庆", _ => Task.FromResult(true), s => { if (s == WindowQueue.Waiting) waiting.TrySetResult(true); });
                 var c = Job(targets[0], "北京", _ => throw new Exception("Cancelled task entered review"));
                 jobs.AddRange(new[] { a, b, c });
                 var active = a.Start(ct);

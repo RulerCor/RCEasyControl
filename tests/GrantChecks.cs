@@ -48,10 +48,12 @@ static class GrantChecks
         for (int k = 0; k < 80 && !panel.Get<Button>("Run").IsEnabled; k++)
             await Task.Delay(25);
         Check(panel.Get<Button>("Run").IsEnabled && !t.IsCompleted, "A pending request enables the grant");
-        panel.Get<ComboBox>("Picker").SelectedItem = target;
+        Check(panel.Get<ComboBox>("Picker").SelectedItem == target && panel.Shared == null, "The local suggestion must not automatically grant access");
+        Check(!panel.Get<StackPanel>("Access").IsVisible && !panel.Get<CheckBox>("Picture").IsVisible, "No permission configuration is required");
         Click(panel, "Run");
         var session = await t;
         Check(session != null && session.IsValid() && panel.Shared == session, "The granted window belongs to this request");
+        Check(session.Picture && session.Points && session.Ocr && session.Policy == InputPolicy.Automatic, "Approved share allows on-demand reads with foreground actions separately reviewed");
         return session;
     }
     static async Task Run(string dir)

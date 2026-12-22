@@ -60,7 +60,7 @@ internal static class LessonPanelChecks
             english = LocalOcr.Languages().FirstOrDefault(tag => tag == "en" || tag.StartsWith("en-", StringComparison.OrdinalIgnoreCase));
             var cases = new (string Name, Func<Task> Run)[]
             {
-                ("按钮入口、预览、框选、本机 OCR 和原面板", LocalPreview),
+                ("从更多操作打开、预览、框选、本机 OCR 和原面板", LocalPreview),
                 ("从搜索打开、核对裁切图与重新授权", SearchAndReview),
                 ("本机听写、结束和切换窗口后的迟到回调", LocalDictation),
                 ("选择器取消、停止、迟到选择结果", PickerCancellation),
@@ -90,14 +90,14 @@ internal static class LessonPanelChecks
 
     static async Task LocalPreview()
     {
-        using var f = new Fixture();
+        using var f = await Fixture.Open();
         var input = f.Panel.Get<TextBox>("Input");
         input.Text = "保留主面板草稿";
         f.Panel.Get<RadioButton>("Model").IsChecked = true;
         var picker = f.Panel.Get<ComboBox>("Picker");
         picker.ItemsSource = new[] { f.Target };
         picker.SelectedItem = f.Target;
-        Click(f.Panel.Get<Button>("Companion"));
+        f.ClickToolbarButton(f.Panel.Get<Button>("Companion"));
         var companion = Field<Window>(f.Panel, "companion");
         Need(companion != null && companion.IsVisible, "讲解前原协作浮窗可用");
 
@@ -131,16 +131,18 @@ internal static class LessonPanelChecks
         Need(picker.SelectedItem == f.Target && input.Text == "保留主面板草稿" &&
             f.Panel.Get<RadioButton>("Model").IsChecked == true && f.Panel.Shared == null && f.TargetClicks == 0,
             "讲解改变了原面板目标、草稿、模式或执行状态");
-        Click(f.Panel.Get<Button>("Companion"));
+        f.ClickToolbarButton(f.Panel.Get<Button>("Companion"));
         Need(companion.IsVisible, "讲解关闭后无法重新打开原协作浮窗");
-        Click(f.Panel.Get<Button>("Syntax"));
-        Need(f.Panel.Get<FrameworkElement>("SheetTitle").IsVisible, "讲解关闭后原操作面板未恢复");
-        Click(f.Panel.Get<Button>("Decline"));
+        var settings = await f.Find("语音与模型设置", "语音与模型设置");
+        Need(KeyAt(settings, Key.Enter), "设置搜索结果未处理 Enter");
+        var title = f.Panel.Get<TextBlock>("SheetTitle");
+        Need(title.IsVisible && title.Text == "设置", "讲解关闭后原操作面板未恢复");
+        Click(f.Panel.Get<Button>("Dismiss"));
     }
 
     static async Task SearchAndReview()
     {
-        using var f = new Fixture();
+        using var f = await Fixture.Open();
         var lesson = await f.Start(search: true);
         CheckDisplayProtection(lesson);
         SelectRegion(lesson);
@@ -198,7 +200,7 @@ internal static class LessonPanelChecks
 
     static async Task LocalDictation()
     {
-        using var f = new Fixture();
+        using var f = await Fixture.Open();
         var lesson = await f.Start();
         var listen = lesson.At<Button>("Listen");
         var question = lesson.At<TextBox>("Question");
@@ -242,7 +244,7 @@ internal static class LessonPanelChecks
 
     static async Task PickerCancellation()
     {
-        using var f = new Fixture();
+        using var f = await Fixture.Open();
         var cancelled = NewSignal<IPickedSurface>();
         var lesson = await f.BeginPick(cancelled.Task);
         Need(!lesson.At<Button>("ReadWords").IsEnabled && !lesson.At<Button>("Listen").IsEnabled,
@@ -282,7 +284,7 @@ internal static class LessonPanelChecks
 
     static async Task WindowLifecycle()
     {
-        using (var f = new Fixture())
+        using (var f = await Fixture.Open())
         {
             var lesson = await f.Start();
             lesson.At<TextBox>("Question").Text = Question;
@@ -316,7 +318,7 @@ internal static class LessonPanelChecks
 
     static async Task LoopbackLesson()
     {
-        using var f = new Fixture();
+        using var f = await Fixture.Open();
         var lesson = await f.Start();
         var handle = new WindowInteropHelper(lesson.Host).Handle;
         if (Protected(handle))
@@ -716,9 +718,10 @@ internal static class LessonPanelChecks
         Task opening = Task.CompletedTask;
         bool panelClosed;
 
-        internal Fixture()
+        Fixture()
         {
-            Panel = new PanelUI(false, new LocalStore(StoreDirectory), deferEnumeration: true, windows: () => new List<Target> { Target });
+            Panel = new PanelUI(false, new LocalStore(StoreDirectory), deferEnumeration: true,
+                windows: () => new List<Target> { Target }, useModelWorkspace: true);
             if (english != null)
                 Field<Preferences>(Panel, "prefs").Language = english;
             Panel.VoiceFactory = () => throw new InvalidOperationException("测试未配置模拟听写");
@@ -750,6 +753,70 @@ internal static class LessonPanelChecks
             };
         }
 
+        internal static async Task<Fixture> Open()
+        {
+            var fixture = new Fixture();
+            try
+            {
+                var panel = fixture.Panel;
+                await Until(() => panel.W.IsLoaded, "主面板完成载入");
+                if (panel.Get<Grid>("Shade").IsVisible)
+                {
+                    var later = panel.Get<Button>("Decline");
+                    Need(Equals(later.Content, "稍后设置"), "主面板启动后出现意外弹层");
+                    Click(later);
+                }
+                Need(panel.ConsumerMode && !panel.Get<Button>("Lesson").IsVisible,
+                    "用户模式未启用，或旧的桌面讲解按钮仍可见");
+                return fixture;
+            }
+            catch
+            {
+                fixture.Dispose();
+                throw;
+            }
+        }
+
+        internal void ClickToolbarButton(Button button)
+        {
+            if (!button.IsVisible && Panel.Get<Button>("AllTools") != null)
+                Click(Panel.Get<Button>("More"));
+            Click(button);
+        }
+
+        Button MoreItem(string id, string label)
+        {
+            var allTools = Panel.Get<Button>("AllTools");
+            if (allTools != null)
+                ClickToolbarButton(allTools);
+            else
+                Click(Panel.Get<Button>("More"));
+
+            var title = Panel.Get<TextBlock>("SheetTitle");
+            Need(title.IsVisible && title.Text == "更多操作", "未打开更多操作");
+            var row = Panel.Get<StackPanel>("SheetBody").Children.OfType<Button>()
+                .SingleOrDefault(button => AutomationProperties.GetAutomationId(button) == id);
+            Need(row != null && AutomationProperties.GetName(row) == label, "更多操作缺少入口 · " + label);
+            row.BringIntoView();
+            return row;
+        }
+
+        internal async Task<TextBox> Find(string query, string label)
+        {
+            var quick = Panel.Get<Button>("Quick");
+            var miniQuick = Panel.Get<Button>("MiniQuick");
+            Click(quick.IsVisible ? quick : miniQuick.IsVisible ? miniQuick : MoreItem("FindMore", "查找功能"));
+            var sheet = Panel.Get<StackPanel>("SheetBody");
+            var searchBox = sheet.Children.OfType<TextBox>().Single();
+            searchBox.Text = query;
+            Panel.W.UpdateLayout();
+            await Until(() => PresentationSource.FromVisual(searchBox) != null, "快速查找输入框完成布局");
+            var rows = sheet.Children.OfType<ListBox>().Single();
+            Need(rows.Items.Count == 1 && rows.SelectedItem is ListBoxItem selected &&
+                AutomationProperties.GetName(selected).Contains(label), "搜索词未找到" + label);
+            return searchBox;
+        }
+
         internal async Task<Lesson> BeginPick(Task<IPickedSurface> result, bool search = false)
         {
             Need(opening.IsCompleted && Panel.W.IsVisible, "上一讲解未结束");
@@ -763,20 +830,14 @@ internal static class LessonPanelChecks
             Action open;
             if (search)
             {
-                var quick = Panel.Get<Button>("Quick");
-                Click(quick.IsVisible ? quick : Panel.Get<Button>("MiniQuick"));
-                var sheet = Panel.Get<StackPanel>("SheetBody");
-                var searchBox = sheet.Children.OfType<TextBox>().Single();
-                searchBox.Text = "屏幕 讲解";
-                Panel.W.UpdateLayout();
-                await Until(() => PresentationSource.FromVisual(searchBox) != null, "快速查找输入框完成布局");
-                var rows = sheet.Children.OfType<ListBox>().Single();
-                Need(rows.Items.Count == 1 && AutomationProperties.GetName((ListBoxItem)rows.SelectedItem).Contains("桌面讲解"),
-                    "搜索词未找到桌面讲解");
+                var searchBox = await Find("屏幕 讲解", "桌面讲解");
                 open = () => Need(KeyAt(searchBox, Key.Enter), "快速查找未处理 Enter");
             }
             else
-                open = () => Click(Panel.Get<Button>("Lesson"));
+            {
+                var row = MoreItem("PresentDesktop", "桌面讲解");
+                open = () => Click(row);
+            }
             opening = Panel.W.Dispatcher.InvokeAsync(open).Task;
             await Within(await Task.WhenAny(opening, picked.Task), "打开桌面讲解");
             var window = Field<Lesson>(Panel, "lesson");

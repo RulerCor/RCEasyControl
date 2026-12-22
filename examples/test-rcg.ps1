@@ -1,4 +1,4 @@
-[CmdletBinding(DefaultParameterSetName = 'Capture')]
+﻿[CmdletBinding(DefaultParameterSetName = 'Capture')]
 param(
     [Parameter(ParameterSetName = 'Capture')]
     [string]$GraphicsDll,

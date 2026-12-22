@@ -766,9 +766,29 @@ static class Native
     {
         cancel.ThrowIfCancellationRequested();
         beforeDispatch?.Invoke();
+        cancel.ThrowIfCancellationRequested();
     }
 
-    internal static void SendControl(Target target, IntPtr h, string text, CancellationToken cancel, Action beforeDispatch = null)
+    internal static bool FocusMovedToTarget(Target target, IntPtr before)
+    {
+        IntPtr active = GetForegroundWindow();
+        if (active == IntPtr.Zero || active == before) return false;
+        for (int j = 0; j < 24 && active != IntPtr.Zero; j++)
+        {
+            if (GetWindowThreadProcessId(active, out int pid) == 0 || pid != target.Pid) return false;
+            if (active == target.H) return true;
+            active = GetWindow(active, 4); // GW_OWNER
+        }
+        return false;
+    }
+    internal static bool EmptyEditor(Target target, IntPtr h)
+    {
+        if (h == IntPtr.Zero || !CanDirect(target, h, ControlType.Edit, "set") ||
+            (Style(h, -16) & (EsPassword | EsMultiline)) != 0 || !EnabledThroughTarget(target, h)) return false;
+        // WM_GETTEXTLENGTH checks only emptiness. The prior value is never read.
+        return SendScalar(h, 0x000E, IntPtr.Zero, IntPtr.Zero, 0x22, 160, out var n) != IntPtr.Zero && n == IntPtr.Zero;
+    }
+    internal static void SendControl(Target target, IntPtr h, string text, CancellationToken cancel, Action beforeDispatch = null, bool emptyOnly = false)
     {
         cancel.ThrowIfCancellationRequested();
         if (text == null)
@@ -790,8 +810,24 @@ static class Native
         Desktop.Require(limit > 0 && text.Length <= limit, "输入超出控件的字符上限。");
         ValidateEdit(target, h, thread, error);
         IntPtr ok;
+        if (emptyOnly)
+        {
+            Desktop.Require(EmptyEditor(target, h), "输入框已有文字或状态改变，已停止。");
+            ValidateEdit(target, h, thread, error);
+        }
         BeforeControlDispatch(cancel, beforeDispatch);
-        Desktop.Require(SendMessageTimeout(h, 0x000C, IntPtr.Zero, text, RichSendFlags, 1200, out ok) != IntPtr.Zero && ok != IntPtr.Zero, uncertain);
+        if (emptyOnly)
+        {
+            Desktop.Require(EmptyEditor(target, h), "输入框已变化，没有执行覆盖。");
+            cancel.ThrowIfCancellationRequested();
+        }
+        if (emptyOnly)
+        {
+            // Insert at the caret instead of issuing a whole-field replacement.
+            // A concurrent user edit should be retained. A differing receipt stops this turn.
+            Desktop.Require(SendMessageTimeout(h, EmReplaceSel, new IntPtr(1), text, RichSendFlags, 1200, out ok) != IntPtr.Zero, uncertain);
+        }
+        else Desktop.Require(SendMessageTimeout(h, 0x000C, IntPtr.Zero, text, RichSendFlags, 1200, out ok) != IntPtr.Zero && ok != IntPtr.Zero, uncertain);
         ValidateEdit(target, h, thread, uncertain);
         // Compare only this write's receipt. No previous value leaves the control.
         Desktop.Require(ControlTextMatches(h, text), uncertain);
@@ -810,6 +846,20 @@ static class Native
     {
         int v;
         return DwmGetWindowAttribute(h, 14, out v, 4) == 0 && v != 0;
+    }
+    internal static Target Identity(IntPtr h)
+    {
+        if (h == IntPtr.Zero || GetWindowThreadProcessId(h, out int pid) == 0 || pid <= 0 ||
+            !IsWindowVisible(h) || IsIconic(h) || Cloaked(h)) return null;
+        using var self = Process.GetCurrentProcess();
+        if (pid == self.Id) return null;
+        var title = new StringBuilder(256);
+        if (GetWindowText(h,title,title.Capacity) == 0) return null;
+        using var app = Process.GetProcessById(pid);
+        var candidate = new Target { H = h, Pid = pid, Start = app.StartTime.ToUniversalTime().Ticks,
+            Title = title.ToString(), Exe = app.ProcessName };
+        candidate.Check();
+        return candidate;
     }
     public static List<Target> List() => List(0);
     internal static List<Target> List(int onlyProcess)
@@ -1022,6 +1072,8 @@ class Step
     public string op, text = "";
     internal string selectionName, expansionName;
     // Keep the name that justified a unique match for the post-confirmation check.
+    // Only a scoped, consented model turn can request this narrower write.
+    internal bool EmptyOnly;
     internal Step Snapshot() => (Step)MemberwiseClone();
     internal static bool IsExpansion(string action) => action == "expand" || action == "collapse";
     internal string ExpansionVerb => op == "expand" ? "展开" : "收起";
@@ -1595,6 +1647,8 @@ static class Desktop
             Require(live.wpfCheckBox && live.checkState.HasValue && live.checkState == original.checkState, Changed);
         bool direct = live.IsDirect(s.op);
         Require(!strict || direct, "控件不支持定向消息。");
+        Require(!s.EmptyOnly || strict && direct && s.op == "set" && live.hwnd != IntPtr.Zero &&
+            live.hwnd == original.hwnd && live.richClass == null && live.kind == "Edit", Changed);
         v.target.Check();
         cancel.ThrowIfCancellationRequested();
         try
@@ -1610,7 +1664,7 @@ static class Desktop
                 {
                     ControlType type = live.kind == "Edit" ? ControlType.Edit : live.kind == "Button" ? ControlType.Button : ControlType.CheckBox;
                     Require(Native.CanDirect(v.target, live.hwnd, type, s.op), Changed);
-                    Native.SendControl(v.target, live.hwnd, s.op == "set" ? s.text : null, cancel, beforeDispatch);
+                    Native.SendControl(v.target, live.hwnd, s.op == "set" ? s.text : null, cancel, beforeDispatch, s.EmptyOnly);
                     return;
                 }
                 Require(Native.Classic(v.target, live.node, s.op == "set" ? s.text : null, false, cancel, live.richClass, beforeDispatch), Changed);

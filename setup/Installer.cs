@@ -105,7 +105,26 @@ namespace Setup
             };
         }
 
-        internal void Run(ActionKind action, bool? desktop, string fault)
+        internal void Upgrade()
+        {
+            // The old application exits only after this verified package has started.
+            // Never kill a running process or replace an unmanaged portable directory.
+            var wait = Stopwatch.StartNew();
+            for (;;)
+            {
+                try
+                {
+                    Run(ActionKind.Install, null, null, updateOnly: true);
+                    return;
+                }
+                catch (SetupProblem problem) when (problem.ExitCode == 3 && wait.ElapsedMilliseconds < 12000)
+                {
+                    Thread.Sleep(175);
+                }
+            }
+        }
+
+        internal void Run(ActionKind action, bool? desktop, string fault, bool updateOnly = false)
         {
             if (action != ActionKind.Uninstall && FromUninstallImage)
                 throw new SetupProblem("请从下载的安装包启动安装、更新或回滚。");
@@ -124,15 +143,17 @@ namespace Setup
                     throw new SetupProblem("已有一个 RCEasyControl 安装操作正在进行。", 3);
                 try
                 {
-                    RunLocked(action, desktop, fault);
+                    RunLocked(action, desktop, fault, updateOnly);
                 }
                 finally { mutex.ReleaseMutex(); }
             }
         }
 
-        void RunLocked(ActionKind action, bool? desktop, string fault)
+        void RunLocked(ActionKind action, bool? desktop, string fault, bool updateOnly)
         {
             bool owned = OwnRoot(false);
+            if (updateOnly && !owned)
+                throw new SetupProblem("没有找到此用户的安装版本，请直接打开安装包。");
             if (!owned && action == ActionKind.Uninstall)
                 return;
             if (!owned && action == ActionKind.Rollback)
@@ -149,6 +170,8 @@ namespace Setup
             }
             Receipt current = live.Read();
             Receipt older = previous.Read();
+            if (updateOnly && (current.Version == null || new Version(Version) <= new Version(current.Version)))
+                throw new SetupProblem("自动更新需要已安装的较早版本。");
             if (action == ActionKind.Install && current.Version != null &&
                 new Version(Version) < new Version(current.Version))
                 throw new SetupProblem("已安装较新版本。可以使用回滚操作恢复已保留的上一版。");

@@ -60,9 +60,11 @@ sealed partial class PanelUI
             T("EmptyBody").Text = "客户端请求访问。授权前不会采集画面或读取目标控件。";
         }
         T("Detail").Text = "双击 Esc 停止";
+        if (ConsumerMode) SetDetails(false);
     }
     void ShowDetails(bool image)
     {
+        if (ConsumerMode && (!working || inspectRequested && !runningModel) || mcp && W.ActualWidth >= 844) SetDetails(true);
         Visible("Empty", false);
         Visible("Display", image);
         Visible("Stage", image);
@@ -166,6 +168,14 @@ sealed partial class PanelUI
         var row = list.SelectedItem as Row;
         if (row == null)
             return;
+        if (ConsumerMode)
+        {
+            string label = row.Line?.text ?? row.Control?.name;
+            if (string.IsNullOrWhiteSpace(label))
+                Status("没有可引用的名称，请直接描述这个位置。", true);
+            else Append("「" + label + "」");
+            return;
+        }
         if (row.Line != null)
         {
             Append("核对 " + row.Line.text);
@@ -230,7 +240,12 @@ sealed partial class PanelUI
     {
         if (voiceCancel != null || input.IsReadOnly)
             return;
-        R("Local").IsChecked = true;
+        R(ConsumerMode ? "Model" : "Local").IsChecked = true;
+        if (input.Text.Length + line.Length + 2 > input.MaxLength)
+        {
+            Status("任务内容过长，请先缩短再引用。", true);
+            return;
+        }
         if (input.Text.Length > 0 && !input.Text.EndsWith("\n"))
             input.AppendText(Environment.NewLine);
         input.AppendText(line.Replace('\r', ' ').Replace('\n', ' '));
@@ -271,7 +286,7 @@ sealed partial class PanelUI
         marker = null;
         word = null;
         DrawMarker();
-        Append("点击 @" + point.x + "," + point.y);
+        Append(ConsumerMode ? "请查看画面中横向 " + point.x + "、纵向 " + point.y + " 像素附近的内容" : "点击 @" + point.x + "," + point.y);
     }
     void Mark(Frame f, Item item, PointAction action)
     {

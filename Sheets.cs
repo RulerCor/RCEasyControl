@@ -13,6 +13,7 @@ using System.Windows.Threading;
 sealed partial class PanelUI
 {
     Action submit, afterDismiss;
+    long sheetGeneration;
     IInputElement restoreFocus;
     bool InSheet => Get<Grid>("Shade").Visibility == Visibility.Visible;
     StackPanel Body => Get<StackPanel>("SheetBody");
@@ -63,6 +64,13 @@ sealed partial class PanelUI
             Dismiss();
         if (companion?.IsVisible == true)
             companion.Topmost = false;
+        if (ConsumerMode)
+        {
+            bubble?.Hide();
+            pulse?.Set(moment, true);
+        }
+        SetBar(false);
+        ++sheetGeneration;
         restoreFocus = Keyboard.FocusedElement;
         submit = accept;
         afterDismiss = cancel;
@@ -72,6 +80,8 @@ sealed partial class PanelUI
         B("Decline").Content = "取消";
         Visible("Decline", true);
         Visible("Shade", true);
+        Get<DockPanel>("BottomLine").IsEnabled = false;
+        B("MiniQuick").IsEnabled = false;
         Get<Grid>("Workspace").IsEnabled = false;
         Get<StackPanel>("Tools").IsEnabled = false;
         RefreshCompanion();
@@ -80,10 +90,7 @@ sealed partial class PanelUI
         B("Decline").Focus();
         if (motion)
         {
-            var board = Get<Border>("Drawer");
-            var offset = new TranslateTransform();
-            board.RenderTransform = offset;
-            offset.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(15, 0, TimeSpan.FromMilliseconds(180)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+            Settle(Get<Border>("Drawer"), 10, 220);
         }
     }
     void Dismiss()
@@ -94,6 +101,9 @@ sealed partial class PanelUI
         afterDismiss = null;
         submit = null;
         Visible("Shade", false);
+        Get<DockPanel>("BottomLine").IsEnabled = true;
+        B("MiniQuick").IsEnabled = !working && room == null;
+        if (ConsumerMode) pulse?.Set(moment, !motion || W.WindowState == WindowState.Minimized);
         Body.Children.Clear();
         Get<Grid>("Workspace").IsEnabled = true;
         Get<StackPanel>("Tools").IsEnabled = true;
@@ -112,8 +122,17 @@ sealed partial class PanelUI
         ct.ThrowIfCancellationRequested();
         if ((mcp ? Shared : task) != scope || !scope.Active)
             return false;
+        if (ContinueGranted(scope, review)) return true;
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        BeginSheet(review.Title, "允许本次操作", () => { tcs.TrySetResult(true); Dismiss(); }, () => tcs.TrySetResult(false));
+        long reviewId = 0, endsAt = stopwatch.ElapsedMilliseconds + 45000;
+        BeginSheet(review.Title, review.ModelAccess ? "允许并开始" : "允许本次操作", () =>
+        {
+            if (sheetGeneration != reviewId || !InSheet) return;
+            tcs.TrySetResult(stopwatch.ElapsedMilliseconds < endsAt && !ct.IsCancellationRequested &&
+                scope.Active && (mcp ? Shared : task) == scope);
+            Dismiss();
+        }, () => tcs.TrySetResult(false));
+        reviewId = sheetGeneration;
         B("Decline").Content = mcp ? "拒绝本次操作" : "拒绝并停止";
         if (review.Snapshot?.View.image != null)
             AddReviewPreview(review);
@@ -130,15 +149,27 @@ sealed partial class PanelUI
             });
         }
         else
-            Line(review.Message, true);
+        {
+            var content = Line(review.Message, !review.ModelAccess);
+            if (review.ModelAccess)
+            {
+                content.FontSize = 16;
+                content.LineHeight = 23;
+                content.Margin = new Thickness(0,4,0,5);
+            }
+        }
         Line(review.Warning);
-        Line("45 秒内未确认会自动取消。");
+        var useOptions = AccessOptions(scope, review);
+        if (review.ModelAccess) B("Decline").ToolTip = "45 秒内未确认会自动取消。";
+        else Line("45 秒内未确认会自动取消。");
         activity = stopwatch.ElapsedMilliseconds;
+        reviewPending = true;
         Status("等待你确认操作。");
+        PromptReview();
         Announce(NarrationStage.WaitingForConfirmation);
         if (companion?.IsVisible == true)
             RevealReview();
-        if (W.WindowState == WindowState.Minimized)
+        if (W.WindowState == WindowState.Minimized && (!ConsumerMode || room == null && taskBar == null && bubble == null))
         {
             W.ShowActivated = false;
             W.WindowState = WindowState.Normal;
@@ -149,11 +180,15 @@ sealed partial class PanelUI
             using (expiry.Token.Register(() => tcs.TrySetResult(false)))
             {
                 bool ok = await tcs.Task;
-                if ((mcp ? Shared : task) != scope)
+                if ((mcp ? Shared : task) != scope || reviewId != sheetGeneration)
                     return false;
+                reviewPending = false;
+                bubble?.Hide();
                 if (InSheet)
                     Dismiss();
-                bool accepted = ok && scope.Active && !ct.IsCancellationRequested;
+                bool accepted = ok && stopwatch.ElapsedMilliseconds < endsAt && scope.Active && !ct.IsCancellationRequested;
+                if (accepted) useOptions?.Invoke();
+                if (ConsumerMode) ProgressIndicator(accepted ? "正在核对" : "已取消", accepted ? "正在核对目标位置。" : "未执行刚才的操作。");
                 if (mcp)
                     Status(accepted ? "正在执行已确认的操作。" : "本次操作已取消，仍在共享选定窗口。");
                 return accepted;
@@ -167,11 +202,19 @@ sealed partial class PanelUI
         var updated = store.Load(out bool failed);
         if (failed || prefs.StoreRevision == updated.StoreRevision)
             return;
-        if (!prefs.SaveModel && !updated.SaveModel)
+        if (prefs.SessionSelection)
+        {
+            var saved = updated.SaveModel ? updated.Copy() : null;
+            updated.CopyConnection(prefs);
+            updated.SessionSelection = true;
+            updated.OtherConnection = saved;
+        }
+        else if (!prefs.SaveModel && !updated.SaveModel)
         {
             updated.Url = prefs.Url;
             updated.Model = prefs.Model;
             updated.FastModel = prefs.FastModel;
+            updated.Mode = prefs.Mode;
             updated.ChooseFastModel = prefs.ChooseFastModel;
             updated.Key = prefs.Key;
             updated.Responses = prefs.Responses;
@@ -181,12 +224,18 @@ sealed partial class PanelUI
             updated.Key = prefs.Key;
         ApplyVoicePreferences(updated);
         prefs = updated;
+        if (ConsumerMode)
+        {
+            ForgetRunGrant();
+            UpdateModelFace();
+        }
     }
     void Settings()
     {
-        if (working || InSheet || voiceCancel != null)
+        if (working || InSheet || voiceCancel != null || room != null)
             return;
         RefreshPreferences();
+        if (ConsumerMode) { OpenOptions(); return; }
         TextBox endpoint = null, model = null, rounds = null;
         PasswordBox key = null;
         CheckBox responses = null, remember = null, reduce = null, batch = null, saveModel = null, global = null, reviewVoice = null;
@@ -217,6 +266,12 @@ sealed partial class PanelUI
                 updated.Voice = speech.SelectedIndex > 0 ? speech.SelectedItem.ToString() : "";
                 applyVoice?.Invoke(updated);
                 applyCollaboration?.Invoke(updated);
+                if (updated.Url != prefs.Url || updated.Model != prefs.Model || updated.Responses != prefs.Responses)
+                {
+                    updated.Mode = "";
+                    if (updated.FastModel == prefs.FastModel) updated.ChooseFastModel = false;
+                }
+                if (updated.Url.Length > 0 && updated.Model.Length > 0) CheckModel(updated.Options());
                 bool wasGlobal = globalVoice;
                 Desktop.Require(SetGlobalVoice(global.IsChecked == true), "Ctrl + Alt + 空格 已被其他程序或任务窗口使用。");
                 try
@@ -303,7 +358,7 @@ sealed partial class PanelUI
                 Desktop.Require(prefs.Recipes.Count < 40, "最多保存 40 项任务。");
                 Desktop.Require(!prefs.Recipes.Any(m => m.Name.Equals(label, StringComparison.OrdinalIgnoreCase)), "已有同名任务，请换一个名称。");
                 var next = prefs.Copy();
-                next.Recipes.Add(new Recipe { Name = label, Script = input.Text, Model = R("Model").IsChecked == true });
+                next.Recipes.Add(new Recipe { Name = label, Script = input.Text, Model = ConsumerMode || R("Model").IsChecked == true });
                 store.Save(next);
                 prefs = next;
                 Dismiss();
@@ -313,7 +368,13 @@ sealed partial class PanelUI
         });
         name = Field("任务名称", "", 52);
         Line("只保留任务内容和执行方式。使用当前 Windows 账户加密保存，不记录目标窗口或截图。");
-        Line("再次载入时会切回演练模式，请先核对目标及控件编号。");
+        Line(ConsumerMode ? "再次载入时只填入文字，由你决定何时开始。" : "再次载入时会切回演练模式，请先核对目标及控件编号。");
+        if (ConsumerMode)
+        {
+            string first = input.Text.Trim().Split('\r','\n')[0];
+            name.Text = first.Length > 32 ? first.Substring(0, 32) : first;
+            name.SelectAll();
+        }
         error = Line("");
         error.Foreground = Brushes.Firebrick;
         name.Focus();
@@ -327,6 +388,7 @@ sealed partial class PanelUI
         if (working || InSheet || voiceCancel != null)
             return;
         RefreshPreferences();
+        var available = prefs.Recipes.Where(r => !ConsumerMode || r.Model).ToList();
         ListBox items = null;
         TextBox view = null;
         Button remove = null;
@@ -336,29 +398,31 @@ sealed partial class PanelUI
             var item = items.SelectedItem as Recipe;
             if (item == null)
                 return;
-            C("Dry").IsChecked = true;
+            if (ConsumerMode && !item.Model)
+                return;
+            C("Dry").IsChecked = !ConsumerMode;
             R(item.Model ? "Model" : "Local").IsChecked = true;
             input.Text = item.Script;
             Dismiss();
             PolicyChanged();
-            Status("已载入，当前仅演练。");
+            Status(ConsumerMode ? "已填入任务，检查后按 Enter 开始。" : "已载入，当前仅演练。");
         });
-        if (prefs.Recipes.Count == 0)
+        if (available.Count == 0)
         {
             Line("还没有保存的任务。", true);
-            Line("在本地指令或模型任务中编写内容，再点「保存任务」。");
+            Line(ConsumerMode ? "写好常用要求，点「保存任务」就能在这里再次使用。" : "在本地指令或模型任务中编写内容，再点「保存任务」。");
             B("Accept").IsEnabled = false;
             return;
         }
         Line("载入会替换当前草稿，不会执行任务。");
-        items = new ListBox { Height = 186, Background = ColorOf("Paper"), ItemsSource = prefs.Recipes.ToArray() };
+        items = new ListBox { Height = 186, Background = ColorOf("Paper"), ItemsSource = available.ToArray() };
         Body.Children.Add(items);
         view = new TextBox { Height = 155, VerticalContentAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 14, 0, 10), TextWrapping = TextWrapping.Wrap, IsReadOnly = true, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         Body.Children.Add(view);
         remove = new Button { Content = "移除所选任务", Foreground = Brushes.Firebrick, HorizontalAlignment = HorizontalAlignment.Left };
         Body.Children.Add(remove);
         items.SelectionChanged += (s, e) => { var entry = items.SelectedItem as Recipe; view.Text = entry?.Script ?? ""; confirmDelete = false; remove.Content = "移除所选任务"; };
-        int index = selected == null ? 0 : prefs.Recipes.FindIndex(r => r.Name == selected.Name && r.Script == selected.Script && r.Model == selected.Model);
+        int index = selected == null ? 0 : available.FindIndex(r => r.Name == selected.Name && r.Script == selected.Script && r.Model == selected.Model);
         items.SelectedIndex = index;
         if (index < 0)
         {

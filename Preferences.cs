@@ -19,18 +19,36 @@ sealed class Preferences
     public bool Responses, Remember, ReduceMotion, SaveModel, OneReview = true;
     public int Rounds = 12;
     public string Directions = "", FastModel = "", Speaker = "", PanelKey = "";
-    public bool QuickCompanion;
+    public bool QuickCompanion, HideBubbles, PrivateBubbles, DisableUpdateCheck, CheckPortable;
+    public string Mode = "";
     public int VoiceWarmSeconds = StreamingVoice.DefaultRetentionSeconds;
     public bool ChooseFastModel, ReadStages, VoicePreview;
     public int Pace, CaptionTone, SpeechRate, SpeechVolume = 75;
     public List<Recipe> Recipes = new List<Recipe>();
     // The revision travels with the edited snapshot and is outside the persisted schema.
     internal string StoreRevision;
+    // A session-only choice stays in this panel. If another instance saves a
+    // connection, unrelated edits here must not erase or adopt that connection.
+    internal bool SessionSelection;
+    internal Preferences OtherConnection;
+    internal void CopyConnection(Preferences value)
+    {
+        Url = value.Url;
+        Key = value.Key;
+        Model = value.Model;
+        Responses = value.Responses;
+        SaveModel = value.SaveModel;
+        Remember = value.Remember;
+        Mode = value.Mode;
+        ChooseFastModel = value.ChooseFastModel;
+        FastModel = value.FastModel;
+    }
     public ModelOptions Options() => new ModelOptions
     {
         Url = Url,
         Model = ChooseFastModel && !string.IsNullOrWhiteSpace(FastModel) ? FastModel : Model,
         Key = Key,
+        Mode = Mode,
         Responses = Responses,
         Directions = Directions
     };
@@ -39,6 +57,7 @@ sealed class Preferences
         Url = Url,
         Model = Model,
         Key = Key,
+        Mode = Mode,
         Responses = Responses,
         Remember = Remember,
         SaveModel = SaveModel,
@@ -56,11 +75,17 @@ sealed class Preferences
         VoicePreview = VoicePreview,
         PanelKey = PanelKey,
         QuickCompanion = QuickCompanion,
+        HideBubbles = HideBubbles,
+        PrivateBubbles = PrivateBubbles,
+        DisableUpdateCheck = DisableUpdateCheck,
+        CheckPortable = CheckPortable,
         Pace = Pace,
         CaptionTone = CaptionTone,
         SpeechRate = SpeechRate,
         SpeechVolume = SpeechVolume,
         Recipes = Recipes?.ToList(),
+        SessionSelection = SessionSelection,
+        OtherConnection = OtherConnection,
         StoreRevision = StoreRevision
     };
 }
@@ -150,6 +175,7 @@ sealed class LocalStore
         if (p == null)
             throw new ArgumentNullException(nameof(p));
         var copy = p.Copy();
+        if (p.SessionSelection && p.OtherConnection != null && !p.SaveModel) copy.CopyConnection(p.OtherConnection);
         ApplyRetention(copy);
         byte[] blob = Encode(copy);
         string revision = Revision(blob);
@@ -180,7 +206,7 @@ sealed class LocalStore
     {
         if (!p.SaveModel)
         {
-            p.Url = p.Model = p.FastModel = "";
+            p.Url = p.Model = p.FastModel = p.Mode = "";
             p.ChooseFastModel = false;
             p.Responses = p.Remember = false;
         }
@@ -196,7 +222,7 @@ sealed class LocalStore
             throw new InvalidDataException("增强语音保温时间无效。");
         if (p.Pace < 0 || p.Pace > 2 || p.CaptionTone < 0 || p.CaptionTone > 3 ||
             p.SpeechRate < -10 || p.SpeechRate > 10 || p.SpeechVolume < 0 || p.SpeechVolume > 100 ||
-            (p.Directions?.Length ?? 0) > 1600 || (p.FastModel?.Length ?? 0) > 180 ||
+            (p.Mode?.Length ?? 0) > 40 || (p.Directions?.Length ?? 0) > 1600 || (p.FastModel?.Length ?? 0) > 180 ||
             (p.Speaker?.Length ?? 0) > 256 || (p.PanelKey?.Length ?? 0) > 80)
             throw new InvalidDataException("协作偏好格式无效。");
         if (p.Recipes.Count > MaxRecipes)

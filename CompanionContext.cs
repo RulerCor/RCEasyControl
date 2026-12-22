@@ -60,7 +60,7 @@ sealed class CompanionContext
         model != null && options != null && target == selected && selected.H == handle && selected.Pid == process &&
         selected.Start == start && allowed == permissions && (expires == 0 || now < expires) &&
         model.Url?.Trim() == options.Url?.Trim() && model.Model?.Trim() == options.Model?.Trim() &&
-        model.Responses == options.Responses && model.Key == options.Key && model.Directions == options.Directions;
+        model.Mode == options.Mode && model.Responses == options.Responses && model.Key == options.Key && model.Directions == options.Directions;
 
     public void Toggle()
     {
@@ -122,7 +122,7 @@ sealed class CompanionContext
 
     // Keep only text that can pass through the planner's existing redaction unchanged.
     // A missed eligibility check must never relax that redaction at transport time.
-    static bool PlainText(string value, string key)
+    internal static bool PlainText(string value, string key)
     {
         if ((!string.IsNullOrEmpty(key) && value.Contains(key)) || SensitiveMarkers.IsMatch(value))
             return false;

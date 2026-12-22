@@ -1,0 +1,527 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+
+sealed partial class PanelUI
+{
+    internal Func<ModelOptions, CancellationToken, Task<string[]>> DiscoverModels = ModelCatalog.ListAsync;
+    sealed class Preset
+    {
+        internal string Id, Label;
+        public override string ToString() => Label;
+    }
+    static void RequireSetting(bool valid, string explanation)
+    {
+        if (!valid) throw new InvalidOperationException(explanation);
+    }
+    bool ModelReady
+    {
+        get
+        {
+            try { CheckModel(prefs.Options()); return true; }
+            catch (InvalidOperationException) { return false; }
+        }
+    }
+    static void CheckModel(ModelOptions options)
+    {
+        var endpoint = Planner.Endpoint(options);
+        RequireSetting(Planner.IsModelId(options.Model) && options.Model.Length <= 180, "请选择模型，或填写完整模型名。");
+        try { Planner.CheckServiceKey(endpoint, options.Key); }
+        catch (InvalidOperationException)
+        {
+            throw new InvalidOperationException(string.IsNullOrEmpty(options.Key) ? "请填写这个服务的 API 密钥。" : "密钥格式有误，请检查空格和特殊字符。");
+        }
+        RequireSetting(!Planner.ContainsModelKey(options.Model, options.Key), "请检查模型名，密钥只填在专用框内。");
+        ModelCatalog.ApplyMode(new Dictionary<string, object>(), endpoint, options.Model, options.Mode,
+            options.Responses || endpoint.AbsolutePath.TrimEnd('/').EndsWith("/responses", StringComparison.OrdinalIgnoreCase));
+    }
+    void OpenModelSetup() => ConfigureModel(false);
+    void ConfigureModel(bool first)
+    {
+        if (!ConsumerMode || InSheet || working || recording != null || selecting) return;
+        RefreshPreferences();
+        var existing = prefs.Options();
+        var selected = string.IsNullOrWhiteSpace(existing.Url) ? ModelCatalog.All[0] : ModelCatalog.Identify(existing.Url);
+        // A previously configured non-canonical route is never silently rewritten.
+        if (selected.Id != "custom" && selected.Id != "qwen" && !string.IsNullOrWhiteSpace(existing.Url) &&
+            (!string.Equals(existing.Url, selected.Endpoint, StringComparison.Ordinal) || existing.Responses != selected.Responses))
+            selected = ModelCatalog.All.Single(p => p.Id == "custom");
+        if (selected.Id == "qwen" && !existing.Url.Contains(".cn-beijing.maas.aliyuncs.com/"))
+            selected = ModelCatalog.All.Single(p => p.Id == "custom");
+        const double fieldHeight = 44;
+        var providers = new ComboBox { ItemsSource = ModelCatalog.All, SelectedItem = selected, Height = fieldHeight };
+        var models = new ComboBox { Height = fieldHeight, MaxDropDownHeight = 270, FontSize = 17, FontWeight = FontWeights.SemiBold };
+        models.SetResourceReference(Control.BackgroundProperty, "Tint");
+        var speed = new ComboBox { Height = fieldHeight };
+        var remember = new ComboBox { Height = fieldHeight };
+        var customModel = new TextBox { Height = fieldHeight, MaxLength = 180 };
+        var address = new TextBox { Height = fieldHeight, MaxLength = 2048 };
+        var workspace = new TextBox { Height = fieldHeight, MaxLength = 63 };
+        var protocol = new ComboBox
+        {
+            Height = fieldHeight,
+            ItemsSource = new[] { "对话接口（Chat Completions）", "响应接口（Responses）" },
+            SelectedIndex = 0
+        };
+        var secret = new PasswordBox { Height = fieldHeight, Padding = new Thickness(12,0,12,0), MaxLength = 4096 };
+        var reload = new Button { Content = "获取模型", Padding = new Thickness(13,6,13,6), Margin = new Thickness(8,0,0,0), MinHeight = fieldHeight };
+        var forget = new Button { Content = "断开模型", Style = (Style)W.FindResource("Ghost"), HorizontalAlignment = HorizontalAlignment.Left };
+        forget.SetResourceReference(Control.ForegroundProperty, "Error");
+        bool initial = true, changing = false, open = true, warned = false;
+        int generation = 0;
+        CancellationTokenSource request = null;
+        ModelCatalog.Provider Service() => (ModelCatalog.Provider)providers.SelectedItem;
+        string Endpoint()
+        {
+            var service = Service();
+            if (service.Id == "qwen") return ModelCatalog.WorkspaceEndpoint(workspace.Text);
+            if (service.Id != "custom") return service.Endpoint;
+            string url = address.Text.Trim();
+            var currentAddress = Planner.Endpoint(new ModelOptions { Url = url, Key = secret.Password });
+            var path = currentAddress.AbsolutePath.TrimEnd('/');
+            bool route = protocol.SelectedIndex == 1;
+            if (path.EndsWith("/responses", StringComparison.Ordinal) || path.EndsWith("/chat/completions", StringComparison.Ordinal))
+            {
+                RequireSetting(route == path.EndsWith("/responses", StringComparison.Ordinal), "所选协议和地址不匹配，请检查地址结尾。");
+                return url;
+            }
+            // Preserve custom deployment paths. Append a verb only to an apparent base URL.
+            if (path.Length == 0 || path.EndsWith("/v1", StringComparison.Ordinal))
+                return url.TrimEnd('/') + (route ? "/responses" : "/chat/completions");
+            return url;
+        }
+        string SelectedModel() => (models.SelectedItem as Preset)?.Id ?? customModel.Text.Trim();
+        string SelectedMode() => (speed.SelectedItem as Preset)?.Id ?? "";
+        string EndpointForMode()
+        {
+            try { return Endpoint(); }
+            catch (InvalidOperationException) { return ""; }
+        }
+        void CancelRequest()
+        {
+            ++generation;
+            var outstanding = request;
+            request = null;
+            outstanding?.Cancel();
+            reload.Content = "获取模型";
+            models.IsEnabled = true;
+
+            if (open) B("Accept").IsEnabled = true;
+        }
+        void Closed()
+        {
+            open = false;
+            if (first)
+            {
+                Get<Grid>("Shade").Background = new SolidColorBrush(Color.FromArgb(72,32,35,44));
+                Get<Grid>("Workspace").Visibility = Visibility.Visible;
+                Get<DockPanel>("BottomLine").Visibility = Visibility.Visible;
+                if (!closingPanel && W.IsActive) input.Focus();
+            }
+            CancelRequest();
+            secret.Clear();
+        }
+        void CloseWith(Preferences updated, string message)
+        {
+            // Choosing session-only should not create a preferences folder on first run.
+            if (updated.SaveModel || prefs.SaveModel) store.Save(updated);
+            prefs = updated;
+            ClearCompanionContext();
+            ClearFollowup();
+            ForgetRunGrant();
+            HideResult();
+            Dismiss();
+            Status(message);
+            UpdateModelFace();
+            RefreshCompanion();
+            if (W.IsActive) input.Focus();
+        }
+        void Tag(FrameworkElement item, string id, string label)
+        {
+            AutomationProperties.SetName(item,label);
+            AutomationProperties.SetAutomationId(item,id);
+        }
+        Tag(providers, "Provider", "服务商");
+        Tag(models, "ModelPreset", "模型");
+        Tag(speed, "SpeedPreset", "响应速度");
+        Tag(address, "ServiceUrl", "接口地址");
+        Tag(workspace, "WorkspaceId", "业务空间 ID");
+        Tag(secret, "ApiKey", "API 密钥");
+        Tag(protocol, "Protocol", "接口格式");
+        Tag(customModel, "CustomModel", "模型 ID");
+        Tag(reload, "Discover", "获取服务端模型");
+        Tag(remember, "Retention", "保存方式");
+        Tag(forget, "ForgetService", "断开模型");
+        TextBlock warning = null;
+        void Warn(string message)
+        {
+            warning.Text = message;
+            warning.Visibility = Visibility.Visible;
+            warning.BringIntoView();
+        }
+        void Accept()
+        {
+            if (request != null || !open) return;
+            try
+            {
+                var next = prefs.Copy();
+                next.Model = SelectedModel();
+                next.Url = Endpoint();
+                next.Key = secret.Password.Trim();
+                next.Responses = Service().Id == "custom" ? protocol.SelectedIndex == 1 : Service().Responses;
+                next.FastModel = "";
+                next.ChooseFastModel = false;
+                next.Mode = SelectedMode();
+                next.SaveModel = remember.SelectedIndex >= 1;
+                next.Remember = remember.SelectedIndex == 2 && next.Key.Length > 0;
+                next.SessionSelection = !next.SaveModel;
+                if (next.SaveModel) next.OtherConnection = null;
+                CheckModel(next.Options());
+                CloseWith(next, next.Remember ? "模型和密钥已在本机加密保存。" :
+                    next.SaveModel ? "已保存模型选择，密钥只在本次使用。" : "本次模型已选好。发送任务时才连接服务。");
+            }
+            catch (Exception e) { Warn(e is InvalidOperationException ? e.Message : "无法保存，请检查本机的配置目录。"); }
+        }
+        BeginSheet(first ? "连接模型" : "模型与速度", first ? "完成设置" : "使用这个模型", Accept, Closed);
+        B("Decline").Content = first ? "稍后设置" : "取消";
+        if (first)
+        {
+            Get<Grid>("Shade").SetResourceReference(Panel.BackgroundProperty, "Paper");
+            Get<DockPanel>("BottomLine").Visibility = Visibility.Hidden;
+            Get<Grid>("Workspace").Visibility = Visibility.Hidden;
+            var intro = Line("连接后，直接说话或打字就能开始。");
+            intro.FontSize = 16;
+            intro.Margin = new Thickness(0,0,0,7);
+        }
+        FrameworkElement Pair(StackPanel parent, string label, FrameworkElement item)
+        {
+            var stack = new Grid { Margin = new Thickness(0,3,0,3) };
+            stack.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(112) });
+            stack.ColumnDefinitions.Add(new ColumnDefinition());
+            var left = new TextBlock { Text = label, FontSize = 15, FontWeight = FontWeights.Medium,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(1,0,11,0), TextWrapping = TextWrapping.Wrap };
+            Grid.SetColumn(item,1);
+            stack.Children.Add(left);
+            stack.Children.Add(item);
+            void Measure()
+            {
+                bool wrap = stack.ActualWidth > 1 && stack.ActualWidth < 409;
+                if ((stack.RowDefinitions.Count > 0) == wrap) return;
+                stack.RowDefinitions.Clear();
+                if (wrap)
+                {
+                    stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    stack.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                }
+                Grid.SetColumnSpan(left, wrap ? 2 : 1);
+                Grid.SetColumn(item, wrap ? 0 : 1);
+                Grid.SetColumnSpan(item, wrap ? 2 : 1);
+                Grid.SetRow(item, wrap ? 1 : 0);
+                left.Margin = new Thickness(1,0,10,wrap ? 6 : 0);
+            }
+            stack.SizeChanged += (s, e) => Measure();
+            parent.Children.Add(stack);
+            return stack;
+        }
+        Pair(Body, "服务商", providers);
+        var regionRow = Pair(Body, "北京业务空间 ID", workspace);
+        var addressRow = Pair(Body, "接口地址", address);
+        var protocolRow = Pair(Body, "接口格式", protocol);
+        var row = new DockPanel();
+        DockPanel.SetDock(reload, Dock.Right);
+        row.Children.Add(reload);
+        row.Children.Add(models);
+        Pair(Body, "模型", row);
+        var manualRow = Pair(Body, "模型 ID", customModel);
+
+        var keyToggle = new Button { Style = (Style)W.FindResource("Ghost"), Content = "添加密钥（可选）", HorizontalAlignment = HorizontalAlignment.Left, MinHeight = fieldHeight };
+        keyToggle.SetResourceReference(Control.ForegroundProperty, "Link");
+        Tag(keyToggle, "OptionalKey", "添加可选密钥");
+        var keyFields = new Grid();
+        keyFields.Children.Add(secret);
+        keyFields.Children.Add(keyToggle);
+        Pair(Body, "API 密钥", keyFields);
+        var modeRow = Pair(Body, "响应速度", speed);
+        var hint = Line("");
+        hint.LineHeight = 21;
+        hint.Margin = new Thickness(0,2,0,4);
+
+        var targetText = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 21 };
+        var disclosure = new Border
+        {
+            Child = targetText,
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(12,8,12,8),
+            Margin = new Thickness(0,7,0,0)
+        };
+        disclosure.SetResourceReference(Border.BackgroundProperty, "Paper");
+        Body.Children.Add(disclosure);
+
+        var actions = new WrapPanel { Margin = new Thickness(0,4,0,0) };
+        Body.Children.Add(actions);
+        var optionsButton = new Button { Style = (Style)W.FindResource("Ghost"), Padding = new Thickness(10,6,10,6) };
+        optionsButton.SetResourceReference(Control.ForegroundProperty, "Link");
+        actions.Children.Add(optionsButton);
+        var optionsPanel = new StackPanel();
+        Body.Children.Add(optionsPanel);
+        Pair(optionsPanel, "保存方式", remember);
+        var retentionText = new TextBlock
+        {
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 21,
+            Margin = new Thickness(0,4,0,4)
+        };
+        optionsPanel.Children.Add(retentionText);
+        if (!string.IsNullOrWhiteSpace(existing.Url)) optionsPanel.Children.Add(forget);
+        void UpdateOptionsMenu(bool expanded)
+        {
+            Show(optionsPanel, expanded);
+            string retention = remember.SelectedIndex == 2 ? "加密保存密钥" : remember.SelectedIndex == 0 ? "仅本次" : "仅记住模型";
+            optionsButton.Content = (expanded ? "▾" : "▸") + "  保存选项 · " + retention;
+            Tag(optionsButton, "SetupOptions", (expanded ? "收起保存选项，" : "展开保存选项，") + retention);
+        }
+        optionsButton.Click += (s, e) =>
+        {
+            bool expanded = optionsPanel.Visibility != Visibility.Visible;
+            UpdateOptionsMenu(expanded);
+            if (expanded) optionsPanel.BringIntoView();
+        };
+        UpdateOptionsMenu(false);
+        warning = Line("");
+        warning.SetResourceReference(TextBlock.ForegroundProperty, "Error");
+        warning.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetLiveSetting(warning, AutomationLiveSetting.Polite);
+        if (first)
+        {
+            var offline = new Button { Content = "试试离线示例", Style = (Style)W.FindResource("Ghost") };
+            var codex = new Button { Content = "只连接 MCP", Style = (Style)W.FindResource("Ghost") };
+            offline.SetResourceReference(Control.ForegroundProperty, "Link");
+            codex.SetResourceReference(Control.ForegroundProperty, "Link");
+            offline.Click += (s, e) => { Dismiss(); _ = Local(false, true); };
+            codex.Click += (s, e) => { Dismiss(); ConnectionPanel(); };
+            Tag(offline, "TryWithoutKey", "试试离线示例");
+            Tag(codex, "UseMcp", "只连接 MCP");
+            actions.Children.Add(offline);
+            actions.Children.Add(codex);
+        }
+        void Show(FrameworkElement element, bool on) => element.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        void SpeedHint()
+        {
+            var mode = SelectedMode();
+            hint.Text = ModelCatalog.ModeHint(mode);
+            Show(hint, mode.Length > 0);
+            if (mode.Length > 0) Settle(hint, 3);
+        }
+        void RefreshSpeed(string preferred = "")
+        {
+            bool manual = (models.SelectedItem as Preset)?.Id == null;
+            Show(manualRow, manual);
+            var modes = ModelCatalog.Modes(EndpointForMode(), SelectedModel());
+            speed.ItemsSource = modes.Select(m => new Preset { Id = m, Label = ModelCatalog.ModeName(m) }).ToArray();
+            speed.SelectedIndex = Math.Max(0, Array.IndexOf(modes, preferred));
+            Show(modeRow, modes.Length > 1);
+            SpeedHint();
+        }
+        void Rebuild(string[] choices, string model, string mode)
+        {
+            var items = choices.Where(v => !string.IsNullOrWhiteSpace(v) && v.Length <= 180).Distinct(StringComparer.Ordinal)
+                .Select(id => new Preset { Id = id, Label = ModelCatalog.ModelName(id) }).ToList();
+            items.Add(new Preset { Label = "手动填写模型名" });
+            int found = string.IsNullOrWhiteSpace(model) ? 0 : items.FindIndex(v => v.Id == model);
+            customModel.Text = found < 0 ? model : "";
+            models.ItemsSource = items;
+            models.SelectedIndex = found < 0 ? items.Count - 1 : found;
+            RefreshSpeed(mode);
+        }
+        void Retention()
+        {
+            B("Accept").Content = remember.SelectedIndex == 2 ? "加密保存并继续" : first ? "完成设置" : "使用这个模型";
+            retentionText.Text = remember.SelectedIndex == 2 ?
+                "只用当前 Windows 账户加密保存。更换设置时会保留两份加密备份。" :
+                remember.SelectedIndex == 0 ? "关闭应用后，本次密钥和模型选择会清除。" :
+                "下次打开时会记得模型，密钥只在这次使用。";
+            if (prefs.Remember && remember.SelectedIndex != 2)
+                retentionText.Text = "不再从当前设置载入旧密钥。两份加密备份可能仍包含旧设置。";
+            UpdateOptionsMenu(optionsPanel.Visibility == Visibility.Visible);
+        }
+        void OfferRetention(bool revealKey)
+        {
+            var options = new List<string> { "仅本次使用", "记住模型，不保存密钥" };
+            if (revealKey) options.Add("用 Windows 加密保存模型和密钥");
+            remember.ItemsSource = options;
+            remember.SelectedIndex = initial && !prefs.SaveModel && (prefs.SessionSelection || !string.IsNullOrEmpty(existing.Url)) ? 0 :
+                revealKey && (initial && prefs.Remember || !prefs.SaveModel && !prefs.SessionSelection &&
+                string.IsNullOrEmpty(existing.Url) && Service().RequiresKey && Service().Id != "custom") ? 2 : 1;
+            Retention();
+        }
+        void ShowRecipient()
+        {
+            var url = EndpointForMode();
+            const string permission = "窗口内容需另行授权。";
+            targetText.ToolTip = null;
+            if (url.Length == 0)
+            {
+                string guidance = Service().Id == "qwen" ? "请填写百炼北京业务空间 ID，API 密钥可在阿里云控制台获取。" :
+                    "请填写兼容接口的完整地址或 /v1 地址。本机回环地址可使用 HTTP。";
+                targetText.Text = guidance + "\n发送时，输入的文字会交给你选的模型服务。" + permission;
+            }
+            else
+            {
+                var endpoint = new Uri(url);
+                string fee = endpoint.IsLoopback ? "" : "费用以服务商费率为准。";
+                string keyScope = secret.Visibility == Visibility.Visible ? "密钥只发给该地址。" : "";
+                targetText.Text = "发送时，输入的文字会发给你选的模型（" + endpoint.Authority + "）。\n" +
+                    permission + keyScope + fee;
+                targetText.ToolTip = endpoint.GetLeftPart(UriPartial.Authority);
+            }
+            reload.ToolTip = Service().CanList ? "仅请求此服务的模型列表，附当前密钥，不含任务和窗口数据。" : "";
+        }
+        void ChangeService()
+        {
+            changing = true;
+            CancelRequest();
+            var item = Service();
+            Show(warning, false);
+            secret.Clear();
+            workspace.Clear();
+            address.Clear();
+            bool custom = item.Id == "custom", region = item.Id == "qwen";
+            if (initial && region && Uri.TryCreate(existing.Url, UriKind.Absolute, out Uri regionUri))
+                workspace.Text = regionUri.Host.Split('.')[0];
+            if (initial && custom) address.Text = existing.Url;
+            protocol.SelectedIndex = (initial && custom ? existing.Responses ||
+                (existing.Url ?? "").TrimEnd('/').EndsWith("/responses", StringComparison.OrdinalIgnoreCase) : item.Responses) ? 1 : 0;
+            Show(regionRow, region);
+            Show(addressRow, custom);
+            Show(protocolRow, custom);
+            bool requiresSecret = item.RequiresKey || custom || initial && !string.IsNullOrEmpty(existing.Key);
+            Show(secret, requiresSecret);
+            Show(keyToggle, !requiresSecret);
+            Show(reload, item.CanList);
+            if (initial && string.Equals(EndpointForMode(), existing.Url, StringComparison.Ordinal) && !string.IsNullOrEmpty(existing.Url))
+                secret.Password = existing.Key ?? "";
+            ShowRecipient();
+            Rebuild(item.Models, initial ? existing.Model : "", initial ? existing.Mode : "");
+            OfferRetention(requiresSecret);
+            changing = false;
+            initial = false;
+        }
+        void DestinationEdited()
+        {
+            if (!open || changing) return;
+            CancelRequest();
+            secret.Clear();
+            if (remember.SelectedIndex > 1) remember.SelectedIndex = 1;
+            warned = false;
+            forget.Content = "断开模型";
+            Show(warning,false);
+            ShowRecipient();
+            Rebuild(Service().Models, "", "");
+        }
+        providers.SelectionChanged += (s, e) => { if (providers.SelectedIndex >= 0) ChangeService(); };
+        address.TextChanged += (s, e) =>
+        {
+            if (changing) return;
+            if (address.Text.TrimEnd('/').EndsWith("/responses", StringComparison.OrdinalIgnoreCase))
+                protocol.SelectedIndex = 1;
+            else if (address.Text.TrimEnd('/').EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase))
+                protocol.SelectedIndex = 0;
+            DestinationEdited();
+        };
+        workspace.TextChanged += (s, e) => DestinationEdited();
+        protocol.SelectionChanged += (s, e) => DestinationEdited();
+        secret.PasswordChanged += (s, e) =>
+        {
+            if (changing || !open) return;
+            CancelRequest();
+            ShowRecipient();
+            Show(warning,false);
+        };
+        models.SelectionChanged += (s, e) => { if (!changing) RefreshSpeed(); };
+        customModel.TextChanged += (s, e) => { if (!changing) RefreshSpeed(); };
+        speed.SelectionChanged += (s, e) => { if (!changing) SpeedHint(); };
+        remember.SelectionChanged += (s, e) => Retention();
+        keyToggle.Click += (s, e) =>
+        {
+            Show(secret, true);
+            Show(keyToggle, false);
+            OfferRetention(true);
+            ShowRecipient();
+            secret.Focus();
+        };
+        forget.Click += (s, e) =>
+        {
+            if (!warned)
+            {
+                Warn("会清除本次连接和当前保存的模型设置。早期的加密备份可能仍包含旧密钥。环境变量不会改动。");
+                warned = true;
+                forget.Content = "确认断开";
+                return;
+            }
+            try
+            {
+                var next = prefs.Copy();
+                next.Url = next.Model = next.FastModel = next.Key = next.Mode = "";
+                next.ChooseFastModel = next.Responses = next.Remember = next.SaveModel = false;
+                next.SessionSelection = true;
+                CloseWith(next, "已断开模型。");
+            }
+            catch { Warn("暂时无法更新本机的设置。"); }
+        };
+        reload.Click += async (s, e) =>
+        {
+            if (request != null) { CancelRequest(); ShowRecipient(); return; }
+            var turn = ++generation;
+            using var local = request = new CancellationTokenSource();
+            B("Accept").IsEnabled = false;
+            reload.Content = "取消";
+            models.IsEnabled = false;
+            warning.Visibility = Visibility.Collapsed;
+            try
+            {
+                var options = new ModelOptions { Url = Endpoint(), Key = secret.Password.Trim() };
+                var destination = Planner.Endpoint(options);
+                RequireSetting(!Service().RequiresKey || !string.IsNullOrEmpty(options.Key), "请先填写 API 密钥。");
+                targetText.Text = "正在从 " + destination.Authority + " 获取模型列表…";
+                var ids = await DiscoverModels(options, local.Token);
+                if (!open || turn != generation || local.IsCancellationRequested) return;
+                RequireSetting(ids != null && ids.Length > 0, "服务没有返回模型，可以手动填写。");
+                string selectedId = SelectedModel(), activeMode = SelectedMode();
+                changing = true;
+                try
+                {
+                    if (!string.IsNullOrEmpty(selectedId) && !ids.Contains(selectedId))
+                        ids = new[] { selectedId }.Concat(ids).ToArray();
+                    Rebuild(ids, selectedId, activeMode);
+                }
+                finally { changing = false; }
+                models.IsDropDownOpen = true;
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                if (open && turn == generation)
+                    Warn(ex is InvalidOperationException ? ex.Message : "获取失败。请检查地址和密钥，或从预设中选择。");
+            }
+            finally
+            {
+                if (open && turn == generation)
+                {
+                    request = null;
+                    B("Accept").IsEnabled = true;
+                    models.IsEnabled = true;
+                    reload.Content = "获取模型";
+                    ShowRecipient();
+                }
+            }
+        };
+        ChangeService();
+        providers.Focus();
+    }
+}

@@ -161,6 +161,7 @@ sealed class Review
     public PointAction Pointer;
     internal IReadOnlyList<LocalReviewRow> LocalRows;
     internal bool PriorActions;
+    internal bool ModelAccess, CanOfferRoutine, AllowRoutine, Reusable;
 }
 
 internal sealed class LocalReviewRow
@@ -186,9 +187,71 @@ sealed class Runbook
     public Func<Review, Task<bool>> Ask;
     public Action<Frame, Item, PointAction> Highlight;
     public Func<Frame, Item, PointAction, string, CancellationToken, Task> Guide;
+    internal Func<Frame, Item, PointAction, string, CancellationToken, Task> PointOut;
+    internal FollowPoint Suggested { get; private set; }
+    internal bool Indicated { get; private set; }
+    internal FollowPoint Referent;
+    internal FollowPoint.Request ReferenceRequest;
     public string TaskText;
     public bool Demo, ReadOnly, Dry;
     public ModelOptions Model;
+    internal bool Consumer;
+    internal bool StartVisual;
+    internal string OriginalRequest;
+    internal Func<bool> StillAllowed;
+    internal Action ReserveRequest;
+    void CheckDeadline(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (StillAllowed != null && !StillAllowed())
+            throw new OperationCanceledException("当前授权已结束。");
+    }
+    internal static Instruction[] ExplicitSteps(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || raw.Length > 1000) return null;
+        // A trailing request to read back a result does not grant any additional action.
+        raw = Regex.Replace(raw.Trim(), @"[,，]\s*(?:然后|再|并)?(?:根据(?:窗口|页面)?结果)?(?:告诉我|回复我|读给我听)(?:结果)?[。！!]?\z", "",
+            RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(80));
+        if (IsRisk(raw) ||
+            Regex.IsMatch(raw, @"不|别|勿|停止|取消|改成|换成|还是|哪里|在哪|什么|如何|能否|只看|告诉|如果|假如|[?？]|\b(no|never|don't|not|cancel|stop|rather|instead|if|which|where|how)\b",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return null;
+        try
+        {
+            if (!Spoken.TryConvert(raw, out var source)) return null;
+            var steps = Instruction.Compile(source);
+            return steps.Length <= 6 && steps.All(s => s.kind == "control") ? steps : null;
+        }
+        catch { return null; }
+    }
+    internal static bool SameAsRequested(View view, Instruction[] instructions, int index, Item candidate, Step step)
+    {
+        if (view == null || view.truncated || instructions == null || index < 0 || index >= instructions.Length || candidate == null) return false;
+        try
+        {
+            var exact = Desktop.Parse(view, instructions[index].source);
+            return exact.op == step.op && (step.op != "set" || exact.text == step.text) &&
+                PreviousMatch(Desktop.ResolveSnapshot(view,exact),candidate);
+        }
+        catch { return false; }
+    }
+    internal string Reply { get; private set; }
+    internal bool FollowUp { get; private set; }
+    internal bool Paused { get; private set; }
+    internal static bool RoutineCandidate(Item item, Step step, string task)
+    {
+        if (item == null || step == null || string.IsNullOrWhiteSpace(task) || task.Length > 1000 ||
+            IsRisk(task) || !item.IsDirect(step.op) || item.radio != null || item.richClass != null ||
+            item.hwnd == IntPtr.Zero || item.op != step.op || string.IsNullOrEmpty(item.rid)) return false;
+        var label = (item.nativeName ?? item.name ?? "").Trim();
+        if (label.Length == 0 || label.Length > 28 || IsRisk(label)) return false;
+        // This list bounds an explicit grant. It never infers an action from user text.
+        if (step.op == "press" && item.kind == "Button")
+            return Regex.IsMatch(label, @"\A(?:查询|查找|搜索|筛选|过滤|预览|放大|缩小|下一页|上一页|Search|Find|Filter|Preview|Zoom in|Zoom out|Next page|Previous page)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return step.op == "set" && item.kind == "Edit" && !string.IsNullOrWhiteSpace(step.text) &&
+            step.text.Length <= 96 && task.Contains(step.text) && !IsRisk(step.text) &&
+            Regex.IsMatch(label, @"\A(?:目的地|出发地|城市|地点|查询|关键字|关键词|查找|搜索|搜索框|筛选|Destination|Origin|City|Location|Search|Find|Filter|Query|Keywords?)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) &&
+            Regex.IsMatch(step.text, @"\A[\p{L}\p{M}\p{Nd} .·-]{1,96}\z", RegexOptions.CultureInvariant);
+    }
     internal string ModelTextReview
     {
         get; set;
@@ -280,28 +343,79 @@ sealed class Runbook
             return;
         }
         var ai = Model != null;
+        bool adaptive = ai && Consumer && !Demo && Scope.Picture && Scope.Ocr && Scope.Points;
+        bool visual = Scope.Picture && (!adaptive || StartVisual);
         var script = ai ? null : Instruction.Compile(TaskText);
+        var explicitSteps = ai && Consumer && !Dry && (PriorUserRequests == null || PriorUserRequests.Count == 0)
+            ? ExplicitSteps(OriginalRequest) : null;
+        bool runRoutine = false;
+        bool usedRoutine = false;
+        var automaticTargets = new HashSet<string>(StringComparer.Ordinal);
         if (ai)
         {
             var host = Planner.Endpoint(Model).GetLeftPart(UriPartial.Authority);
             Desktop.Require(!string.IsNullOrWhiteSpace(Model.Model), "请在设置中填写模型名称。");
-            if (!await Consent(new Review
+            bool reusableScope = Consumer && !Dry && Scope.BackgroundFirst && (adaptive || !visual && !Scope.Ocr && !Scope.Points);
+            string shared = "本次将发送任务、已执行的操作摘要、控件名称" +
+                (!adaptive && Scope.Picture ? "、单窗口画面" : "") + (!adaptive && Scope.Ocr ? "、识别文字" : "") +
+                (string.IsNullOrWhiteSpace(Model.Directions) ? "" : "、自定义偏好") + "。";
+            if (adaptive)
+                shared += StartVisual ? "本次也会发送选定窗口的画面和识别出的文字。" :
+                    "任务需要时，也会发送选定窗口的画面和识别出的文字。";
+            var access = new Review
             {
-                Title = "允许模型读取此窗口？",
-                Message = "目标  " + Scope.Target + "\n服务  " + host + "\n模型  " + Model.Model + "\n\n本次将发送任务、已执行的操作摘要、控件名称" + (Scope.Picture ? "、单窗口画面" : "") + (Scope.Ocr ? "、识别文字" : "") + (string.IsNullOrWhiteSpace(Model.Directions) ? "" : "、自定义偏好") + "。" + (Guide != null ? "仅引导，不代替你操作。" : Scope.Points ? "模型可提出画面操作，执行前会标出落点并单独确认。" : "") + ModelTextReview,
-                Warning = (Dry ? "演练也会调用模型。" : "最多 " + ModelLimit + " 轮，真实动作逐次确认。") + "请先检查窗口内容，避免发送隐私信息。"
-            }))
-                throw new OperationCanceledException();
+                ModelAccess = Consumer,
+                CanOfferRoutine = reusableScope && !visual && explicitSteps != null,
+                Reusable = reusableScope && Guide == null && (PriorUserRequests == null || PriorUserRequests.Count == 0),
+                Title = Consumer ? (Dry ? "允许模型查看窗口？" : "允许查看窗口并开始任务？") : "允许模型读取此窗口？",
+                Message = "目标  " + Scope.Target + "\n服务  " + host + "\n模型  " + Model.Model +
+                    (string.IsNullOrEmpty(Model.Mode) ? "" : " · " + ModelCatalog.ModeName(Model.Mode) + "\n" + ModelCatalog.ModeHint(Model.Mode)) +
+                    "\n\n" + shared + (Guide != null ? "仅引导，不代替你操作。" :
+                    Scope.Points ? "画面操作会标出落点，执行前单独确认。" : "") +
+                    (Scope.Policy == InputPolicy.Automatic ? "优先在后台完成，需要切到前台时会另行询问。" : "") + ModelTextReview,
+                Warning = (Dry ? "仅预览也会调用模型。" : "最多 " + ModelLimit + " 轮。" + (Consumer ? "" : "真实动作逐次确认。")) +
+                    "请避开含有隐私的窗口。模型服务可能收费。"
+            };
+            if (Consumer)
+            {
+                string provider = Model.Model + "   ·   " + host;
+                if (!string.IsNullOrEmpty(Model.Mode)) provider += "\n" + ModelCatalog.ModeName(Model.Mode) + "  " + ModelCatalog.ModeHint(Model.Mode);
+                var parts = "任务、操作摘要和控件名称" + (string.IsNullOrWhiteSpace(Model.Directions) ? "" : "、自定义偏好");
+                if (Scope.Picture)
+                    parts += (adaptive && !StartVisual ? "，必要时包括" : "，包括") + "此窗口画面" + (Scope.Ocr ? "和识别文字" : "");
+                access.Message = Scope.Target + "\n" + provider + ModelTextReview + "\n\n发送" + parts + "。";
+                access.Warning = (Dry ? "只提供建议，不执行操作。" : Scope.Policy == InputPolicy.Automatic ?
+                    "优先后台操作。切到前台或点击画面前会再问你。" : Scope.Points ?
+                    "点击画面前会再问你。" : "") + "模型服务可能收费。";
+            }
+            if (!await Consent(access)) throw new OperationCanceledException();
+            CheckDeadline(ct);
+            runRoutine = access.CanOfferRoutine && access.AllowRoutine;
         }
         else if (script.Any(x => x.kind == "point"))
             Desktop.Require(Scope.Points && Scope.Picture, "请先启用窗口画面和画面操作。");
         if (!ai && script.Any(x => x.kind == "change"))
             Desktop.Require(Scope.Picture, "等待画面变化前，请勾选「附带画面」。");
+        if (adaptive)
+        {
+            await Scope.CheckDirection(ct).ConfigureAwait(false);
+            CheckDeadline(ct);
+        }
         var history = PriorUserRequests?.ToList() ?? new List<string>();
-        var first = await Read(ai ? Scope.Picture : Scope.Ocr || script[0].NeedsImage || Guide != null && Scope.Picture, ct);
+        var first = await Read(ai ? visual : Scope.Ocr || script[0].NeedsImage || Guide != null && Scope.Picture, ct);
         if (!ai)
             await Preflight(script, first, ct);
         Frame frame = first;
+        Item referenced = null;
+        bool? desired = FollowPoint.Desired(ReferenceRequest);
+        bool constrained = ai && !Dry && ReferenceRequest != FollowPoint.Request.None;
+        if (constrained)
+        {
+            Desktop.Require(Referent != null && ReferenceRequest != FollowPoint.Request.Unclear,
+                "请先让我指出一个明确的按钮或开关，再告诉我要怎么操作。");
+            Desktop.Require(Referent.IsSwitch == desired.HasValue, "请说明要点击哪个按钮，或要打开、关闭哪个开关。");
+            referenced = Referent.Revalidate(first.View, DateTime.UtcNow);
+        }
         int count = ai ? ModelLimit : script.Length;
         string prior = null;
         for (int index = 0; index < count; index++)
@@ -385,33 +499,58 @@ sealed class Runbook
                     Url = Model.Url,
                     Model = Model.Model,
                     Responses = Model.Responses,
+                    Mode = Model.Mode,
                     Key = Model.Key,
                     GuideOnly = Guide != null,
+                    CanPointOut = PointOut != null && !constrained,
+                    CanRequestView = adaptive && !visual && !usedRoutine && !constrained && index + 1 < count,
+                    ReferentId = referenced?.id ?? 0,
                     Directions = Model.Directions,
                     AllowPoint = Scope.Points && frame.PointGrant,
                     BackgroundOnly = Scope.Strict
                 };
                 if (PriorUserRequests?.Count > 0)
                     Desktop.Require(Scope.IsValid(), "窗口或授权已失效，请重新选择。");
+                await Scope.CheckDirection(ct).ConfigureAwait(false);
+                CheckDeadline(ct);
+                ReserveRequest?.Invoke();
                 step = await Ledger.Measure(Scope.Activity, ActivityJournal.PhaseKind.Model,
                     () => Planner.Next(TaskText, frame.View, history, ct, planner, frame.OcrSummary()));
-                ct.ThrowIfCancellationRequested();
+                await Scope.CheckDirection(ct).ConfigureAwait(false);
+                CheckDeadline(ct);
+                if (step.op == "view")
+                {
+                    Desktop.Require(planner.CanRequestView && ReferenceEquals(Scope.Match(frame.View.token), frame),
+                        "本轮无法重新读取窗口画面。");
+                    visual = true;
+                    runRoutine = false;
+                    frame = await Read(true, ct);
+                    prior = null;
+                    continue;
+                }
                 if (step.op == "guide")
                 {
-                    Desktop.Require(Guide != null && Dry, "只允许在引导模式显示提示。");
+                    var indicate = Guide ?? PointOut;
+                    Desktop.Require(indicate != null && (Dry || Consumer), "此请求不支持显示指引。");
                     var selected = frame.View.items.Single(i => i.id == step.id);
+                    Reply = step.text;
                     Note(step.text);
                     Highlight(frame, selected, null);
-                    await Guide(frame, selected, null, step.text, ct).ConfigureAwait(false);
+                    await indicate(frame, selected, null, step.text, ct).ConfigureAwait(false);
+                    Indicated = true;
+                    if (Consumer && !frame.View.truncated) Suggested = FollowPoint.Bind(frame,selected,out _);
                     Final = "已给出引导";
                     ModelTurnCompleted = true;
                     return;
                 }
-                if (step.op == "done" || step.op == "stop")
+                if (step.op == "done" || step.op == "stop" || step.op == "ask")
                 {
+                    Reply = step.text;
+                    FollowUp = step.op == "ask";
+                    Paused = step.op != "done";
                     Note("模型反馈   " + step.text);
                     Final = step.op == "done" ? "模型报告完成" : "模型已暂停";
-                    ModelTurnCompleted = step.op == "done";
+                    ModelTurnCompleted = step.op == "done" || FollowUp;
                     return;
                 }
                 string attempt = step.op + ":" + step.id + ":" + step.text;
@@ -426,6 +565,19 @@ sealed class Runbook
             }
             else if (point == null)
                 step = Desktop.Parse(frame.View, cmd.source);
+            if (constrained)
+            {
+                Desktop.Require(point == null && step != null && step.id == referenced.id &&
+                    step.op == (desired.HasValue ? "toggle" : "press"), "模型选中的动作与刚才指示的控件不一致，已停止。");
+                Referent.Revalidate(frame.View, DateTime.UtcNow);
+                if (desired.HasValue && referenced.checkState == desired)
+                {
+                    Reply = desired.Value ? "当前已勾选，无需操作。" : "当前未勾选，无需操作。";
+                    Final = "已核对状态";
+                    Verified = ModelTurnCompleted = true;
+                    return;
+                }
+            }
             if (point != null && frame.View.image == null)
                 frame = await Read(true, ct);
             if (point == null)
@@ -435,7 +587,8 @@ sealed class Runbook
             string summary = item != null ? step.Summary(item) : Instruction.PointSummary(point);
             if (Dry)
             {
-                Note("演练   " + summary + (item != null && !item.IsDirect(step.op) ? (Scope.Strict ? "   当前模式会拒绝" : "   可能切至前台") : ""));
+                Reply = summary;
+                Note((Consumer ? "下一步   " : "演练   ") + summary + (item != null && !item.IsDirect(step.op) ? (Scope.Strict ? "   当前模式会拒绝" : "   可能切至前台") : ""));
                 Highlight(frame, item, point);
                 if (Guide != null)
                 {
@@ -458,8 +611,21 @@ sealed class Runbook
             Verified = false;
             Highlight(frame, item, point);
             Phase("等待操作  " + (index + 1) + " / " + count);
-            bool full = Scope.Picture && !Demo && (ai || Scope.Ocr || index == count - 1 || script[index + 1].NeedsImage);
+            bool full = !Demo && (ai ? visual : Scope.Picture && (Scope.Ocr || index == count - 1 || script[index + 1].NeedsImage));
             var ask = skip ? null : Ask;
+            if (ask != null && ai && !constrained && runRoutine && index < 6 && point == null &&
+                RoutineCandidate(item, step, OriginalRequest) && SameAsRequested(frame.View, explicitSteps, index, item, step) &&
+                automaticTargets.Add(item.rid) &&
+                (step.op != "set" || Native.EmptyEditor(Scope.Target, item.hwnd)))
+            {
+                step.EmptyOnly = step.op == "set";
+                // Once an action uses the routine grant, the rest of this task stays controls-only.
+                usedRoutine = true;
+                // Keep Session's privacy, receipt, identity and cancellation checks.
+                ask = request => Task.FromResult((StillAllowed == null || StillAllowed()) && request.Control != null && PreviousMatch(item, request.Control) &&
+                    request.Control.hwnd == item.hwnd && !ct.IsCancellationRequested);
+                Phase("正在操作  " + summary);
+            }
             if (ask != null && !ai && step?.op == "set")
             {
                 var row = new LocalReviewRow(index + 1, cmd, step, item);
@@ -470,12 +636,31 @@ sealed class Runbook
                     return Ask(review);
                 };
             }
-            frame = await Scope.Act(frame, step, point, full, ask, ct);
+            if (ai) CheckDeadline(ct);
+            if (constrained)
+            {
+                frame = await Scope.Act(frame, step, null, full, review =>
+                {
+                    review.Message += "\n\n刚才指示的控件  " + referenced.name;
+                    return Ask(review);
+                }, ct, verifyObservation: view => Referent.RevalidateForDispatch(view, DateTime.UtcNow), checkAfter: desired);
+            }
+            else frame = await Scope.Act(frame, step, point, full, ask, ct);
             ct.ThrowIfCancellationRequested();
             Steps++;
             Note(summary + "   ·   " + frame.Elapsed + " ms");
             history.Add(summary);
             Show(frame);
+            if (constrained)
+            {
+                Reply = desired.HasValue ? (desired.Value ? "已读回勾选状态。" : "已读回未勾选状态。") :
+                    "已向「" + referenced.name + "」发出点击，并重新读取窗口。";
+                if (frame.FocusChanged) Reply += "目标窗口切到了前台，请核对结果。";
+                Final = "已重新读取窗口";
+                Verified = desired.HasValue;
+                ModelTurnCompleted = true;
+                return;
+            }
             if (frame.FocusChanged)
             {
                 Note("目标窗口已切到前台。请检查应用是否打开了弹窗。");
@@ -488,6 +673,7 @@ sealed class Runbook
         }
         if (ai && !Dry)
         {
+            Paused = true;
             Final = "已到规划上限";
             return;
         }
@@ -503,6 +689,6 @@ sealed class Runbook
                 Note("此环境无法预览，已通过练习窗口的控件核对结果。");
             }
         }
-        Final = Dry ? "演练结束" : Verified ? "已核对结果" : "步骤已执行";
+        Final = Dry ? Consumer ? "已预览，未执行" : "演练结束" : Verified ? "已核对结果" : "步骤已执行";
     }
 }

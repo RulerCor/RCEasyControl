@@ -54,6 +54,7 @@ sealed class SpeechChoice : Border
             FontWeight = FontWeights.SemiBold
         };
         apply.SetResourceReference(Control.BackgroundProperty, "Signal");
+        apply.SetResourceReference(Control.ForegroundProperty, "OnSignal");
         keep = new Button { Name = "KeepSpeechOriginal", MinHeight = 38, Padding = new Thickness(9, 4, 9, 4), FontSize = 15 };
         keep.Click += (s, e) => Clear();
         apply.Click += async (s, e) => await Choose();

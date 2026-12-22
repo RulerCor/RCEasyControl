@@ -21,7 +21,11 @@ sealed partial class PanelUI
         deskId = ++nextDesk;
         desks.Add(this);
         UpdateWorkspaces();
-        Click("Parallel", TaskList);
+        Click("Parallel", () =>
+        {
+            if (room == null) TaskList();
+            else if (NewPanel(false) == null) Status("最多可同时打开六个任务窗口。");
+        });
         W.Closed += (s, e) => { desks.Remove(this); UpdateWorkspaces(); };
     }
     static void UpdateWorkspaces()
@@ -38,12 +42,18 @@ sealed partial class PanelUI
     {
         if (mcp || desks.Count >= Limit || InSheet || voiceCancel != null)
             return null;
-        var other = new PanelUI(false, store, practiceOnly, enumerate);
+        var other = new PanelUI(false, store, practiceOnly, enumerate, ConsumerMode);
+        if (ConsumerMode)
+        {
+            // Session-only credentials follow an explicit new workspace, never a grant.
+            other.prefs = prefs.Copy();
+            other.UpdateModelFace();
+        }
         // A new task never silently inherits a grant or permission to execute.
         if (copy)
         {
             other.input.Text = input.Text;
-            other.R(R("Model").IsChecked == true ? "Model" : "Local").IsChecked = true;
+            other.R(ConsumerMode || R("Model").IsChecked == true ? "Model" : "Local").IsChecked = true;
         }
         var area = SystemParameters.WorkArea;
         double width = Math.Min(other.W.Width, area.Width - 28), height = Math.Min(other.W.Height, area.Height - 28);

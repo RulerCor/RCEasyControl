@@ -47,6 +47,7 @@ sealed partial class PanelUI : ITrayPanel
     }
     void MuteInputs()
     {
+        if (room != null) MuteRoom(room);
         CancelVoice();
         InterruptTalk(VoiceFlowEnd.Cancelled);
         StopTalkReplay();
@@ -59,7 +60,7 @@ sealed partial class PanelUI : ITrayPanel
         foreach (var panel in desks.ToArray())
         {
             panel.CancelVoice();
-            if (panel.working || panel.flow != null || panel.liveCancel != null || panel.liveAuthorizing || panel.drawing != null || panel.selecting)
+            if (panel.room != null || panel.grant != null || panel.priorTurn != null || panel.working || panel.flow != null || panel.liveCancel != null || panel.liveAuthorizing || panel.drawing != null || panel.selecting)
                 panel.Stop("已停止后续操作，已送达的动作请先核对。");
             else
                 _ = panel.speaker.StopAsync();
@@ -79,7 +80,7 @@ sealed partial class PanelUI : ITrayPanel
                 try
                 {
                     C("Strict").IsChecked = R("Silent").IsChecked == true || Guided;
-                    C("Dry").IsChecked = true;
+                    C("Dry").IsChecked = !ConsumerMode;
                     ClearDrawing();
                     PolicyChanged();
                     RefreshCompanion();
@@ -127,7 +128,7 @@ sealed partial class PanelUI : ITrayPanel
     {
         if (mcp)
             return;
-        Visible("Dry", !Guided);
+        Visible("Dry", !ConsumerMode && !Guided);
         if (Guided)
         {
             T("ModeHint").Text = "只指出位置和做法，由你操作。";
@@ -168,8 +169,8 @@ sealed partial class PanelUI : ITrayPanel
     TrayPanelState ITrayPanel.ReadTrayState()
     {
         bool open = W.IsVisible && W.WindowState != WindowState.Minimized;
-        bool free = !working && voiceCancel == null && flow == null && liveCancel == null && !InSheet && !selecting;
-        return new TrayPanelState(open, !InSheet && !selecting, !free || drawing != null, free, free);
+        bool free = room == null && !working && voiceCancel == null && flow == null && liveCancel == null && !InSheet && !selecting;
+        return new TrayPanelState(open, !InSheet && !selecting, !free || drawing != null || grant != null || priorTurn != null, free, free);
     }
     void ITrayPanel.SetTrayOpen(bool open)
     {
@@ -177,7 +178,7 @@ sealed partial class PanelUI : ITrayPanel
             RevealPanel();
         else
         {
-            if (observing || liveCancel != null || working)
+            if (observing || liveCancel != null || working || room != null || grant != null)
                 Stop("已暂停任务，重新打开后请核对。");
             InterruptTalk(VoiceFlowEnd.Cancelled);
             StopTalkReplay();

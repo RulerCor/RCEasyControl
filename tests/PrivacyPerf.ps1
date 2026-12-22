@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [ValidateSet('all', 'safety', 'production', 'fill4', 'click4', 'click16', 'click24', 'batch16')]
     [string]$Case = 'all',

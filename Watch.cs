@@ -27,10 +27,15 @@ sealed partial class PanelUI
         }
         return hash;
     }
-    async Task Watch()
+    async Task Watch(bool located = false)
     {
         if (working || mcp || voiceCancel != null || flow != null || liveCancel != null || InSheet)
             return;
+        if (ConsumerMode && !located && AutomaticContext)
+        {
+            await DirectRequest(input, read: true, observe: true);
+            return;
+        }
         var target = picker.SelectedItem as Target;
         if (target == null)
         {
@@ -45,7 +50,17 @@ sealed partial class PanelUI
         B("Stop").Content = "停止观察";
         Busy(true);
         ResetSurface();
-        var scope = task = CreateScope(target, false);
+        // A continuous local preview does not need OCR, input or a model.
+        var scope = task = ConsumerMode ?
+            new Session(target, true, true, false, false, prefs.Language) : CreateScope(target, false);
+        if (ConsumerMode)
+        {
+            ForgetRunGrant();
+            ClearFollowup();
+            inspectRequested = true;
+            SetDetails(true, true);
+            Visible("StopWatch", true);
+        }
         Status("持续观察中，仅读取本地窗口。");
         var clock = Stopwatch.StartNew();
         using var activity = Ledger.Shared.BeginTask(ActivityJournal.TaskKind.Watch);
@@ -102,6 +117,8 @@ sealed partial class PanelUI
             if (id == revision)
             {
                 observing = false;
+                inspectRequested = false;
+                Visible("StopWatch", false);
                 task = null;
                 current = null;
                 Busy(false);

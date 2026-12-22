@@ -30,6 +30,8 @@ internal static class VoiceSettingsChoiceChecks
         {
             try
             {
+                PanelUI.CheckSimpleVoiceRecovery();
+                Console.WriteLine("PASS automatic Chinese dictation and explicit recovery with advanced settings collapsed.");
                 await PanelUI.CheckReopenWhileCancelling();
                 Console.WriteLine("PASS dismissal, reopen before cancellation completes, and retention selection.");
                 await PanelUI.CheckCancelFileChoice();
@@ -56,6 +58,60 @@ internal static class VoiceSettingsChoiceChecks
 // and in-memory services. It intentionally omits Panel.cs and the application entry point.
 sealed partial class PanelUI
 {
+    private bool ConsumerMode => false;
+    private bool KeepsVoiceRunning => false;
+    private bool IsDictating => false;
+    private TextBlock T(string name) => throw new InvalidOperationException(name);
+
+    internal static void CheckSimpleVoiceRecovery()
+    {
+        foreach (var scenario in new[]
+        {
+            (Windows: Array.Empty<string>(), Installed: false, CanInstall: true, Status: "当前无法听写"),
+            (Windows: new[] { "en-US" }, Installed: false, CanInstall: true, Status: "缺少中文听写"),
+            (Windows: new[] { "en-US", "zh-TW" }, Installed: true, CanInstall: false, Status: "Windows 本机中文"),
+            (Windows: Array.Empty<string>(), Installed: true, CanInstall: false, Status: "可使用增强语音"),
+            (Windows: new[] { "en-US" }, Installed: true, CanInstall: false, Status: "可使用增强语音")
+        })
+        {
+            var panel = new PanelUI { InSheet = true };
+            var speech = new ComboBox();
+            speech.Items.Add("自动选择，优先中文");
+            foreach (var language in scenario.Windows)
+                speech.Items.Add(language);
+            if (scenario.Installed)
+                speech.Items.Add(StreamingVoice.Language);
+            speech.SelectedIndex = 0;
+            var details = new StackPanel();
+            details.Children.Add(speech);
+            var advanced = new Expander { Content = details };
+            panel.VoiceOptions(speech, scenario.Installed, advanced);
+            panel.Body.Children.Add(advanced);
+
+            var message = panel.Body.Children.OfType<TextBlock>().First();
+            var actions = panel.Body.Children.OfType<WrapPanel>().Single().Children.OfType<Button>().ToArray();
+            var online = actions.Single(button => Equals(button.Content, "在线安装增强语音"));
+            Require(!advanced.IsExpanded && ReferenceEquals(speech.Parent, details) &&
+                details.Children.OfType<ComboBox>().Count() == 2 && speech.SelectedIndex == 0,
+                "The default view must keep automatic selection and group language and retention under advanced settings.");
+            Require(message.Text.Contains(scenario.Status) && (online.Visibility == Visibility.Visible) == scenario.CanInstall,
+                "The setup status and online recovery must reflect available Chinese dictation.");
+            Require(panel.voiceInstallJob == null && VoicePack.Inspections == 0, "Opening setup must not start installation.");
+
+            if (scenario.Windows.Length == 0 && !scenario.Installed)
+            {
+                VoicePack.NextInspection = VoicePack.State.Busy;
+                Click(online);
+                Require(VoicePack.Inspections == 1 && !advanced.IsExpanded &&
+                    actions.Single(button => Equals(button.Content, "重新检查语音包")).Visibility == Visibility.Visible,
+                    "Inspection must start only after an explicit click and offer a simple retry when the package is busy.");
+                VoicePack.Inspections = 0;
+            }
+            panel.DismissVoiceSheet();
+        }
+        RequireNoSources();
+    }
+
     internal static async Task CheckReopenWhileCancelling()
     {
         var panel = new PanelUI();
@@ -296,6 +352,13 @@ internal sealed class Preferences
 internal enum VoiceFlowEnd { Cancelled, SessionChanged }
 internal enum VoiceModelState { Cold, Warming, Ready, Installing, Failed }
 
+internal static class PilotVoice
+{
+    internal static bool IsChineseLanguage(string language) =>
+        language.Equals("zh", StringComparison.OrdinalIgnoreCase) ||
+        language.StartsWith("zh-", StringComparison.OrdinalIgnoreCase);
+}
+
 internal static class StreamingVoice
 {
     internal const string Language = "Synthetic enhanced voice";
@@ -318,6 +381,8 @@ internal static class VoicePack
     internal const string DirectoryPath = "synthetic-voice-pack";
     internal const string RepairDetail = "合成语音包损坏";
     internal static bool Present => throw new InvalidOperationException("Unexpected pack lookup.");
+    internal static int Inspections { get; set; }
+    internal static State NextInspection { get; set; } = State.Damaged;
     internal static CancellationToken RepairToken { get; private set; }
     internal static bool WaitingForRepair => nextRepair == null && RepairToken.CanBeCanceled;
     private static TaskCompletionSource<RepairPlan> nextRepair;
@@ -333,7 +398,10 @@ internal static class VoicePack
     {
         VoiceSettingsChoiceChecks.Require(root == DirectoryPath, "Unexpected pack destination.");
         cancel.ThrowIfCancellationRequested();
-        return Task.FromResult(new Inspection(State.Damaged, RepairDetail));
+        Inspections++;
+        var status = NextInspection;
+        NextInspection = State.Damaged;
+        return Task.FromResult(new Inspection(status, RepairDetail));
     }
 
     internal static Task<string[]> FindBackupsAsync(string root, CancellationToken cancel)

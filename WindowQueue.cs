@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 // until it finishes or is cancelled, including the time spent in a confirmation sheet.
 static class WindowQueue
 {
+    internal const string Waiting = "正在等待此窗口上的其他任务结束。";
     sealed class Entry
     {
         internal readonly SemaphoreSlim mutex = new SemaphoreSlim(1, 1);
@@ -65,7 +66,7 @@ static class WindowQueue
         {
             if (notification != null)
             {
-                try { phase("正在等待此窗口上的其他任务结束。"); }
+                try { phase(Waiting); }
                 catch
                 {
                     notification.Cancel();

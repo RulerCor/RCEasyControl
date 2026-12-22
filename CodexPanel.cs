@@ -107,6 +107,7 @@ sealed partial class PanelUI
                         Environment.NewLine + System.Reflection.Assembly.GetExecutingAssembly().Location + " --mcp", result.Path);
                     change.Content = "连接此副本";
                     change.Background = ColorOf("Signal");
+                    change.Foreground = ColorOf("OnSignal");
                     if (SystemParameters.HighContrast)
                         change.Foreground = SystemColors.HighlightTextBrush;
                     if (!submitted)

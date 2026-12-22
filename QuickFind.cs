@@ -59,7 +59,13 @@ sealed partial class PanelUI
             Tool("新建并行任务", "Ctrl + N", "并发 new parallel window", () => NewPanel(false));
         Tool("Codex 接入", "MCP", "连接 注册 客户端 窗口授权 mcp connect", ConnectionPanel);
         Tool("语音与模型设置", "", "中英 听写 安装 麦克风 模型 语音包 下载 settings speech voice", Settings);
-        Tool("查看本地指令", "", "语法 示例 帮助 快捷键 help syntax", Syntax);
+        if (ConsumerMode)
+        {
+            Tool("选择模型与速度", "", "快速 模型 配置 快速档 fast flash", OpenModelSetup);
+            Tool("练习一次", "离线", "示例 上手", () => _ = Local(false, true));
+            Tool("听写和语音包", "", "语音包 麦克风 中英", OpenVoiceChoices);
+        }
+        else Tool("查看本地指令", "", "语法 示例 帮助 快捷键 help syntax", Syntax);
         Tool("打开任务库", "", "保存 任务 模板 library recipes", () => Library());
         Tool("切换紧凑模式", "", "小窗 compact", () => SetCompact(!compact));
         Tool("协作浮窗", "F9", "改口 连续对话 语音 任务 实时 live", ToggleCompanion);
@@ -69,7 +75,7 @@ sealed partial class PanelUI
         Tool("朗读所选文字", "本机", "语音 播报 读出 speak", () => _ = SpeakSelection());
         Tool("停止朗读", "本机", "打断 stop voice", () => _ = speaker.StopAsync());
         Tool("清除标记", "", "清空便签 清除引导 clear", ClearMarks);
-        foreach (var task in prefs.Recipes)
+        foreach (var task in prefs.Recipes.Where(r => !ConsumerMode || r.Model))
         {
             var item = task;
             options.Add(new MatchRow

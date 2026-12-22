@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param([string]$CaptureDirectory, [switch]$OfflineOnly, [switch]$Edge)
 
 $ErrorActionPreference = 'Stop'

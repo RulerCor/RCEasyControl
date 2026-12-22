@@ -486,7 +486,7 @@ sealed partial class PanelUI
                 await owner.Completion;
         }
         catch { }
-        if (recording == this && voiceCancel == null && flow == null && !liveMicReserved)
+        if (recording == this && room == null && releasingRoom != this && voiceCancel == null && flow == null && !liveMicReserved)
             recording = null;
     }
     void EndRealtime()

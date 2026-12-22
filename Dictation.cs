@@ -20,7 +20,7 @@ sealed partial class PanelUI
     int heldKey;
     HwndSource voiceSource;
     DispatcherTimer heldPoll;
-    bool voiceFinishing, reviewOnRelease;
+    bool voiceFinishing, reviewOnRelease, voiceLostFocus;
 
     // Hands-free preparation is an opt-in for a fresh local draft. Runbook still
     // re-reads the target and requests permission for every change or safe batch.
@@ -113,6 +113,7 @@ sealed partial class PanelUI
             previous = prefs.ReduceMotion ? peak : Math.Max(peak, previous - 15);
             level.Width = Math.Round(56 * previous / 100.0);
             voiceBar?.SetLevel(level.Width);
+            pulse?.Level(previous);
         };
         timer.Start();
         return timer;
@@ -229,7 +230,11 @@ sealed partial class PanelUI
             }
         };
         W.Closing += (s, e) => { voiceBar?.Close(); voiceBar = null; if (globalVoice) SetGlobalVoice(false); };
-        W.Deactivated += (s, e) => { if (heldKey == F8Key) FinishVoice(); };
+        W.Deactivated += (s, e) =>
+        {
+            if (voiceCancel != null) voiceLostFocus = true;
+            if (heldKey == F8Key) FinishVoice();
+        };
         B("Mic").ToolTip = "单击说一句，或按住 F8 连续说话。松开转写，Esc 取消。在设置中可安装中英增强语音。";
     }
     void FinishVoice()
@@ -239,7 +244,8 @@ sealed partial class PanelUI
         voiceFinishing = true;
         heldKey = 0;
         heldPoll?.Stop();
-        B("Mic").Content = "转写中";
+        if (ConsumerMode) { T("MicLabel").Text = "转写中"; SetMoment(Pulse.Stage.Composing); }
+        else B("Mic").Content = "转写中";
         B("Mic").IsEnabled = false;
         T("VoiceTitle").Text = "正在整理语音";
         voiceBar?.Finish();
@@ -289,21 +295,24 @@ sealed partial class PanelUI
         EndRegion();
         var local = voice = VoiceFactory();
         var c = voiceCancel = new CancellationTokenSource();
+        voiceLostFocus = false;
         heldKey = holdKey;
         voiceFinishing = false;
         recording = this;
-        B("Mic").Content = "结束听写";
+        if (ConsumerMode) { HideResult(); T("MicLabel").Text = "结束"; SetMoment(Pulse.Stage.Listening); }
+        else B("Mic").Content = "结束听写";
         B("Run").IsEnabled = B("Read").IsEnabled = false;
         Get<StackPanel>("VoicePreview").Visibility = Visibility.Visible;
         Visible("SpeechSurface", true);
         Visible("Placeholder", false);
-        T("VoiceTitle").Text = holdKey == 0 ? "正在听写，停顿后转写" : "正在听写，松开按键转写";
+        T("VoiceTitle").Text = ConsumerMode && holdKey == F8Key && string.IsNullOrWhiteSpace(initialText) && target != null && ModelReady
+            ? "松开 F8 开始" : holdKey == 0 ? "说完后可以修改" : "松开按键，填入草稿";
         T("VoiceWords").Text = prefs.Voice == StreamingVoice.Language && !StreamingVoice.Ready
             ? "正在加载本地语音，开头的声音会保留。"
             : "试试说    在目的地输入上海，然后点击查询";
         T("VoiceWords").Opacity = .66;
         input.IsReadOnly = true;
-        var disabled = new[] { "Quick", "MiniQuick", "Arrange", "Local", "Model", "Syntax", "SaveRecipe", "DemoButton", "Watch", "Library", "Connect", "Settings", "Parallel", "Companion", "Actions", "Diagnostics", "Modes", "TargetDrag", "Refresh" };
+        var disabled = new[] { "Quick", "MiniQuick", "Arrange", "Local", "Model", "Syntax", "SaveRecipe", "DemoButton", "Watch", "Library", "Connect", "Settings", "Parallel", "Companion", "Actions", "Diagnostics", "Modes", "TargetDrag", "Refresh", "ModelChoice", "More", "Route", "Access", "PreviewPlan", "Lesson", "HandsFree" };
         foreach (var name in disabled)
             Get<UIElement>(name).IsEnabled = false;
         picker.IsEnabled = false;
@@ -479,6 +488,17 @@ sealed partial class PanelUI
         if (decisionCurrent && received && inserted != null && speechChoiceVersion == candidateVersion && !c.IsCancellationRequested)
             ShowSpeechChoice(W, f8Choice, input, scope, assessment, original, alternatives, candidateVersion, listeningSession,
                 () => input.Text == inserted, draft => ReplaceF8Speech(inserted, originalStart, original, draft));
+        if (ConsumerMode)
+        {
+            SetMoment(statusProblem ? Pulse.Stage.Fault : Pulse.Stage.Idle);
+            // A deliberate push-to-talk on a fresh draft submits on release.
+            // Dictation by click and the global draft hotkey never send.
+            if (holdKey == F8Key && received && !voiceLostFocus && W.IsActive && listeningSession == revision &&
+                target == picker.SelectedItem && inserted != null && input.Text == inserted &&
+                string.IsNullOrWhiteSpace(initialText) && !c.IsCancellationRequested && !InSheet)
+                await Local(false, false);
+            return;
+        }
         if (searchKind != null)
             QuickFind(searchTerm, searchKind);
         else if (prepare && W.IsActive && displayed?.View.target == picker.SelectedItem && Is("Strict") &&

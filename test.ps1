@@ -46,12 +46,12 @@ function Build-Check([string]$Name) {
     if (Test-Path -LiteralPath $plugin) { Copy-Item -LiteralPath $plugin -Destination $scratch -Force }
 }
 & .\build.ps1 -ManagedOnly:$ManagedOnly
-foreach ($name in 'FrameContractChecks','JpegMemoryChecks','LiveQueueChecks','PlannerChecks','StorageChecks','VoiceChecks','VoicePackChecks','VoiceRepairChecks','VoiceSourcesChecks','SapiCommandsChecks','SpokenChecks','DictationChecks','CodexPanelChecks','WorkspaceChecks','WorkflowChecks','OcrChecks','DesktopChecks','PointerChecks','RunbookChecks','GrantChecks','RangeChecks','RadioChecks','ParallelChecks','BackgroundChecks','CapturePolicyChecks','GraphicsChecks','VisionChecks','NarratorChecks','JournalChecks','VisualDeltaChecks','LeaseChecks','KeyChecks','GuideChecks','LocalGuideChecks','TrayChecks','ProfileChecks','LeadChecks','LiveMicChecks','RealtimeChecks','LiveSessionChecks','ConnectPanelChecks','LatencyChecks','LivePanelChecks','CompanionChecks','LivePictureFollowChecks','GuidePanelChecks','ContextSpeechChecks','SpeechChoiceChecks','McpManualChecks','CompanionContextChecks','AutoFlowChecks','SpeechCorpusChecks','LivePicturesChecks','CompactRawChecks','LessonChannelChecks','SpeechDisambiguationChecks','LessonPanelChecks','WatchBoxChecks','WordReviewChecks','ExpansionPanelChecks','BranchPairChecks','VisualPointerChecks','SpeechAimChecks','FollowPointChecks','FollowSwitchChecks') {
+foreach ($name in 'FrameContractChecks','JpegMemoryChecks','LiveQueueChecks','PlannerChecks','ModelCatalogChecks','UpdateFeedChecks','StorageChecks','VoiceChecks','VoicePackChecks','VoiceRepairChecks','VoiceSourcesChecks','SapiCommandsChecks','SpokenChecks','DictationChecks','CodexPanelChecks','WorkspaceChecks','WorkflowChecks','OcrChecks','DesktopChecks','PointerChecks','RunbookChecks','GrantChecks','RangeChecks','RadioChecks','ParallelChecks','BackgroundChecks','CapturePolicyChecks','GraphicsChecks','VisionChecks','NarratorChecks','JournalChecks','VisualDeltaChecks','LeaseChecks','KeyChecks','GuideChecks','LocalGuideChecks','TrayChecks','ProfileChecks','LeadChecks','LiveMicChecks','RealtimeChecks','LiveSessionChecks','ConnectPanelChecks','LatencyChecks','LivePanelChecks','CompanionChecks','LivePictureFollowChecks','GuidePanelChecks','ContextSpeechChecks','SpeechChoiceChecks','McpManualChecks','CompanionContextChecks','AutoFlowChecks','SpeechCorpusChecks','LivePicturesChecks','CompactRawChecks','LessonChannelChecks','SpeechDisambiguationChecks','LessonPanelChecks','WatchBoxChecks','WordReviewChecks','ExpansionPanelChecks','BranchPairChecks','VisualPointerChecks','SpeechAimChecks','FollowPointChecks','FollowSwitchChecks') {
     Invoke-CheckGroup $name {
         Build-Check $name
         $exe = Join-Path $scratch "$name.exe"
         if ($name -in 'RunbookChecks','StorageChecks') { & $exe --store-root $scratch }
-        elseif ($name -in 'LiveQueueChecks','RangeChecks','RadioChecks','WorkflowChecks','LeaseChecks','KeyChecks','GuideChecks','ConnectPanelChecks','LatencyChecks','LivePanelChecks','CompanionChecks','GuidePanelChecks','CompanionContextChecks','AutoFlowChecks','LessonPanelChecks','ExpansionPanelChecks','BranchPairChecks','VisualPointerChecks','SpeechAimChecks','FollowPointChecks','FollowSwitchChecks') {
+        elseif ($name -in 'ModelCatalogChecks','UpdateFeedChecks','LiveQueueChecks','RangeChecks','RadioChecks','WorkflowChecks','LeaseChecks','KeyChecks','GuideChecks','ConnectPanelChecks','LatencyChecks','LivePanelChecks','CompanionChecks','GuidePanelChecks','CompanionContextChecks','AutoFlowChecks','LessonPanelChecks','ExpansionPanelChecks','BranchPairChecks','VisualPointerChecks','SpeechAimChecks','FollowPointChecks','FollowSwitchChecks') {
             Build-Check 'PrivateRun'
             & (Join-Path $scratch 'PrivateRun.exe') $exe
         }
@@ -76,6 +76,16 @@ foreach ($name in 'FrameContractChecks','JpegMemoryChecks','LiveQueueChecks','Pl
         elseif ($name -eq 'BackgroundChecks') { & $exe --require-capture }
         elseif ($name -in 'GrantChecks','DictationChecks','CodexPanelChecks','WorkspaceChecks') { & $exe $scratch }
         else { & $exe }
+    }
+}
+foreach ($name in 'ConsumerChecks','ListeningChecks','UpdateUiChecks','TargetResolverChecks','AdaptiveChecks','DirectRequestChecks','AdaptiveFlowChecks') {
+    Invoke-CheckGroup $name {
+        $managed = Join-Path $scratch $name
+        $inputs = @("tests/$name.cs")
+        if ($name -eq 'AdaptiveFlowChecks') { $inputs += 'tests/CaptureLifetimeChecks.cs' }
+        & .\build.ps1 -ManagedOnly -TestMain $name -TestSources $inputs -OutDir $managed
+        & .\build.ps1 -ManagedOnly -TestMain PrivateRun -TestSources 'tests/PrivateRun.cs' -OutDir $managed
+        & (Join-Path $managed 'PrivateRun.exe') (Join-Path $managed "$name.exe")
     }
 }
 Invoke-CheckGroup 'FollowWpfSwitchChecks' {

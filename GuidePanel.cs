@@ -55,7 +55,7 @@ sealed partial class PanelUI
         c?.Dispose();
         if (!InSheet && companion?.IsVisible == true)
             companion.Topmost = true;
-        if (!working && flow == null && liveCancel == null && voiceCancel == null)
+        if (!working && flow == null && liveCancel == null && voiceCancel == null && room == null)
             poll.Stop();
     }
     void ClearMarks()
@@ -181,6 +181,18 @@ sealed partial class PanelUI
             if (i != null)
             {
                 SelectGuideControl(i);
+                if (ConsumerMode && guideForeground() == target.H && W.IsVisible)
+                {
+                    var control = await WaitForTarget(id, target, token, fromControls: true);
+                    CheckGuide(id, target, token);
+                    if (control != null && control == drawing && await control.ShowAsync(f, i))
+                    {
+                        CheckGuide(id, target, token);
+                        Status("已在目标窗口标出位置。");
+                        return;
+                    }
+                    if (control == drawing) ClearDrawing();
+                }
             }
             Status(i != null ? "已在面板控件列表中选中位置。" : "请查看面板中的操作提示。");
             return;

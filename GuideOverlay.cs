@@ -17,22 +17,31 @@ using Microsoft.Win32.SafeHandles;
 // Each instance belongs to one user-initiated guide and its UI dispatcher.
 sealed class GuideOverlay : IDisposable
 {
-    const int CheckInterval = 45, AnimationInterval = 16, TransitionMs = 180, ProbeInterval = 150, ProbeDeadline = 450;
+    const int CheckInterval = 45, AnimationInterval = 16, MoveMs = 170, LocateMs = 150, ClickMs = 190;
+    const int ProbeInterval = 150, ProbeDeadline = 450;
     const int MaxMarks = 48, MaxStrokePoints = 512, MaxNoteLength = 36;
     const int ExTransparent = 0x20, ExToolWindow = 0x80, ExLayered = 0x80000, ExNoActivate = 0x08000000;
     const int ExTopmost = 8, ExStyle = -20;
     const uint ShowWithoutActivation = 0x0250;
     const uint PreviousWindow = 3;
     static readonly IntPtr PerMonitorV2 = new IntPtr(-4);
-    static readonly Typeface LabelFont = new Typeface("Microsoft YaHei UI");
-    static readonly SolidColorBrush Ink = Paint(0x17, 0x1A, 0x1B);
-    static readonly SolidColorBrush Signal = Paint(0xFF, 0x6B, 0x39);
+    static readonly CultureInfo LabelLanguage = CultureInfo.GetCultureInfo("zh-CN");
+    static readonly FontFamily LabelFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
+    static readonly Typeface LabelFont = new Typeface(LabelFamily, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+    static readonly Typeface NoteFont = new Typeface(LabelFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+    static readonly SolidColorBrush Ink = Paint(0x10, 0x18, 0x2C);
+    static readonly SolidColorBrush Signal = Paint(0x00, 0x66, 0xCC);
+    static readonly SolidColorBrush Rim = Paint(0x9E, 0xEA, 0xFF);
+    static readonly LinearGradientBrush CursorFill = CreateCursorFill();
+    static readonly Geometry CursorShape = CreateCursorShape();
+    static readonly CaptionPalette OperationPalette = new CaptionPalette(
+        Paint(0x10, 0x1A, 0x31, 0xF2), Paint(0xF5, 0xF5, 0xF7), Paint(0x80, 0xAF, 0xFF, 0x90));
     static readonly CaptionPalette[] CaptionPalettes =
     {
-        new CaptionPalette(Ink, Brushes.White),
-        new CaptionPalette(Paint(0xF5, 0xF5, 0xF1), Brushes.Black),
-        new CaptionPalette(Brushes.Black, Paint(0xFF, 0xDE, 0x57)),
-        new CaptionPalette(Paint(0x10, 0x27, 0x45), Brushes.White)
+        OperationPalette,
+        new CaptionPalette(Paint(0xF6, 0xF7, 0xFA), Paint(0x1D, 0x1D, 0x1F), Paint(0xDD, 0xE1, 0xE8)),
+        new CaptionPalette(Brushes.Black, Paint(0xFF, 0xDE, 0x57), Paint(0xFF, 0xDE, 0x57)),
+        new CaptionPalette(Paint(0x10, 0x27, 0x45), Brushes.White, Paint(0x60, 0x8D, 0xCA))
     };
 
     readonly Target target;
@@ -52,12 +61,21 @@ sealed class GuideOverlay : IDisposable
     Task<bool> sample;
     long sampleDeadline;
     int captionTone;
-    bool disposed, displayChanged, foreignChild;
+    bool disposed, displayChanged, foreignChild, renderedHighContrast;
+    Color renderedWindow, renderedWindowText;
     List<Surface> visible = new List<Surface>();
     static readonly TimeSpan WatchCadence = TimeSpan.FromMilliseconds(CheckInterval);
     static readonly TimeSpan DrawCadence = TimeSpan.FromMilliseconds(AnimationInterval);
 
     internal bool HasVisibleLayers => visible.Count != 0;
+
+    // Captured for each request when it starts. The preview does not dispatch input.
+    internal bool OperationPreview { get; set; }
+
+    bool MotionEnabled => !reduceMotion && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
+
+    bool SystemColorsChanged => renderedHighContrast != SystemParameters.HighContrast ||
+        (renderedHighContrast && (renderedWindow != SystemColors.WindowColor || renderedWindowText != SystemColors.WindowTextColor));
 
     internal int CaptionTone
     {
@@ -147,9 +165,11 @@ sealed class GuideOverlay : IDisposable
         if (receiver == IntPtr.Zero || (itemWindow != IntPtr.Zero &&
             (!IsChildOrSelf(itemWindow, receiver) || !NativeItem(itemWindow, itemBox))))
             return RejectAim();
-        var next = new Aim(Mark.Pointer(point, locationOnly ? "建议位置" : ItemCaption(item.op)),
-            null, receiver, IntPtr.Zero, frame.View.created)
+        bool preview = OperationPreview;
+        var next = new Aim(Mark.Pointer(point, locationOnly ? "建议位置" : ItemCaption(item.op, preview), preview),
+            null, receiver, IntPtr.Zero, frame.View.created, preview && !locationOnly && item.op == "press" ? 1 : 0)
         {
+            Receipt = preview && !locationOnly ? Delivered(item.op) : null,
             ItemWindow = itemWindow,
             ItemBounds = itemBox,
             Node = item.node,
@@ -168,22 +188,27 @@ sealed class GuideOverlay : IDisposable
             Clear();
             return Task.FromResult(false);
         }
+        bool preview = OperationPreview;
+        int clicks = 0;
         string caption;
         switch (action.op)
         {
             case "click":
-                caption = "在此点击";
+                caption = preview ? "准备点击" : "在此点击";
+                clicks = 1;
                 break;
             case "double":
-                caption = "在此双击";
+                caption = preview ? "准备双击" : "在此双击";
+                clicks = 2;
                 break;
             case "scroll":
                 if (action.delta == 0 || action.delta < -273 || action.delta > 273)
                     return RejectAim();
-                caption = action.delta > 0 ? "在此上滚" : "在此下滚";
+                caption = action.delta > 0 ? (preview ? "准备向上滚动" : "在此上滚") :
+                    (preview ? "准备向下滚动" : "在此下滚");
                 break;
             case "drag":
-                caption = "拖动起点";
+                caption = preview ? "准备从此拖动" : "拖动起点";
                 break;
             default:
                 return RejectAim();
@@ -193,7 +218,7 @@ sealed class GuideOverlay : IDisposable
         var receiver = Receiver(point);
         if (receiver == IntPtr.Zero)
             return RejectAim();
-        Mark end = null;
+        Point? dragEnd = null;
         IntPtr endReceiver = IntPtr.Zero;
         if (action.op == "drag")
         {
@@ -202,9 +227,58 @@ sealed class GuideOverlay : IDisposable
             endReceiver = Receiver(endPoint);
             if (endReceiver == IntPtr.Zero)
                 return RejectAim();
-            end = Mark.Pointer(endPoint, "拖动终点");
+            dragEnd = endPoint;
         }
-        return StartAim(new Aim(Mark.Pointer(point, caption), end, receiver, endReceiver, frame.View.created));
+        var start = Mark.Pointer(point, caption, preview, dragEnd);
+        var end = dragEnd.HasValue ? new Mark(Kind.Endpoint, new[] { dragEnd.Value }, "拖动终点", preview, point, start) : null;
+        return StartAim(new Aim(start, end, receiver, endReceiver,
+            frame.View.created, preview ? clicks : 0) { Receipt = preview ? Delivered(action.op) : null });
+    }
+
+    static string Delivered(string action)
+    {
+        switch (action)
+        {
+            case "press": case "click": return "点击已发出";
+            case "double": return "双击已发出";
+            case "set": return "填写已发出";
+            case "toggle": return "切换已发出";
+            case "select": return "选择已发出";
+            case "scroll": return "滚动已发出";
+            case "range": return "调节已发出";
+            case "drag": return "拖动已发出";
+            case "expand": return "展开已发出";
+            case "collapse": return "收起已发出";
+            default: return "操作已发出";
+        }
+    }
+
+    // Pass the task returned for this exact preview, after the caller has confirmed click dispatch.
+    // A dispatch does not establish the target application's result.
+    internal bool ShowClickFeedback(Task<bool> presentation)
+    {
+        dispatcher.VerifyAccess();
+        var current = aim;
+        return current != null && current.Clicks > 0 && ShowDeliveryFeedback(presentation);
+    }
+
+    internal bool ShowDeliveryFeedback(Task<bool> presentation)
+    {
+        dispatcher.VerifyAccess();
+        var current = aim;
+        if (current == null || current.Ready.Task != presentation || current.Receipt == null || current.ReceiptAt >= 0)
+            return false;
+        if (!StillPlaced())
+            return false;
+        if (!AimValid(current))
+        {
+            Clear();
+            return false;
+        }
+        current.ReceiptAt = clock.ElapsedMilliseconds;
+        current.Start = Mark.Pointer(current.Start.Point, current.Receipt, true, current.End?.Point);
+        current.From = current.Start.Point;
+        return current.Presented == null || RefreshAim(current, current.ReceiptAt, true);
     }
 
     // Annotation coordinates are physical pixels from the top left of the current client area.
@@ -341,22 +415,26 @@ sealed class GuideOverlay : IDisposable
         return true;
     }
 
-    static string ItemCaption(string op)
+    static string ItemCaption(string op, bool preview)
     {
         switch (op)
         {
             case "press":
-                return "在此点击";
+                return preview ? "准备点击" : "在此点击";
             case "set":
-                return "在此输入";
+                return preview ? "准备填写" : "在此输入";
             case "toggle":
-                return "在此切换";
+                return preview ? "准备切换" : "在此切换";
             case "select":
-                return "在此选择";
+                return preview ? "准备选择" : "在此选择";
             case "range":
-                return "在此调节";
+                return preview ? "准备调节" : "在此调节";
+            case "expand":
+                return preview ? "准备展开" : "在此展开";
+            case "collapse":
+                return preview ? "准备收起" : "在此收起";
             case "scroll":
-                return "在此滚动";
+                return preview ? "准备滚动" : "在此滚动";
             default:
                 return "查看此处";
         }
@@ -411,7 +489,7 @@ sealed class GuideOverlay : IDisposable
         ForgetAim();
         aim = next;
         next.From = previous != null && SameScreen(previous.Point, next.Start.Point) &&
-            !reduceMotion && SystemParameters.ClientAreaAnimation ? previous.Point : next.Start.Point;
+            MotionEnabled ? previous.Point : next.Start.Point;
         if (!AimValid(next))
             return RejectAim();
         var result = next.Ready.Task;
@@ -430,12 +508,10 @@ sealed class GuideOverlay : IDisposable
 
     void PresentAim(Aim next)
     {
-        next.Presented = Mark.Pointer(next.From, next.Start.Caption);
+        next.Presented = Mark.Cursor(next.From);
         next.Began = clock.ElapsedMilliseconds;
         next.NextSample = next.Began + ProbeInterval;
-        if (next.From != next.Start.Point)
-            timer.Interval = DrawCadence;
-        if (Render())
+        if (RefreshAim(next, next.Began, true))
             next.Ready.TrySetResult(true);
     }
 
@@ -493,7 +569,11 @@ sealed class GuideOverlay : IDisposable
         }
         var current = aim;
         if (current == null)
+        {
+            if (SystemColorsChanged)
+                Render();
             return;
+        }
         if (!AimValid(current))
         {
             Clear();
@@ -531,15 +611,47 @@ sealed class GuideOverlay : IDisposable
             if (sample == null && (current.Presented == null || now >= current.NextSample))
                 StartSample(current);
         }
-        if (aim != current || current.Presented == null || current.Presented.Point == current.Start.Point)
-            return;
-        double fraction = Math.Min(1, (double)(now - current.Began) / TransitionMs);
-        fraction = 1 - Math.Pow(1 - Math.Max(0, fraction), 3);
-        var position = fraction == 1 ? current.Start.Point : current.From + (current.Start.Point - current.From) * fraction;
-        current.Presented = Mark.Pointer(position, current.Start.Caption);
-        if (fraction == 1)
-            timer.Interval = WatchCadence;
-        Render();
+        if (aim == current && current.Presented != null)
+            RefreshAim(current, now, SystemColorsChanged);
+    }
+
+    bool RefreshAim(Aim current, long now, bool redraw)
+    {
+        bool animate = MotionEnabled;
+        Point targetPoint = current.Start.Point;
+        double elapsed = Math.Max(0, now - current.Began);
+        bool travelling = animate && current.LocatedAt < 0 && current.ReceiptAt < 0 &&
+            current.From != targetPoint && elapsed < MoveMs;
+        Point position = travelling
+            ? current.From + (targetPoint - current.From) * (1 - Math.Pow(1 - elapsed / MoveMs, 3))
+            : targetPoint;
+        if (travelling && Receiver(position) == IntPtr.Zero)
+        {
+            Clear();
+            return false;
+        }
+        if (current.Presented.Point != position)
+        {
+            current.Presented = Mark.Cursor(position);
+            redraw = true;
+        }
+        if (!travelling && current.LocatedAt < 0)
+            current.LocatedAt = now;
+
+        bool clicked = current.ReceiptAt >= 0;
+        long cueTime = clicked ? current.ReceiptAt : current.LocatedAt;
+        double phase = animate && cueTime >= 0 ? (double)Math.Max(0, now - cueTime) / (clicked ? ClickMs : LocateMs) : 1;
+        double pulse = phase < 1 ? phase : -1;
+        if (current.Start.Pulse != pulse)
+        {
+            current.Start.Pulse = pulse;
+            redraw = true;
+        }
+        current.Start.Clicked = clicked;
+        var cadence = travelling || pulse >= 0 ? DrawCadence : WatchCadence;
+        if (timer.Interval != cadence)
+            timer.Interval = cadence;
+        return !redraw || Render();
     }
 
     bool AimValid(Aim current)
@@ -660,9 +772,10 @@ sealed class GuideOverlay : IDisposable
         var marks = new List<Mark>(ink);
         if (aim != null && aim.Presented != null)
         {
-            marks.Add(aim.Presented);
             if (aim.End != null)
                 marks.Add(aim.End);
+            marks.Add(aim.Start);
+            marks.Add(aim.Presented);
         }
         var layout = new List<Surface>();
         double pixels = 0;
@@ -699,9 +812,15 @@ sealed class GuideOverlay : IDisposable
             return false;
         }
         var palette = CaptionPalettes[captionTone];
+        renderedHighContrast = SystemParameters.HighContrast;
+        if (renderedHighContrast)
+        {
+            renderedWindow = SystemColors.WindowColor;
+            renderedWindowText = SystemColors.WindowTextColor;
+        }
         foreach (var surface in layout)
         {
-            surface.Draw(marks, palette);
+            surface.Draw(marks, palette, renderedHighContrast);
             if (!surface.Place(above))
             {
                 Clear();
@@ -809,35 +928,68 @@ sealed class GuideOverlay : IDisposable
     static bool Usable(Rect r) => !r.IsEmpty && r.Width > 0 && r.Height > 0 &&
         Finite(r.Left) && Finite(r.Right) && Finite(r.Top) && Finite(r.Bottom);
 
-    static SolidColorBrush Paint(byte r, byte g, byte b)
+    static SolidColorBrush Paint(byte r, byte g, byte b, byte a = 255)
     {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
         brush.Freeze();
         return brush;
     }
 
+    static Pen StrokePen(Brush brush, double width)
+    {
+        var pen = new Pen(brush, width)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round
+        };
+        pen.Freeze();
+        return pen;
+    }
+
+    static LinearGradientBrush CreateCursorFill()
+    {
+        var brush = new LinearGradientBrush(Color.FromRgb(0x33, 0x9E, 0xFF), Color.FromRgb(0x6C, 0x44, 0xDD),
+            new Point(0, 0), new Point(0.85, 1));
+        brush.Freeze();
+        return brush;
+    }
+
+    static Geometry CreateCursorShape()
+    {
+        // The original silhouette points at the center of the reticle.
+        var shape = Geometry.Parse("M 4.5,4.5 Q 4,3.8 5.2,4.15 L 23.8,11.15 Q 25.4,11.8 23.8,12.5 " +
+            "L 17.9,14.65 L 21.2,20.6 Q 21.7,21.5 20.8,22 L 17.9,23.6 Q 17,24.05 16.55,23.25 " +
+            "L 13.25,17.15 L 9.35,21.35 Q 8.3,22.45 8.05,20.95 Z");
+        shape.Freeze();
+        return shape;
+    }
+
     sealed class Aim
     {
-        public readonly Mark Start, End;
+        public Mark Start;
+        public readonly Mark End;
         public readonly IntPtr Receiver, EndReceiver;
         public readonly Box ReceiverBounds, EndReceiverBounds;
         public readonly DateTime Created;
+        public readonly int Clicks;
         public readonly TaskCompletionSource<bool> Ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         public IntPtr ItemWindow;
         public Rect ItemBounds;
-        public string RuntimeId;
+        public string RuntimeId, Receipt;
         public AutomationElement Node;
         public Point From;
         public Mark Presented;
-        public long Began, NextSample;
+        public long Began, NextSample, LocatedAt = -1, ReceiptAt = -1;
 
-        public Aim(Mark start, Mark end, IntPtr receiver, IntPtr endReceiver, DateTime created)
+        public Aim(Mark start, Mark end, IntPtr receiver, IntPtr endReceiver, DateTime created, int clicks)
         {
             Start = start;
             End = end;
             Receiver = receiver;
             EndReceiver = endReceiver;
             Created = created;
+            Clicks = clicks;
             GetWindowRect(receiver, out ReceiverBounds);
             if (endReceiver != IntPtr.Zero)
                 GetWindowRect(endReceiver, out EndReceiverBounds);
@@ -881,35 +1033,50 @@ sealed class GuideOverlay : IDisposable
 
     enum Kind
     {
-        Pointer, Stroke, Arrow, Box, Note
+        Pointer, Cursor, Endpoint, Stroke, Arrow, Box, Note
     }
 
     readonly struct CaptionPalette
     {
-        public readonly Brush Background, Foreground;
+        public readonly Brush Background, Foreground, Edge;
 
-        public CaptionPalette(Brush background, Brush foreground)
+        public CaptionPalette(Brush background, Brush foreground, Brush edge)
         {
             Background = background;
             Foreground = foreground;
+            Edge = edge;
         }
     }
 
     sealed class Mark
     {
+        const double CaptionWidth = 248, FontSize = 15, LabelRadius = 16, PointerSize = 27;
+        static readonly Pen CursorOutline = StrokePen(Ink, 3.5);
+        static readonly Pen CursorEdge = StrokePen(Rim, 1.4);
         readonly Kind kind;
         readonly Point[] points;
         readonly Rect bounds;
         readonly StreamGeometry stroke;
+        readonly bool preview;
+        readonly Point? otherPoint;
+        readonly Mark otherCaption;
+        FormattedText labelText;
+        Size labelLimit;
+        double labelScale;
         public readonly string Caption;
+        public double Pulse = -1;
+        public bool Clicked;
         public Point Point => points[0];
         Point LabelAnchor => kind == Kind.Arrow ? points[1] : Point;
 
-        public Mark(Kind kind, Point[] points, string caption)
+        public Mark(Kind kind, Point[] points, string caption, bool preview = false, Point? otherPoint = null, Mark otherCaption = null)
         {
             this.kind = kind;
             this.points = points;
             Caption = caption;
+            this.preview = preview;
+            this.otherPoint = otherPoint;
+            this.otherCaption = otherCaption;
             bounds = new Rect(points[0], points[0]);
             foreach (Point point in points)
                 bounds.Union(point);
@@ -926,52 +1093,141 @@ sealed class GuideOverlay : IDisposable
             }
         }
 
-        public static Mark Pointer(Point p, string caption) => new Mark(Kind.Pointer, new[] { p }, caption);
+        public static Mark Pointer(Point p, string caption, bool preview, Point? otherPoint = null) =>
+            new Mark(Kind.Pointer, new[] { p }, caption, preview, otherPoint);
+        public static Mark Cursor(Point p) => new Mark(Kind.Cursor, new[] { p }, null);
 
         bool HasLabel(Rect clip) => Caption != null && Contains(clip, LabelAnchor);
 
         Rect Label(Rect clip, double scale)
         {
             Point anchor = LabelAnchor;
-            double width = Math.Min(clip.Width, Math.Min(178, 18 + Caption.Length * 13) * scale);
-            double height = Math.Min(clip.Height, 26 * scale);
-            double x = anchor.X + 17 * scale, y = anchor.Y - height / 2;
-            if (x + width > clip.Right)
-                x = anchor.X - width - 17 * scale;
-            if (x < clip.Left)
+            var space = clip;
+            if (clip.Width > 32 * scale && clip.Height > 40 * scale)
+                space.Inflate(-6 * scale, -6 * scale);
+            var limit = new Size(Math.Min(CaptionWidth * scale, space.Width), space.Height);
+            double padX = Math.Min(12 * scale, limit.Width / 4), padY = Math.Min(7 * scale, limit.Height / 8);
+            if (limit.Width - 2 * padX < FontSize * scale || limit.Height - 2 * padY < 20 * scale)
+                return Rect.Empty;
+            if (labelText == null || labelScale != scale || labelLimit != limit)
             {
-                x = Math.Max(clip.Left, Math.Min(anchor.X - width / 2, clip.Right - width));
-                y = anchor.Y + 16 * scale;
-                if (y + height > clip.Bottom)
-                    y = anchor.Y - height - 16 * scale;
+                labelScale = scale;
+                labelLimit = limit;
+                labelText = new FormattedText(Caption, LabelLanguage, FlowDirection.LeftToRight, kind == Kind.Note ? NoteFont : LabelFont,
+                    FontSize * scale, Brushes.White, 1)
+                {
+                    LineHeight = 20 * scale,
+                    MaxTextWidth = limit.Width - 2 * padX,
+                    MaxTextHeight = limit.Height - 2 * padY,
+                    Trimming = TextTrimming.CharacterEllipsis
+                };
             }
-            return new Rect(x, Math.Max(clip.Top, Math.Min(y, clip.Bottom - height)), width, height);
+            double width = Math.Min(limit.Width, Math.Ceiling(labelText.WidthIncludingTrailingWhitespace + 2 * padX));
+            double height = Math.Min(limit.Height, Math.Ceiling(labelText.Height + 2 * padY));
+            double gap = (kind == Kind.Pointer ? 29 : 16) * scale;
+            double x = anchor.X + gap, y = anchor.Y - height / 2;
+            if (x + width > space.Right)
+                x = anchor.X - width - gap;
+            if (x < space.Left)
+            {
+                x = anchor.X - width / 2;
+                y = anchor.Y + gap;
+                if (y + height > space.Bottom)
+                    y = anchor.Y - height - gap;
+            }
+            Rect Place(double left, double top) => new Rect(
+                Math.Max(space.Left, Math.Min(left, space.Right - width)),
+                Math.Max(space.Top, Math.Min(top, space.Bottom - height)), width, height);
+            var preferred = Place(x, y);
+            if (!otherPoint.HasValue || !Contains(clip, otherPoint.Value))
+                return preferred;
+            var ownPoint = new Rect(anchor, new Size(0, 0));
+            ownPoint.Inflate(10 * scale, 10 * scale);
+            var avoidPoint = new Rect(otherPoint.Value, new Size(0, 0));
+            avoidPoint.Inflate(11 * scale, 11 * scale);
+            Rect avoidCaption = otherCaption != null && otherCaption.HasLabel(clip) ? otherCaption.Label(clip, scale) : Rect.Empty;
+            if (!avoidCaption.IsEmpty)
+                avoidCaption.Inflate(5 * scale, 5 * scale);
+            bool ClearOfTargets(Rect box) => !Overlaps(box, ownPoint) && !Overlaps(box, avoidPoint) &&
+                (avoidCaption.IsEmpty || !Overlaps(box, avoidCaption));
+            if (ClearOfTargets(preferred))
+                return preferred;
+            foreach (var alternative in new[]
+            {
+                Place(anchor.X + gap, anchor.Y - height / 2),
+                Place(anchor.X - width - gap, anchor.Y - height / 2),
+                Place(anchor.X - width / 2, anchor.Y + gap),
+                Place(anchor.X - width / 2, anchor.Y - height - gap)
+            })
+                if (ClearOfTargets(alternative))
+                    return alternative;
+            return preferred;
+        }
+
+        Vector CursorDirection(Rect clip, double scale)
+        {
+            double left = Point.X - clip.Left, right = clip.Right - Point.X;
+            double above = Point.Y - clip.Top, below = clip.Bottom - Point.Y;
+            return new Vector(right < PointerSize * scale && left > right ? -1 : 1,
+                below < PointerSize * scale && above > below ? -1 : 1);
         }
 
         public Rect Extent(Rect clip, double scale)
         {
-            if ((kind == Kind.Pointer || kind == Kind.Note) && !Contains(clip, Point))
+            if ((kind == Kind.Pointer || kind == Kind.Cursor || kind == Kind.Endpoint || kind == Kind.Note) &&
+                !Contains(clip, Point))
                 return Rect.Empty;
             var extent = Rect.Empty;
-            if (kind != Kind.Note)
+            if (kind == Kind.Cursor)
+            {
+                extent = new Rect(Point, Point + CursorDirection(clip, scale) * (PointerSize * scale));
+            }
+            else if (kind != Kind.Note)
             {
                 extent = bounds;
-                extent.Inflate(14 * scale, 14 * scale);
+                double margin = (Pulse >= 0 ? 23 : 10) * scale;
+                extent.Inflate(margin, margin);
             }
             if (HasLabel(clip))
                 extent.Union(Label(clip, scale));
             return Rect.Intersect(extent, clip);
         }
 
-        public void Draw(DrawingContext dc, Rect clip, double scale, Pen outline, Pen signal, CaptionPalette palette)
+        public void Draw(DrawingContext dc, Rect clip, double scale, Pen outline, Pen signal, Pen rim,
+            CaptionPalette palette, bool highContrast)
         {
             if (!Usable(Extent(clip, scale)))
                 return;
-            if (kind == Kind.Pointer)
+            if (kind == Kind.Cursor)
             {
-                dc.DrawEllipse(null, outline, Point, 10 * scale, 10 * scale);
-                dc.DrawEllipse(null, signal, Point, 10 * scale, 10 * scale);
-                dc.DrawEllipse(Signal, null, Point, 2 * scale, 2 * scale);
+                var direction = CursorDirection(clip, scale);
+                dc.PushTransform(new MatrixTransform(direction.X * scale, 0, 0, direction.Y * scale, Point.X, Point.Y));
+                if (highContrast)
+                {
+                    dc.DrawGeometry(SystemColors.WindowBrush, StrokePen(SystemColors.WindowBrush, 4), CursorShape);
+                    dc.DrawGeometry(null, StrokePen(SystemColors.WindowTextBrush, 2), CursorShape);
+                }
+                else
+                {
+                    dc.DrawGeometry(CursorFill, CursorOutline, CursorShape);
+                    dc.DrawGeometry(null, CursorEdge, CursorShape);
+                }
+                dc.Pop();
+            }
+            else if (kind == Kind.Pointer || kind == Kind.Endpoint)
+            {
+                if (Pulse >= 0)
+                {
+                    double radius = (8 + (Clicked ? 12 : 9) * (1 - Math.Pow(1 - Pulse, 2))) * scale;
+                    dc.PushOpacity((Clicked ? 0.9 : 0.65) * (1 - Pulse));
+                    dc.DrawEllipse(null, outline, Point, radius, radius);
+                    dc.DrawEllipse(null, rim, Point, radius, radius);
+                    dc.Pop();
+                }
+                double size = (kind == Kind.Endpoint ? 7 : 5.5) * scale;
+                dc.DrawEllipse(null, outline, Point, size, size);
+                dc.DrawEllipse(null, rim, Point, size, size);
+                dc.DrawEllipse(signal.Brush, null, Point, 2.5 * scale, 2.5 * scale);
             }
             else if (kind == Kind.Box)
             {
@@ -1005,19 +1261,19 @@ sealed class GuideOverlay : IDisposable
             if (!HasLabel(clip))
                 return;
             Rect label = Label(clip, scale);
-            dc.DrawRectangle(palette.Background, null, label);
-            dc.DrawRectangle(Signal, null, new Rect(label.Left, label.Top, Math.Min(3 * scale, label.Width), label.Height));
-            if (label.Width < 15 * scale || label.Height < 14 * scale)
+            if (!Usable(label))
                 return;
-            var text = new FormattedText(Caption, CultureInfo.GetCultureInfo("zh-CN"), FlowDirection.LeftToRight,
-                LabelFont, 13 * scale, palette.Foreground, 1)
-            {
-                MaxTextWidth = label.Width - 12 * scale,
-                MaxLineCount = 1,
-                Trimming = TextTrimming.CharacterEllipsis
-            };
+            if (preview && !highContrast)
+                palette = OperationPalette;
+            double inset = (highContrast ? 1 : 0.5) * scale;
+            var edge = label;
+            edge.Inflate(-inset, -inset);
+            dc.DrawRoundedRectangle(palette.Background, StrokePen(palette.Edge, 2 * inset), edge,
+                LabelRadius * scale, LabelRadius * scale);
+            labelText.SetForegroundBrush(palette.Foreground);
             dc.PushClip(new RectangleGeometry(label));
-            dc.DrawText(text, new Point(label.Left + 7 * scale, label.Top + (label.Height - text.Height) / 2));
+            dc.DrawText(labelText, new Point(label.Left + Math.Min(12 * scale, labelLimit.Width / 4),
+                label.Top + (label.Height - labelText.Height) / 2));
             dc.Pop();
         }
     }
@@ -1028,7 +1284,7 @@ sealed class GuideOverlay : IDisposable
         readonly DrawingVisual visual = new DrawingVisual();
         readonly Screen screen;
         readonly Action changed;
-        readonly Pen outline, signal;
+        readonly Pen outline, signal, rim;
         Rect placed = Rect.Empty;
         public readonly uint Dpi;
         public double Scale => Dpi / 96.0;
@@ -1060,19 +1316,17 @@ sealed class GuideOverlay : IDisposable
             }
             source.AddHook(WindowMessage);
             source.RootVisual = visual;
-            outline = StrokePen(Ink, 5 * Scale);
-            signal = StrokePen(Signal, 2.5 * Scale);
+            outline = StrokePen(Ink, 4.5 * Scale);
+            signal = StrokePen(Signal, 2.3 * Scale);
+            rim = StrokePen(Rim, 1.5 * Scale);
         }
 
-        static Pen StrokePen(Brush brush, double width)
+        public void Draw(List<Mark> marks, CaptionPalette palette, bool highContrast)
         {
-            var pen = new Pen(brush, width) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
-            pen.Freeze();
-            return pen;
-        }
-
-        public void Draw(List<Mark> marks, CaptionPalette palette)
-        {
+            var backing = highContrast ? StrokePen(SystemColors.WindowBrush, 5 * Scale) : outline;
+            var front = highContrast ? StrokePen(SystemColors.WindowTextBrush, 2.5 * Scale) : signal;
+            if (highContrast)
+                palette = new CaptionPalette(SystemColors.WindowBrush, SystemColors.WindowTextBrush, SystemColors.WindowTextBrush);
             using (var dc = visual.RenderOpen())
             {
                 // The drawing uses physical screen coordinates. WPF receives DIPs local to this HWND.
@@ -1080,7 +1334,7 @@ sealed class GuideOverlay : IDisposable
                 dc.PushTransform(new MatrixTransform(dip, 0, 0, dip, -Next.X * dip, -Next.Y * dip));
                 dc.PushClip(new RectangleGeometry(Next));
                 foreach (var mark in marks)
-                    mark.Draw(dc, screen.Clip, Scale, outline, signal, palette);
+                    mark.Draw(dc, screen.Clip, Scale, backing, front, highContrast ? front : rim, palette, highContrast);
                 dc.Pop();
                 dc.Pop();
             }

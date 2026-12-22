@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -17,23 +18,34 @@ static class GuideChecks
 {
     const uint ShowWithoutActivation = 0x0250, MoveWithoutActivation = 0x0214;
     const int ExTransparent = 0x20, ExToolWindow = 0x80, ExLayered = 0x80000, ExNoActivate = 0x08000000;
+    const string PrivatePrefix = "RCEasyControl-RangeChecks-";
     static int passed;
+    static bool snapshots;
+    static bool Animate => SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast;
 
     [STAThread]
-    public static int Main()
+    public static int Main(string[] args)
     {
         try
         {
             var name = new StringBuilder(128);
-            Require(GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), 2, name,
-                name.Capacity * 2, out _) && name.ToString().StartsWith("RCEasyControl-RangeChecks-", StringComparison.Ordinal),
+            var desktop = GetThreadDesktop(GetCurrentThreadId());
+            Require(GetUserObjectInformationW(desktop, 2, name, name.Capacity * 2, out _) &&
+                name.ToString().StartsWith(PrivatePrefix, StringComparison.Ordinal) &&
+                Guid.TryParseExact(name.ToString().Substring(PrivatePrefix.Length), "N", out _) &&
+                GetDesktopFlag(desktop, 6, out int inputDesktop, sizeof(int), out _) && inputDesktop == 0,
                 "仅能通过 PrivateRun 在自建隔离桌面执行");
+            snapshots = args.Length == 1 && args[0] == "--snapshot";
+            Require(args.Length == 0 || snapshots, "未知的引导检查参数");
             Group("原图和缩放像素映射", CheckPixels);
             Group("前台授权及原生穿透", CheckActivation);
             Group("指针、笔迹、箭头、框、便笺和撤回", CheckAnnotations);
             Group("便笺、定位标注和箭头的四色像素", CheckCaptionTones);
             Group("图层配色隔离和即时更新", CheckCaptionInstances);
+            Group("中文长便笺完整折行及裁剪", CheckWrappedNote);
             Group("原生控件、过渡与减动效", CheckControl);
+            Group("预告、真实派发回执及并发替换", CheckOperationPreview);
+            Group("移动路径的遮挡保护", CheckCoveredPath);
             Group("无障碍控件的坐标复检", CheckAutomation);
             Group("DPI 不感知目标的物理坐标", CheckUnaware);
             Group("窗口移动、缩放、关闭及旧帧", CheckPlacement);
@@ -151,9 +163,14 @@ static class GuideChecks
 
     static readonly Color[] CaptionBackgrounds =
     {
-        Color.FromRgb(0x17, 0x1A, 0x1B), Color.FromRgb(0xF5, 0xF5, 0xF1), Colors.Black, Color.FromRgb(0x10, 0x27, 0x45)
+        Color.FromArgb(0xF2, 0x10, 0x1A, 0x31), Color.FromRgb(0xF6, 0xF7, 0xFA), Colors.Black,
+        Color.FromRgb(0x10, 0x27, 0x45)
     };
-    static readonly Color[] CaptionForegrounds = { Colors.White, Colors.Black, Color.FromRgb(0xFF, 0xDE, 0x57), Colors.White };
+    static readonly Color[] CaptionForegrounds =
+    {
+        Color.FromRgb(0xF5, 0xF5, 0xF7), Color.FromRgb(0x1D, 0x1D, 0x1F),
+        Color.FromRgb(0xFF, 0xDE, 0x57), Colors.White
+    };
 
     static void CheckCaptionTones()
     {
@@ -181,7 +198,7 @@ static class GuideChecks
 
                 Require(guide.AddArrow(from, tip), "显示带文字的箭头");
                 CheckCaptionPixels(Surfaces().Single(), tone, "指向此处");
-                Require(DotAt(fixture.Client.TopLeft + (Vector)(from + (tip - from) * 0.5)), "各配色保留橙色箭身");
+                Require(DotAt(fixture.Client.TopLeft + (Vector)(from + (tip - from) * 0.5)), "各配色保留高对比箭身");
                 Require(guide.Undo() && Surfaces().Length == 0, "撤回箭头与底板");
             }
             guide.CaptionTone = int.MaxValue;
@@ -220,6 +237,25 @@ static class GuideChecks
         }
     }
 
+    static void CheckWrappedNote()
+    {
+        using (var fixture = new Fixture())
+        using (var stop = new CancellationTokenSource())
+        using (var guide = Open(fixture, stop))
+        {
+            fixture.Activate();
+            Rect clip = fixture.Client;
+            const string note = "本次演示请先核对窗口标题，再查看项目列表，然后按顺序检查各项设置与状态。";
+            Require(guide.AddNote(new Point(clip.Width - 4, clip.Height - 4), note), "在右下方显示长便笺");
+            var source = Surfaces().Single();
+            Require(GetWindowRect(source.Handle, out Box box) && clip.Contains(box.Rect), "长便笺位于目标客户区内");
+            var glyphs = Drawings(((DrawingVisual)source.RootVisual).Drawing).OfType<GlyphRunDrawing>().ToArray();
+            Require(glyphs.Select(g => g.GlyphRun.BaselineOrigin.Y).Distinct().Count() >= 2, "长便笺使用多行");
+            Require(VisibleText() == note, "折行后保留完整文案");
+            SaveSnapshot(fixture, "guide-overlay-note.png", Brushes.White);
+        }
+    }
+
     static void CheckControl()
     {
         using (var fixture = new Fixture())
@@ -234,12 +270,13 @@ static class GuideChecks
             using (var guide = Open(fixture, stop, false))
             {
                 Require(Complete(guide.ShowAsync(frame, first)), "首个原生控件");
-                Require(DotAt(Center(first.bounds)), "标记对准控件");
+                Require(DotAt(Center(first.bounds)) && CursorAt(Center(first.bounds)), "指针和点位均对准控件");
                 Require(VisibleText().Contains("在此点击") && !VisibleText().Contains("练习值"), "标注使用固定文案");
                 Require(Complete(guide.ShowAsync(frame, next)), "第二个原生控件");
-                if (SystemParameters.ClientAreaAnimation)
-                    Require(DotAt(Center(first.bounds)), "动画从上一标记出发");
-                WaitFor(() => DotAt(Center(next.bounds)), "动画最终对准下一控件");
+                if (Animate)
+                    Require(CursorAt(Center(first.bounds)) && DotAt(Center(next.bounds)), "光标从上一点移动，文字与标记先定位到下一处");
+                WaitFor(() => CursorAt(Center(next.bounds)), "光标最终对准下一控件");
+                WaitFor(() => !HasCue(), "定位反馈结束");
                 Move(fixture.OtherButton, 164, 70);
                 WaitFor(() => Surfaces().Length == 0, "控件坐标变化后清除");
                 Require(!Complete(guide.ShowAsync(frame, next)), "拒绝旧的控件几何");
@@ -250,10 +287,129 @@ static class GuideChecks
                 next = fixture.NativeItem(fixture.OtherButton);
                 frame.View.items.Add(next);
                 Require(Complete(guide.ShowAsync(frame, first)) && Complete(guide.ShowAsync(frame, next)) &&
-                    DotAt(Center(next.bounds)), "减动效直接定位");
+                    CursorAt(Center(next.bounds)) && !HasCue(), "减动效直接定位且保持静止");
                 var unobserved = fixture.NativeItem(fixture.Button);
                 Require(!Complete(guide.ShowAsync(frame, unobserved)) && Surfaces().Length == 0, "拒绝观察之外的控件");
             }
+        }
+    }
+
+    static void CheckOperationPreview()
+    {
+        using (var fixture = new Fixture())
+        using (var stop = new CancellationTokenSource())
+        using (var guide = Open(fixture, stop))
+        {
+            fixture.Activate();
+            var focus = GetFocus();
+            var frame = fixture.Observe(true);
+            var viaItem = fixture.NativeItem(fixture.Button);
+            var fill = fixture.NativeItem(fixture.OtherButton);
+            fill.op = "set";
+            frame.View.items.Add(viaItem);
+            frame.View.items.Add(fill);
+
+            Require(!guide.OperationPreview, "旧引导语义默认开启");
+            var legacy = guide.ShowAsync(frame, viaItem);
+            Require(Complete(legacy) && VisibleText() == "在此点击" && !guide.ShowClickFeedback(legacy),
+                "旧引导任务沿用原文字");
+            guide.OperationPreview = true;
+            guide.CaptionTone = 1;
+            var click = guide.ShowAsync(frame, viaItem);
+            Require(Complete(click) && VisibleText() == "准备点击" && !HasCue(), "减动效下显示准确的点击预告");
+            CheckCaptionPixels(Surfaces().Single(), 0, "准备点击");
+            SaveSnapshot(fixture, "guide-overlay-click.png", Brushes.White);
+            var fillPreview = guide.ShowAsync(frame, fill);
+            Require(Complete(fillPreview) && VisibleText() == "准备填写" &&
+                !guide.ShowClickFeedback(click) && !guide.ShowClickFeedback(fillPreview), "旧请求和填写请求均不能冒充点击回执");
+            Require(Complete(guide.ShowAsync(frame, fill, true)) && VisibleText() == "建议位置", "操作未知时显示建议位置");
+
+            var point = fixture.Client.TopLeft + new Vector(65, 120);
+            var action = Click(frame, point);
+            action.op = "double";
+            var doubleClick = guide.ShowAsync(frame, action);
+            Require(Complete(doubleClick) && VisibleText() == "准备双击", "双击使用明确的预告文字");
+            Pump(210);
+            Require(VisibleText() == "准备双击", "动画时钟不能把预告改成回执");
+            Require(guide.ShowClickFeedback(doubleClick) && VisibleText() == "双击已发出" &&
+                !HasCue() && !guide.ShowClickFeedback(doubleClick), "发出回执只接受一次，减动效下立即呈现");
+            SaveSnapshot(fixture, "guide-overlay-receipt.png", Brushes.White);
+
+            action.op = "scroll";
+            action.delta = -120;
+            Require(Complete(guide.ShowAsync(frame, action)) && VisibleText() == "准备向下滚动", "滚动方向使用观察的手势");
+            action.op = "drag";
+            var end = point + new Vector(190, 65);
+            action.endX = (int)(end.X - frame.Bounds.X);
+            action.endY = (int)(end.Y - frame.Bounds.Y);
+            Require(Complete(guide.ShowAsync(frame, action)) && VisibleText() == "拖动终点准备从此拖动" &&
+                DotAt(point) && DotAt(end), "同时标识拖动起点和终点");
+            SaveSnapshot(fixture, "guide-overlay-drag.png", new SolidColorBrush(Color.FromRgb(0x24, 0x25, 0x2B)));
+            action.endX = action.x + 40;
+            action.endY = action.y;
+            Require(Complete(guide.ShowAsync(frame, action)), "近距离拖动点");
+            var labels = LayerDrawings().OfType<GeometryDrawing>().Select(d => d.Geometry).OfType<RectangleGeometry>()
+                .Where(rect => rect.RadiusX > 0).Select(rect => rect.Rect).ToArray();
+            Require(labels.Length == 2 && !labels[0].IntersectsWith(labels[1]), "近距离拖动的状态文案不互盖");
+            Require(GetFocus() == focus && GetActiveWindow() == fixture.Handle, "预告和回执保留原生键盘焦点");
+            var last = guide.ShowAsync(frame, viaItem);
+            Require(Complete(last), "撤销前显示最后一项");
+            stop.Cancel();
+            Require(!guide.ShowClickFeedback(last) && Surfaces().Length == 0, "撤销后拒绝迟到回执并清理");
+        }
+
+        if (!Animate)
+            return;
+        using (var fixture = new Fixture())
+        using (var stop = new CancellationTokenSource())
+        using (var guide = Open(fixture, stop, false))
+        {
+            fixture.Activate();
+            guide.OperationPreview = true;
+            var frame = fixture.Observe(true);
+            var first = fixture.Client.TopLeft + new Vector(60, 125);
+            var second = first + new Vector(175, 12);
+            var last = first + new Vector(5, 65);
+            var firstTask = guide.ShowAsync(frame, Click(frame, first));
+            Require(Complete(firstTask) && HasCue(), "初次定位启动有限反馈");
+            var secondTask = guide.ShowAsync(frame, Click(frame, second));
+            Require(Complete(secondTask) && CursorAt(first) && !guide.ShowClickFeedback(firstTask),
+                "移动时丢弃已被替换的点击回执");
+            var lastTask = guide.ShowAsync(frame, Click(frame, last));
+            Require(Complete(lastTask) && guide.ShowClickFeedback(lastTask) && CursorAt(last) &&
+                VisibleText() == "点击已发出" && HasCue(), "最新回执打断位移并在二次定位处回应");
+            WaitFor(() => !HasCue(), "点击反馈结束，文字保留");
+            Require(VisibleText() == "点击已发出", "回执内容由事件决定");
+        }
+    }
+
+    static void CheckCoveredPath()
+    {
+        if (!Animate)
+            return;
+        using (var fixture = new Fixture())
+        using (var stop = new CancellationTokenSource())
+        using (var guide = Open(fixture, stop, false))
+        {
+            fixture.Activate();
+            var frame = fixture.Observe(true);
+            Point first = fixture.Client.TopLeft + new Vector(50, 125);
+            Point second = first + new Vector(225, 0);
+            Require(Complete(guide.ShowAsync(frame, Click(frame, first))), "遮挡前显示首个光标");
+            var cover = CreateWindowExW(ExTransparent | ExLayered | ExNoActivate | ExToolWindow, "STATIC",
+                "隔离路径遮挡夹具", unchecked((int)0x80000000), (int)first.X + 145, (int)first.Y - 10, 36, 30,
+                IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+            Require(cover != IntPtr.Zero, "创建自造路径遮挡窗");
+            try
+            {
+                Require(SetLayeredWindowAttributes(cover, 0, 220, 2) && SetWindowPos(cover, new IntPtr(-1),
+                    (int)first.X + 145, (int)first.Y - 10, 36, 30, ShowWithoutActivation), "显示独立置顶遮挡窗");
+                Require(GetActiveWindow() == fixture.Handle && WindowFromPoint(new Pixel(second)) == fixture.Handle,
+                    "原目标保有焦点，第二落点本身无遮挡");
+                Require(!Complete(guide.ShowAsync(frame, Click(frame, second))) && Surfaces().Length == 0,
+                    "移动路径与其他窗口重叠时保守拒绝");
+            }
+            finally { DestroyWindow(cover); }
         }
     }
 
@@ -619,7 +775,8 @@ static class GuideChecks
             var bitmap = Rasterize(source, box);
             var pixel = new byte[4];
             bitmap.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 4, 0);
-            if (pixel[3] > 200 && pixel[2] > 220 && pixel[1] >= 75 && pixel[1] <= 145 && pixel[0] < 95)
+            var signal = SystemParameters.HighContrast ? SystemColors.WindowTextColor : Color.FromRgb(0x00, 0x66, 0xCC);
+            if (MatchesColor(pixel, 0, signal, 36))
                 return true;
         }
         return false;
@@ -633,18 +790,70 @@ static class GuideChecks
         int stride = bitmap.PixelWidth * 4;
         var pixels = new byte[stride * bitmap.PixelHeight];
         bitmap.CopyPixels(pixels, stride, 0);
-        Require(CountColor(pixels, CaptionBackgrounds[tone], 0) > 100, "底板实色像素，配色 " + tone);
-        Require(CountColor(pixels, CaptionForegrounds[tone], 24) > 8, "字形像素，配色 " + tone);
+        var background = SystemParameters.HighContrast ? SystemColors.WindowColor : CaptionBackgrounds[tone];
+        var foreground = SystemParameters.HighContrast ? SystemColors.WindowTextColor : CaptionForegrounds[tone];
+        Require(CountColor(pixels, background, 2) > 100, "底板像素及透明度，配色 " + tone);
+        Require(CountColor(pixels, foreground, 24) > 8, "字形像素，配色 " + tone);
     }
 
     static int CountColor(byte[] pixels, Color color, int tolerance)
     {
         int count = 0;
         for (int i = 0; i < pixels.Length; i += 4)
-            if (pixels[i + 3] == 255 && Math.Abs(pixels[i] - color.B) <= tolerance &&
-                Math.Abs(pixels[i + 1] - color.G) <= tolerance && Math.Abs(pixels[i + 2] - color.R) <= tolerance)
+            if (MatchesColor(pixels, i, color, tolerance))
                 count++;
         return count;
+    }
+
+    static bool MatchesColor(byte[] pixels, int i, Color color, int tolerance)
+    {
+        return Math.Abs(pixels[i + 3] - color.A) <= tolerance &&
+            Math.Abs(pixels[i] - (color.B * color.A + 127) / 255) <= tolerance &&
+            Math.Abs(pixels[i + 1] - (color.G * color.A + 127) / 255) <= tolerance &&
+            Math.Abs(pixels[i + 2] - (color.R * color.A + 127) / 255) <= tolerance;
+    }
+
+    static IEnumerable<Drawing> Drawings(Drawing root)
+    {
+        yield return root;
+        if (root is DrawingGroup group)
+            foreach (var child in group.Children)
+                foreach (var descendant in Drawings(child))
+                    yield return descendant;
+    }
+
+    static IEnumerable<Drawing> LayerDrawings() =>
+        Surfaces().SelectMany(s => Drawings(((DrawingVisual)s.RootVisual).Drawing));
+
+    static bool CursorAt(Point p) => LayerDrawings().OfType<DrawingGroup>().Any(group =>
+        group.Transform is MatrixTransform transform && transform.Matrix.OffsetX == p.X && transform.Matrix.OffsetY == p.Y &&
+        group.Children.OfType<GeometryDrawing>().Any(d => d.Brush != null &&
+            d.Geometry.Bounds.Width >= 19 && d.Geometry.Bounds.Width <= 23));
+
+    static bool HasCue() => LayerDrawings().OfType<DrawingGroup>().Any(group => group.Opacity > 0 && group.Opacity < 1);
+
+    static void SaveSnapshot(Fixture fixture, string name, Brush background)
+    {
+        if (!snapshots)
+            return;
+        // Render the real overlay DrawingVisual over a synthetic background without capturing the desktop.
+        var client = fixture.Client;
+        var composition = new DrawingVisual();
+        using (var dc = composition.RenderOpen())
+        {
+            dc.DrawRectangle(background, null, new Rect(new Point(), client.Size));
+            foreach (var surface in Surfaces())
+            {
+                Require(GetWindowRect(surface.Handle, out Box box), "读取截图图层的物理坐标");
+                dc.DrawImage(Rasterize(surface, box), new Rect(box.Rect.TopLeft - (Vector)client.TopLeft, box.Rect.Size));
+            }
+        }
+        var image = new RenderTargetBitmap((int)client.Width, (int)client.Height, 96, 96, PixelFormats.Pbgra32);
+        image.Render(composition);
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(image));
+        using (var stream = File.Create(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, name)))
+            png.Save(stream);
     }
 
     static RenderTargetBitmap Rasterize(HwndSource source, Box box)
@@ -787,6 +996,8 @@ static class GuideChecks
     [DllImport("user32")] static extern IntPtr GetThreadDesktop(uint thread);
     [DllImport("kernel32")] static extern uint GetCurrentThreadId();
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool GetUserObjectInformationW(IntPtr h, int index, StringBuilder info, int length, out int needed);
+    [DllImport("user32", EntryPoint = "GetUserObjectInformationW")] static extern bool GetDesktopFlag(IntPtr h, int index,
+        out int info, int length, out int needed);
     [DllImport("user32", CharSet = CharSet.Unicode)]
     static extern IntPtr CreateWindowExW(int ex, string cls, string name, int style,
         int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr arg);

@@ -158,6 +158,9 @@ sealed partial class Session
 {
     public readonly Target Target;
     public readonly bool Strict, Picture, Ocr, Points;
+    // Automatic always prefers a direct background action. Any foreground fallback
+    // is separately reviewed and uses an exclusive, interruptible input lease.
+    internal bool BackgroundFirst => Strict || Policy == InputPolicy.Automatic;
     public readonly string Language;
     readonly CancellationTokenSource revoke = new CancellationTokenSource();
     readonly IDisposable pictureGrant;
@@ -166,6 +169,19 @@ sealed partial class Session
     int version;
     Operation pending;
     string unverified;
+    int completedActions;
+    internal int CompletedActions => Volatile.Read(ref completedActions);
+
+    // These optional hooks belong to one grant. Rendering never blocks or authorizes input.
+    internal Action<Frame, Item, PointAction, bool> OperationFeedback { get; set; }
+    internal Func<CancellationToken, Task> WaitForDirection { get; set; }
+    internal Func<bool> MayDispatch { get; set; }
+    internal Task CheckDirection(CancellationToken token) => WaitForDirection?.Invoke(token) ?? Task.CompletedTask;
+    void ReportOperation(Frame frame, Item control, PointAction point, bool sent)
+    {
+        try { OperationFeedback?.Invoke(frame, control, point, sent); }
+        catch (Exception) { } // Closing an indicator cannot turn a delivered operation into a retry.
+    }
     internal string StopWarning
     {
         get
@@ -429,7 +445,7 @@ sealed partial class Session
     {
         using (var op = new Operation(this, expected, true, ct))
         {
-            Desktop.Require(Strict && ask != null && expected.View.target == Target, "批量操作需要仅后台模式和一次明确确认。");
+            Desktop.Require(BackgroundFirst && ask != null && expected.View.target == Target, "批量操作仅支持后台控件，并且需要明确确认。");
             Desktop.Require(!image || Picture, "窗口画面尚未授权。");
             Desktop.Require(!ocr || image && Ocr, "未授权文字识别。");
             Desktop.Require(steps != null && steps.Length >= 2 && steps.Length <= 12, "批量操作需 2 到 12 步。");
@@ -498,6 +514,9 @@ sealed partial class Session
         var switchTarget = checkAfter.HasValue ? (Target.H, Target.Pid, Target.Start) : default;
         Item i = null;
         bool direct = point != null;
+        // Only Batch calls ActCore without publishing intermediate observations.
+        // Its single review covers direct actions only, regardless of policy.
+        bool directOnly = Strict || !publish;
         Review review;
         if (point != null)
         {
@@ -519,9 +538,9 @@ sealed partial class Session
             if (checkAfter.HasValue)
                 Desktop.Require(FollowPoint.AllowedSwitch(v, i) && i.checkState != checkAfter, "开关状态或指定位置已经改变。");
             direct = i.IsDirect(step.op);
-            Desktop.Require(!Strict || direct, "此控件可能切到前台，后台模式已停止。可在主面板选择「自动」或「前台」，再逐步核对。");
+            Desktop.Require(!directOnly || direct, "这个控件需要切到前台，已按仅后台要求暂停。");
             if (ask == null)
-                Desktop.Require(Strict && direct && i.radio == null && i.richClass == null, "非定向操作需要逐步确认。");
+                Desktop.Require(directOnly && direct && i.radio == null && i.richClass == null, "非定向操作需要逐步确认。");
             review = new Review
             {
                 Snapshot = expected,
@@ -548,7 +567,7 @@ sealed partial class Session
         }
         Check(ct);
         bool foreground = NeedsForeground(direct);
-        Desktop.Require(!checkAfter.HasValue || direct || foreground, "辅助功能复选框需要在「自动」或「前台」模式下逐步确认。");
+        Desktop.Require(!checkAfter.HasValue || direct || foreground, "这个复选框需要切到前台后单独确认。");
         if (foreground)
         {
             Desktop.Require(ask != null, "前台协作需要单独确认。");
@@ -560,11 +579,16 @@ sealed partial class Session
             await Task.Run(() => Desktop.CheckPrivacy(Target, ct, forConfirmation: true), ct).ConfigureAwait(false);
             op.Check();
         }
+        await CheckDirection(ct).ConfigureAwait(false);
+        op.Check();
         if (ask != null && !await Ledger.Measure(Activity, ActivityJournal.PhaseKind.Consent, () => ask(review)).ConfigureAwait(false))
             throw new OperationCanceledException();
         op.Check();
         using var lease = foreground ? await AcquireForeground(ct).ConfigureAwait(false) : null;
         op.Check();
+        await CheckDirection(ct).ConfigureAwait(false);
+        op.Check();
+        ReportOperation(expected, i, point, false);
         var before = Native.GetForegroundWindow();
         var clock = Stopwatch.StartNew();
         bool attempted = false, delivered = false;
@@ -580,6 +604,7 @@ sealed partial class Session
                 op.Check();
                 VerifyLease();
                 op.Check();
+                if (MayDispatch != null && !MayDispatch()) throw new OperationCanceledException(ct);
                 unverified = ActionName(step, point);
                 attempted = true;
             }
@@ -598,11 +623,12 @@ sealed partial class Session
                 if (point != null)
                     PilotPointer.Apply(v, point, ct, BeforeDispatch, Pace == ActionPace.Fast ? 5 : Pace == ActionPace.Deliberate ? 24 : 12);
                 else if (checkAfter.HasValue && i.wpfCheckBox)
-                    Desktop.Apply(v, step, ct, Strict, PrepareWpfToggle, verifyObservation, BeforeDispatch);
+                    Desktop.Apply(v, step, ct, directOnly, PrepareWpfToggle, verifyObservation, BeforeDispatch);
                 else
-                    Desktop.Apply(v, step, ct, Strict, BeforeDispatch, verifyObservation);
+                    Desktop.Apply(v, step, ct, directOnly, BeforeDispatch, verifyObservation);
             }, ct).ConfigureAwait(false);
             delivered = attempted;
+            if (delivered) ReportOperation(expected, i, point, true);
             Activity.RecordPhase(ActivityJournal.PhaseKind.Control, clock.Elapsed, true);
             op.Check();
             VerifyLease();
@@ -623,9 +649,10 @@ sealed partial class Session
             if (step?.op == "select" && i.SelectionRow)
                 Desktop.Require(f.View.items.Any(row => row.selected == true && Desktop.SameItem(i, row, selectionReceipt: true)),
                     "回读时无法确认指定项目仍处于选中状态。");
-            f.FocusChanged = before != Target.H && Native.GetForegroundWindow() == Target.H;
+            f.FocusChanged = Native.FocusMovedToTarget(Target, before);
             f.Elapsed = clock.ElapsedMilliseconds;
             var result = op.FinishAction(f, expected, publish, VerifyLease);
+            Interlocked.Increment(ref completedActions);
             Activity.RecordPhase(ActivityJournal.PhaseKind.Step, clock.Elapsed, true);
             return result;
         }

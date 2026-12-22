@@ -47,7 +47,7 @@ public sealed class PilotVoice : IDisposable
         catch (Exception error) when (IsSpeechUnavailable(error)) { return Array.Empty<string>(); }
     }
 
-    /// <summary>Listens once using an installed culture name, or a system language when omitted.</summary>
+    /// <summary>Listens once using the specified recognizer, or prefers local Chinese dictation when omitted.</summary>
     public Task<string> ListenAsync(string language, CancellationToken ct) => ListenAsync(language, ct, false, null, null);
 
     /// <summary>
@@ -365,22 +365,45 @@ public sealed class PilotVoice : IDisposable
         }
     }
 
+    internal static bool IsChineseLanguage(string language) =>
+        string.Equals(language, "zh", StringComparison.OrdinalIgnoreCase) ||
+        language?.StartsWith("zh-", StringComparison.OrdinalIgnoreCase) == true;
+
+    private static string AutomaticWindowsLanguage(string[] languages)
+    {
+        var chinese = languages.Where(IsChineseLanguage).ToArray();
+        var choices = chinese.Length > 0 ? chinese : languages;
+        return choices.FirstOrDefault(name => string.Equals(name, CultureInfo.CurrentUICulture.Name, StringComparison.OrdinalIgnoreCase))
+            ?? choices.FirstOrDefault(name => string.Equals(name, CultureInfo.CurrentCulture.Name, StringComparison.OrdinalIgnoreCase))
+            ?? choices.FirstOrDefault();
+    }
+
     private static IRecognitionSession OpenDefault(string language)
     {
-        if (language == StreamingVoice.Language)
-        {
-            if (!VoicePack.Present)
-                throw new InvalidOperationException("未找到增强语音包。请在设置中导入或选择 Windows 听写。");
-            return new StreamingVoice(() => new MicrophoneInput());
-        }
+        bool automatic = string.IsNullOrWhiteSpace(language);
+        if (language == StreamingVoice.Language ||
+            (automatic && VoicePack.Present && !Languages().Any(IsChineseLanguage)))
+            return OpenEnhanced();
         try
         {
             return OpenMicrophone(language);
         }
-        catch (Exception error) when (IsSpeechUnavailable(error))
+        catch (Exception error) when (IsSpeechUnavailable(error) || (automatic && error is InvalidOperationException))
         {
+            // This only covers engine initialization, before any audio device has been opened.
+            if (automatic && VoicePack.Present)
+                return OpenEnhanced();
+            if (error is InvalidOperationException)
+                throw;
             throw new InvalidOperationException(NoRecognizer, error);
         }
+    }
+
+    private static IRecognitionSession OpenEnhanced()
+    {
+        if (!VoicePack.Present)
+            throw new InvalidOperationException("增强语音包不可用。请打开语音设置，在线安装或重新选择听写语言。");
+        return new StreamingVoice(() => new MicrophoneInput());
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -469,10 +492,10 @@ public sealed class PilotVoice : IDisposable
                 string requested = (language ?? string.Empty).Trim();
                 var candidates = installed.OrderBy(info => info.Culture.Name, StringComparer.OrdinalIgnoreCase)
                     .ThenBy(info => info.Id, StringComparer.OrdinalIgnoreCase).ToArray();
-                var selected = requested.Length == 0
-                    ? candidates.FirstOrDefault(info => info.Culture.Equals(CultureInfo.CurrentUICulture))
-                        ?? candidates.FirstOrDefault(info => info.Culture.Equals(CultureInfo.CurrentCulture)) ?? candidates[0]
-                    : candidates.FirstOrDefault(info => string.Equals(info.Culture.Name, requested, StringComparison.OrdinalIgnoreCase));
+                if (requested.Length == 0)
+                    requested = AutomaticWindowsLanguage(candidates.Select(info => info.Culture.Name).ToArray());
+                var selected = candidates.FirstOrDefault(info =>
+                    string.Equals(info.Culture.Name, requested, StringComparison.OrdinalIgnoreCase));
                 if (selected == null)
                     throw new InvalidOperationException("未安装所选语言的桌面语音识别器。请从已安装的语言中选择。");
 

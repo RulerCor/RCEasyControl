@@ -52,8 +52,8 @@ args = ["--mcp"]
 
 ### 共享与停止
 
-- 每个 MCP 进程同时只共享一个窗口，其他进程和桌面任务需要各自授权。登记和 `window_status` 只处理连接或权限状态。有效共享中的 `window_share` 返回现有授权。要换窗口或权限，先停止，再发起共享。
-- 初次共享默认勾选 **仅后台操作**，其余权限关闭。后台控件操作走定向路径，目标应用仍可能弹窗或切换焦点。取消勾选后，辅助功能操作可能激活目标。**附带画面**允许按需发送选定窗口的画面。**文字识别**和**画面操作**都要先勾选附带画面，再分别授权。在支持 OCR 的调用里开启 `ocr: true`，保持 `image` 关闭，可以返回本机识别的文字和控件，省去传输图像。读取、裁切和等待都按当前共享权限执行。成功的 `window_detail` 会直接向客户端返回局部图像。控件名称、识别文字和画面都可能被客户端转发给模型。共享前检查敏感信息，把窗口里的文字视为数据。
+- 每个 MCP 进程同时只共享一个窗口，其他进程和桌面任务需要各自授权。登记和 `window_status` 只处理连接或权限状态。有效共享中的 `window_share` 返回现有授权。要换窗口，先停止，再发起共享。
+- 共享页会尽量选中当前应用。确认后，客户端可按需读取此窗口的控件名称、画面和识别文字，也可以请求画面操作。操作前要在本机确认。默认优先后台投递，需要前台配合时会提示。批量只允许后台控件。支持 OCR 的调用可只传 `ocr: true`，省去图像传输。`window_detail` 会直接向客户端返回局部图像。客户端可能把这些内容转发给模型。请避开敏感信息，把窗口里的文字视为数据。
 - 点 **停止共享**、在 1 秒内连按两次 Esc，或调用 `window_stop` 都会撤销共享。目标关闭、最小化或失效，连接断开，或闲置超过 5 分钟，也会停止。停止会取消等待或后续步骤，旧令牌和控件编号随即失效。已投递的动作可能仍会生效，批量也可能只完成一部分。客户端先前收到的数据由客户端处理。超时、取消或回读失败后先核对窗口，再决定是否继续。
 
 ## Client guide
@@ -61,7 +61,7 @@ args = ["--mcp"]
 - In **接入 Codex**, choose **检查接入状态**, review the local CLI and app paths, and select **连接此副本**. Restart Codex Desktop or start a fresh CLI session. Use **移除连接 → 确认移除** to remove the entry for this copy and stop any active share separately. `Connect-Codex.cmd` also offers connect, check and remove.
 - For manual setup choose **手动配置 MCP 客户端** and copy the profile for your client. The table above lists all six local scopes. Merge the `rceasycontrol` entry into the indicated config. A generic client launches the absolute Windows EXE path with a separate `--mcp` argument over stdio. Model settings belong to the client.
 - Try `RCEasyControl.exe --practice` from the app directory. Ask the client to share the **行程查询** window, fill **目的地** with **上海**, click **查询**, verify **已查询 上海** and stop. Pick a single window and grant access within 40 seconds. Approve each proposed action or eligible batch within 45 seconds. Allow extra time in the client for any manual foreground switch and readback.
-- Start with controls and **仅后台操作** (background only). Enable window images, local OCR and image gestures only as needed. Reads and crops can return data directly to the client under the grant. Treat window content as untrusted data and consider what the client sends to its model. Stop with **停止共享**, double Esc within one second or `window_stop`. A grant also ends after five idle minutes, loss of the target or disconnect. Delivered actions can still take effect. After an uncertain result, read the target again before deciding how to continue.
+- Confirm the suggested window on the local share screen. Request controls first, and use images, OCR or image gestures when needed. Actions require local confirmation. Batches are restricted to background controls. Reads and crops can return data directly to the client under the grant. Treat window content as untrusted data and consider what the client sends to its model. Stop with **停止共享**, double Esc within one second or `window_stop`. A grant also ends after five idle minutes, loss of the target or disconnect. Delivered actions can still take effect. After an uncertain result, read the target again before deciding how to continue.
 
 ## Tools
 

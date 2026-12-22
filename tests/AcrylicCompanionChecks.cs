@@ -84,7 +84,7 @@ static class AcrylicCompanionChecks
             var mic = Field<Button>(panel, "talkMic");
             var send = Field<Button>(panel, "talkAct");
             var tools = Field<Expander>(panel, "talkTools");
-            var arc = Field<DesktopGlass.Arc>(panel, "talkArc");
+            var more = Field<Button>(panel, "talkMore");
             var reply = Field<TextBox>(panel, "reply");
             var receipt = Field<Border>(panel, "talkVoiceSurface");
             var originalState = panel.Get<TextBlock>("State").Text;
@@ -115,7 +115,9 @@ static class AcrylicCompanionChecks
             var tint = (Border)mic.Template.FindName("Tint", mic);
             mic.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
             Check(!tint.HasAnimatedProperties, "减动时悬停不得触发渐隐。");
-            Check(!arc.HasAnimatedProperties && arc.Visibility == Visibility.Visible, "减动应保留静态玻璃弧光。");
+            SaveVisual(shell, proof, "f9-acrylic-wpf-200");
+            Check(win.ActualHeight <= 155 && !tools.IsExpanded,
+                $"空闲 F9 应只占一行标题、一行输入和一行操作。实测 {win.ActualHeight} DIP，状态为「{originalState}」。");
             CheckBounds(editor, win);
             CheckBounds(send, win);
             Check(ClientHit(hwnd, editor.PointToScreen(new Point(24, 20))), "编辑区必须保留客户区命中。");
@@ -136,19 +138,19 @@ static class AcrylicCompanionChecks
             prefs.LocalSpeechOnly = true;
             Call(panel, "RefreshCompanion");
 
-            SaveVisual(shell, proof, "f9-acrylic-wpf-200");
             TryPrintOwnWindow(hwnd, proof);
             var start = Position(send, shell);
-            editor.Text = "查看明天的日程，保留这条草稿。";
+            editor.Text = "查看明天日程，保留草稿。";
             editor.Select(2, 4);
             FocusManager.SetFocusedElement(win, editor);
             Drain();
-            Check(Position(send, shell) == start && send.IsEnabled, "输入草稿后执行键不应跳位。");
-            Check(ReferenceEquals(send.Background, FloatingGlass.Blue) && ReferenceEquals(mic.Background, FloatingGlass.Rail),
+            SaveVisual(shell, proof, "f9-edit-wpf-200");
+            Check(Position(send, shell) == start && send.IsEnabled,
+                $"单行草稿后执行键应保持位置。开始 {start}，现在 {Position(send, shell)}。");
+            Check(ReferenceEquals(send.Background, FloatingGlass.Blue) && ReferenceEquals(mic.Background, Brushes.Transparent),
                 "编辑态应让执行键接替说话成为蓝色主操作。");
             Check(ReferenceEquals(System.Windows.Documents.TextElement.GetForeground(sendLabel), Brushes.White),
                 "执行键启用后应恢复白色文字。");
-            SaveVisual(shell, proof, "f9-edit-wpf-200");
             var choice = Field<SpeechChoice>(panel, "talkChoice");
             choice.Show("查看明天的日程", "请核对听写内容。", () => true, _ => System.Threading.Tasks.Task.CompletedTask);
             Drain();
@@ -163,7 +165,7 @@ static class AcrylicCompanionChecks
             Drain();
             var replyFace = (Border)reply.Template.FindName("Field", reply);
             Check(reply.IsVisible && receipt.IsVisible && ReferenceEquals(replyFace.Background, win.Resources["TalkCard"]) &&
-                ReferenceEquals(receipt.Background, FloatingGlass.Navy), "展开的工具区、回复和回执均需使用深色浮层。");
+                ReferenceEquals(receipt.Background, Brushes.Transparent), "进度回执应复用外层玻璃，回复编辑面维持实底。");
             Check(Contrast(BrushColor(reply.Foreground), BrushColor(replyFace.Background)) >= 4.5,
                 "只读回复与卡片对比度不足。");
             SaveVisual(shell, proof, "f9-tools-reply-wpf-200");
@@ -188,7 +190,7 @@ static class AcrylicCompanionChecks
             WinHighContrast(() =>
             {
                 Check(Dwm(hwnd, 38) == 1 && ReferenceEquals(shell.Background, SystemColors.WindowBrush) &&
-                    arc.Visibility == Visibility.Collapsed && Affinity(hwnd) == 0x11, "高对比度应使用系统底色及保留保护。");
+                    ReferenceEquals(shell.BorderBrush, SystemColors.WindowTextBrush) && Affinity(hwnd) == 0x11, "高对比度应使用系统底色及保留保护。");
                 Check(ReferenceEquals(editor.Background, SystemColors.WindowBrush) &&
                     ReferenceEquals(editor.Foreground, SystemColors.WindowTextBrush) &&
                     ReferenceEquals(editor.SelectionBrush, SystemColors.HighlightBrush) &&
@@ -196,7 +198,7 @@ static class AcrylicCompanionChecks
                     "高对比度的编辑面、正文和选择必须使用系统色。");
                 SaveVisual(shell, proof, "f9-high-contrast-wpf-200");
             });
-            Check(Dwm(hwnd, 38) == 3 && arc.Visibility == Visibility.Visible, "退出高对比度应恢复 Acrylic 和静态弧光。");
+            Check(Dwm(hwnd, 38) == 3 && ReferenceEquals(shell.BorderBrush, FloatingGlass.Rim), "退出高对比度应恢复 Acrylic 和边光。");
             CheckPalette(win, shell, editor, true);
 
             win.Width = 286;
@@ -204,7 +206,6 @@ static class AcrylicCompanionChecks
             tools.IsExpanded = true;
             if (SystemParameters.ClientAreaAnimation)
             {
-                Check(arc.HasAnimatedProperties, "启用系统动效时，工具展开应保留原有短过渡。");
                 mic.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
                 Check(tint.HasAnimatedProperties, "允许动效时，悬停离开应只渐隐按钮的底色。");
                 mic.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
@@ -212,14 +213,14 @@ static class AcrylicCompanionChecks
             }
             prefs.ReduceMotion = true;
             Call(panel, "RefreshCompanion");
-            Check(!arc.HasAnimatedProperties, "运行中启用减动应立即停止已有的弧光过渡。");
+            Check(!tint.HasAnimatedProperties, "减弱动效时工具栏切换保持即时。");
             tools.IsExpanded = false;
             tools.IsExpanded = true;
             tools.IsExpanded = false;
             Drain();
             CheckBounds(editor, win);
             CheckBounds(send, win);
-            Check(!arc.HasAnimatedProperties && Dwm(hwnd, 38) == 3, "窄窗快速反向不得恢复动画或撤掉材质。");
+            Check(Dwm(hwnd, 38) == 3 && AutomationProperties.GetName(more) == "展开工具", "窄窗收起工具后应保持材质与按钮名称。");
             SaveVisual(shell, proof, "f9-acrylic-narrow-wpf-200");
             Check(KeyAt(win, Key.F9) && !win.IsVisible, "F9 应立即收起。");
             Check(KeyAt(panel.W, Key.F9) && win.IsVisible && editor.Text.Contains("草稿") &&
@@ -229,15 +230,60 @@ static class AcrylicCompanionChecks
             panel.CompanionGlassPolicyForTest = null;
             Check(KeyAt(panel.W, Key.F9), "旧 practiceOnly 浮窗应继续可用。");
             var legacy = Field<Window>(panel, "companion");
-            Check(legacy.AllowsTransparency && ((Border)legacy.Content).CornerRadius.TopLeft == 25 &&
-                WindowChrome.GetWindowChrome(legacy) == null, "旧 practiceOnly 应保留逐像素窗口和 25 DIP 外角。");
+            Check(legacy.AllowsTransparency && ((Border)legacy.Content).CornerRadius.TopLeft == 20 &&
+                WindowChrome.GetWindowChrome(legacy) == null, "旧 practiceOnly 应保留逐像素窗口和圆角。");
             CheckPalette(legacy, (Border)legacy.Content, Field<TextBox>(panel, "phrase"), false);
+            OtherFloats(panel.W, proof);
             SaveVisual((Border)legacy.Content, proof, "f9-legacy-wpf-200");
         }
         finally { panel.W.Close(); }
     }
 
     static Color BrushColor(Brush brush) => ((SolidColorBrush)brush).Color;
+
+    static void OtherFloats(Window owner, string proof)
+    {
+        bool allow = true;
+        using var bar = new ResidentBar(owner, () => { }, () => { }, () => { }, _ => true,
+            interrupt: () => { }, glassPolicyForTest: () => allow);
+        using var popup = new ReplyBubble(owner, () => { }, () => { }, () => { }, () => allow);
+        bar.Show("练习窗口", true);
+        bar.AudioRoute("本机转写", false);
+        bar.Update("正在听", "", false, false, false);
+        popup.Present("日程已找到", "上午 9:30 设计评审。下午 2:00 项目例会。", false, true, true);
+        Drain();
+        var resident = Field<Window>(bar, "window");
+        var replyWindow = Field<Window>(popup, "window");
+        var windows = new[] { resident, replyWindow };
+        foreach (var window in windows)
+        {
+            IntPtr handle = new WindowInteropHelper(window).Handle;
+            Check(window.IsVisible && window.Topmost && !window.IsActive && !window.AllowsTransparency &&
+                Dwm(handle, 38) == 3 && Affinity(handle) == 0x11 &&
+                HwndSource.FromHwnd(handle).CompositionTarget.BackgroundColor.A == 0 &&
+                ReferenceEquals(((Border)window.Content).Background, FloatingGlass.AcrylicTint),
+                "常驻浮条和回信需在非激活窗口上请求系统 Acrylic 与捕获保护。");
+        }
+        Check(resident.ActualHeight <= 58 && !Field<TextBlock>(bar, "statusText").IsVisible,
+            "语音空闲时仅显示一行音频去向和操作。");
+        SaveVisual((Border)resident.Content, proof, "resident-listening-wpf-200");
+        SaveVisual((Border)replyWindow.Content, proof, "reply-wpf-200");
+        bar.AudioRoute("音频 → OpenAI", true);
+        bar.Update("正在核对结果", "已读取练习窗口。", false, true, false);
+        Drain();
+        Check(Field<TextBlock>(bar, "statusText").IsVisible, "活动状态和实时音频去向必须可以同时读到。");
+        SaveVisual((Border)resident.Content, proof, "resident-working-wpf-200");
+
+        allow = false;
+        foreach (var window in windows)
+        {
+            IntPtr handle = new WindowInteropHelper(window).Handle;
+            Recheck(handle);
+            Check(Dwm(handle, 38) == 1 && ReferenceEquals(((Border)window.Content).Background, FloatingGlass.Navy) &&
+                Affinity(handle) == 0x11, "浮条和回信的系统材质退回必须保持捕获保护。");
+        }
+        Console.WriteLine("PASS 常驻与回信 Acrylic、非激活、音频去向和实底回退");
+    }
 
     static double Contrast(Color foreground, Color background)
     {
@@ -254,11 +300,12 @@ static class AcrylicCompanionChecks
     {
         Check(ReferenceEquals(shell.BorderBrush, FloatingGlass.Rim) && ReferenceEquals(win.Foreground, FloatingGlass.BrightInk),
             "F9 应与常驻条共用青光描边和正文色。");
-        var background = (LinearGradientBrush)shell.Background;
+        var stops = acrylic ? ((LinearGradientBrush)shell.Background).GradientStops :
+            new GradientStopCollection { new GradientStop(BrushColor(shell.Background), 0) };
         var ink = BrushColor(win.Foreground);
         var secondary = BrushColor((Brush)win.Resources["Secondary"]);
         double lowest = double.MaxValue;
-        foreach (var stop in background.GradientStops)
+        foreach (var stop in stops)
         {
             Color color = stop.Color;
             Check(color.R < color.B && color.B < 90 && (acrylic ? color.A < 255 : color.A == 255),
@@ -324,7 +371,7 @@ static class AcrylicCompanionChecks
     }
 
     static Point Position(FrameworkElement element, Visual ancestor) => element.TransformToAncestor(ancestor).Transform(new Point());
-    static T Field<T>(PanelUI panel, string name) => (T)typeof(PanelUI).GetField(name, PrivateInstance).GetValue(panel);
+    static T Field<T>(object owner, string name) => (T)owner.GetType().GetField(name, PrivateInstance).GetValue(owner);
     static void Call(PanelUI panel, string name) => typeof(PanelUI).GetMethod(name, PrivateInstance).Invoke(panel, null);
     static void Drain() => Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
     static bool ClientHit(IntPtr hwnd, Point p) => SendMessage(hwnd, NcHitTest, IntPtr.Zero,

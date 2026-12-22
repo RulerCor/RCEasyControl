@@ -20,8 +20,8 @@ internal sealed class ResidentBar : IDisposable
     const int ExtendedStyle = -20, NoActivate = 0x08000000, ToolWindow = 0x80, AppWindow = 0x40000;
     const uint MoveOnly = 0x0015; // SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOSIZE
     const string NoTarget = "当前应用";
-    const double GripFace = 44;
-    const double GripWidth = 52;
+    const double GripFace = 34;
+    const double GripWidth = 40;
     enum Fold { Closed, Input, Detail }
 
     readonly Window owner, window;
@@ -32,6 +32,7 @@ internal sealed class ResidentBar : IDisposable
     readonly Func<string, bool> submit;
     readonly Border statusDot;
     readonly Border gripWave, shell;
+    readonly FloatingGlassSurface material;
     readonly Border controlRail;
     readonly WrapPanel headerControls;
     readonly StackPanel expanded, identity;
@@ -74,7 +75,7 @@ internal sealed class ResidentBar : IDisposable
     bool HasAudioRoute => audioCaption.Length != 0;
     bool CapturingAudio => !muteState && !audioPaused && !audioCaption.StartsWith("连接中", StringComparison.Ordinal);
 
-    internal ResidentBar(Window owner, Action mute, Action stop, Action reveal, Func<string, bool> submit, bool taskOnly = false, int slot = 0, Action interrupt = null)
+    internal ResidentBar(Window owner, Action mute, Action stop, Action reveal, Func<string, bool> submit, bool taskOnly = false, int slot = 0, Action interrupt = null, Func<bool> glassPolicyForTest = null)
     {
         this.taskOnly = taskOnly;
         this.interrupt = interrupt;
@@ -93,7 +94,7 @@ internal sealed class ResidentBar : IDisposable
             Title = "RCEasyControl 常驻协作", Style = null,
             WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
             Topmost = true, ShowActivated = false, ShowInTaskbar = false,
-            AllowsTransparency = true, Background = Brushes.Transparent,
+            Background = Brushes.Transparent,
             WindowStartupLocation = WindowStartupLocation.Manual, SizeToContent = SizeToContent.Height,
             Width = 328, UseLayoutRounding = true,
             FontFamily = FloatingGlass.Typeface,
@@ -109,14 +110,21 @@ internal sealed class ResidentBar : IDisposable
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         });
-        surface.Children.Add(FloatingGlass.CreateBevel());
-        shell = new Border { Child = surface, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(25) };
-        Use(shell, Border.BackgroundProperty, "ResidentPlate");
-        Use(shell, Border.BorderBrushProperty, "ResidentLine");
+        shell = new Border { Child = surface, BorderThickness = new Thickness(1) };
         window.Content = shell;
+        window.SourceInitialized += (sender, args) =>
+        {
+            var handle = new WindowInteropHelper(window).Handle;
+            source = HwndSource.FromHwnd(handle);
+            if (source == null) throw new InvalidOperationException("无法取得常驻协作窗口句柄。");
+            source.AddHook(WindowMessage);
+            SetPassive(true);
+            RefreshProtection(true);
+        };
+        material = new FloatingGlassSurface(window, shell, testPolicy: glassPolicyForTest);
         KeyboardNavigation.SetTabNavigation(shell, KeyboardNavigationMode.Cycle);
 
-        var overview = new Grid { Margin = new Thickness(8, 6, 8, 6) };
+        var overview = new Grid { Margin = new Thickness(8, 3, 8, 3) };
         overview.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         overview.ColumnDefinitions.Add(new ColumnDefinition());
         overview.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -125,7 +133,7 @@ internal sealed class ResidentBar : IDisposable
         overview.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         contents.Children.Add(overview);
 
-        wave = new Wave { Width = 34, Height = 30, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        wave = new Wave { Width = 28, Height = 28, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         Use(wave, Wave.StrokeProperty, "ResidentWave");
         Use(wave, Wave.GlowProperty, "ResidentGlow");
         gripWave = new Border
@@ -133,11 +141,11 @@ internal sealed class ResidentBar : IDisposable
             Width = GripFace, MinHeight = GripFace, Margin = new Thickness(0, 0, GripWidth - GripFace, 0), CornerRadius = new CornerRadius(18),
             Child = taskOnly ? ActionGlyph() : wave, VerticalAlignment = VerticalAlignment.Center
         };
-        Use(gripWave, Border.BackgroundProperty, "ResidentLens");
+        gripWave.Background = Brushes.Transparent;
         InstallDrag(gripWave);
         overview.Children.Add(gripWave);
 
-        audioText = Text(16, true);
+        audioText = Text(15, true);
         audioText.Margin = new Thickness(0, 3, 8, 3);
         audioText.VerticalAlignment = VerticalAlignment.Center;
         audioText.Background = Brushes.Transparent;
@@ -186,7 +194,7 @@ internal sealed class ResidentBar : IDisposable
 
         headerControls = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         controlRail = new Border { Child = headerControls, CornerRadius = new CornerRadius(20), VerticalAlignment = VerticalAlignment.Center };
-        Use(controlRail, Border.BackgroundProperty, "ResidentControl");
+        controlRail.Background = Brushes.Transparent;
         Grid.SetColumn(controlRail, 2);
         overview.Children.Add(controlRail);
         muteButton = Button("ResidentMute", "静音", () => mute(), icon: MicIcon, inRail: true);
@@ -455,17 +463,9 @@ internal sealed class ResidentBar : IDisposable
         try
         {
             this.reduceMotion = reduceMotion;
-            if (source == null)
-            {
-                var handle = new WindowInteropHelper(window).EnsureHandle();
-                if (handle == IntPtr.Zero) throw new InvalidOperationException("无法创建常驻协作窗口。");
-                source = HwndSource.FromHwnd(handle);
-                if (source == null) throw new InvalidOperationException("无法取得常驻协作窗口句柄。");
-                source.AddHook(WindowMessage);
-                SetPassive(true);
-            }
-
-            RefreshProtection(true);
+            if (source == null && new WindowInteropHelper(window).EnsureHandle() == IntPtr.Zero)
+                throw new InvalidOperationException("无法创建常驻协作窗口。");
+            RefreshProtection(false);
             ApplyTarget(targetName);
             Place();
             window.Show();
@@ -664,6 +664,10 @@ internal sealed class ResidentBar : IDisposable
         Use(statusDot, Border.BackgroundProperty, awaitingReview ? "ResidentReviewDot" :
             working ? "ResidentWorkDot" : muteState ? "ResidentInk" : "ResidentListenDot");
         protectionNotice.Visibility = source != null && !protectedContent ? Visibility.Visible : Visibility.Collapsed;
+        bool showAction = !HasAudioRoute || working || awaitingReview ||
+            state.Length != 0 && state != "等待指令" && state != "等待输入" && state != "正在听" && state != "已静音";
+        stateLine.Visibility = showAction ? Visibility.Visible : Visibility.Collapsed;
+        identity.Visibility = showAction || protectionNotice.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         RefreshScope();
         var detail = protectedContent ? detailText.Text : "";
         previewText.Text = detail.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\n', ' ');
@@ -937,10 +941,23 @@ internal sealed class ResidentBar : IDisposable
         statusText.TextWrapping = TextWrapping.Wrap;
         statusText.TextTrimming = TextTrimming.None;
 
+        bool audioOnly = routed && identity.Visibility == Visibility.Collapsed;
         double minimum = taskOnly ? 214 : 302 + (stopButton.Visibility == Visibility.Visible ? 42 : 0);
         if (awaitingReview) minimum += 12;
-        bool shortRow = width < (routed ? 390 : minimum);
         double gap = width < 246 ? 0 : 1;
+        double routeMinimum = 390;
+        if (audioOnly)
+        {
+            var caption = new FormattedText(audioText.Text, audioText.Language.GetSpecificCulture(),
+                audioText.FlowDirection, new Typeface(window.FontFamily, audioText.FontStyle, audioText.FontWeight,
+                    audioText.FontStretch), audioText.FontSize, Brushes.White, VisualTreeHelper.GetDpi(audioText).PixelsPerDip);
+            int visibleControls = 0;
+            foreach (Button button in headerControls.Children)
+                if (button.Visibility == Visibility.Visible) visibleControls++;
+            routeMinimum = 26 + GripWidth + caption.WidthIncludingTrailingWhitespace + visibleControls * (44 + 2 * gap);
+        }
+        bool shortRow = width < (routed ? routeMinimum : minimum);
+        Grid.SetColumnSpan(audioText, audioOnly && !shortRow ? 1 : 2);
         foreach (Button button in headerControls.Children)
         {
             button.Margin = new Thickness(gap, 0, gap, 0);
@@ -948,7 +965,7 @@ internal sealed class ResidentBar : IDisposable
             button.MinHeight = 44;
         }
         Grid.SetColumnSpan(identity, routed ? (shortRow ? 3 : 2) : 1);
-        int actionRow = routed ? 1 : 0;
+        int actionRow = routed && !audioOnly ? 1 : 0;
         Grid.SetRow(controlRail, shortRow ? actionRow + 1 : actionRow);
         Grid.SetColumn(controlRail, shortRow ? 0 : 2);
         Grid.SetColumnSpan(controlRail, shortRow ? 3 : 1);
@@ -1055,23 +1072,19 @@ internal sealed class ResidentBar : IDisposable
         var resources = window.Resources;
         var text = SystemColors.WindowTextBrush;
         var background = SystemColors.WindowBrush;
-        shell.CornerRadius = new CornerRadius(highContrast ? 0 : 25);
-        resources["ResidentPlate"] = highContrast ? background : FloatingGlass.Navy;
+        material.Refresh(highContrast);
         resources["ResidentInk"] = highContrast ? text : FloatingGlass.BrightInk;
         resources["ResidentStatusInk"] = highContrast ? text : FloatingGlass.SecondaryInk;
-        resources["ResidentLine"] = highContrast ? text : FloatingGlass.Rim;
         resources["ResidentDivider"] = highContrast ? text : FloatingGlass.Solid(0x49668A);
-        resources["FloatingBevel"] = highContrast ? Brushes.Transparent : FloatingGlass.Bevel;
-        resources["ResidentWave"] = highContrast ? text : FloatingGlass.Solid(0xCFF5FF);
+        resources["ResidentWave"] = highContrast ? text : FloatingGlass.Solid(0xB8F7E6);
         resources["ResidentRemoteAudio"] = highContrast ? text : FloatingGlass.Solid(0xBEE9FF);
         resources["ResidentGlow"] = highContrast ? Brushes.Transparent : FloatingGlass.LensGlow;
-        resources["ResidentLens"] = highContrast ? Brushes.Transparent : FloatingGlass.Lens;
         resources["ResidentControl"] = highContrast ? background : FloatingGlass.Rail;
-        resources["ResidentPaper"] = highContrast ? background : FloatingGlass.Porcelain;
-        resources["ResidentPaperRim"] = highContrast ? text : FloatingGlass.PorcelainRim;
-        resources["ResidentPaperInk"] = highContrast ? text : FloatingGlass.Ink;
-        resources["ResidentPaperFocus"] = highContrast ? SystemColors.HighlightBrush : FloatingGlass.Blue;
-        resources["ResidentField"] = highContrast ? background : Brushes.White;
+        resources["ResidentPaper"] = Brushes.Transparent;
+        resources["ResidentPaperRim"] = highContrast ? text : FloatingGlass.Divider;
+        resources["ResidentPaperInk"] = highContrast ? text : FloatingGlass.BrightInk;
+        resources["ResidentPaperFocus"] = highContrast ? SystemColors.HighlightBrush : FloatingGlass.SecondaryInk;
+        resources["ResidentField"] = highContrast ? background : FloatingGlass.Field;
         resources["ResidentFieldOutline"] = highContrast ? text : FloatingGlass.Solid(0x8298B7);
         resources["ResidentInnerRadius"] = new CornerRadius(highContrast ? 0 : 16);
         resources["ResidentButtonRadius"] = new CornerRadius(highContrast ? 0 : 22);
@@ -1225,67 +1238,25 @@ internal sealed class ResidentBar : IDisposable
 internal static class FloatingGlass
 {
     internal static readonly FontFamily Typeface = new FontFamily("Microsoft YaHei UI, Segoe UI");
-    internal static readonly SolidColorBrush Ink = Solid(0x10223D);
     internal static readonly SolidColorBrush BrightInk = Solid(0xF3FAFF);
     internal static readonly SolidColorBrush SecondaryInk = Solid(0xD6E8FF);
     internal static readonly SolidColorBrush Blue = Solid(0x0064DB);
     internal static readonly SolidColorBrush Rail = Solid(0x192B48);
 
-    internal static readonly Brush Navy = Gradient(new Point(.09, 0), new Point(.72, 1),
-        Stop(0, 0xFA233B5E), Stop(.16, 0xF8203452), Stop(.45, 0xF8101D33),
-        Stop(.82, 0xFA101D33), Stop(1, 0xFC151F39));
-    internal static readonly Brush Rim = Gradient(new Point(.11, 0), new Point(.75, 1),
-        Stop(0, 0xFFE2F8FF), Stop(.18, 0xFF90C6F2), Stop(.45, 0xBD4D6A99),
-        Stop(.75, 0xAF4C67A4), Stop(1, 0xFFA4A9FF));
-    internal static readonly Brush Bevel = Gradient(new Point(.12, 0), new Point(.82, 1),
-        Stop(0, 0x70BDEBFF), Stop(.2, 0x2984C1FF), Stop(.49, 0x00361E72),
-        Stop(.81, 0x13356AA6), Stop(1, 0x477979E4));
-    internal static readonly Brush Porcelain = Gradient(new Point(.13, 0), new Point(.78, 1),
-        Stop(0, 0xFFFFFFFF), Stop(.67, 0xFFF4FAFF), Stop(1, 0xFFDFEEFF));
-    internal static readonly Brush PorcelainRim = Gradient(new Point(.15, 0), new Point(.76, 1),
-        Stop(0, 0xFFFFFFFF), Stop(.52, 0xFFD7F3FF), Stop(1, 0xFFA2C7F5));
+    internal static readonly Brush Navy = Solid(0x242F3B);
+    internal static readonly Brush AcrylicTint = Gradient(new Point(.18, 0), new Point(.75, 1),
+        Stop(0, 0xAB0F1A29), Stop(.37, 0xB40D1723), Stop(.74, 0xB9101824), Stop(1, 0xAB121B2A));
+    internal static readonly Brush Rim = Gradient(new Point(.10, 0), new Point(.85, 1),
+        Stop(0, 0xD9F1FAFF), Stop(.28, 0x718EB6D0), Stop(.61, 0x405F748B), Stop(1, 0xA1BDDFFF));
+    internal static readonly Brush Field = Solid(0x1B2531);
+    internal static readonly Brush Divider = Alpha(0x38CCE4FB);
     internal static readonly Brush LensGlow = Frozen(new RadialGradientBrush(
-        Color.FromArgb(104, 41, 190, 255), Color.FromArgb(0, 41, 190, 255)));
-    internal static readonly Brush Lens = CreateLens();
-
-    internal static Border CreateBevel()
-    {
-        var border = new Border
-        {
-            Margin = new Thickness(1), BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(23), IsHitTestVisible = false
-        };
-        border.SetResourceReference(Border.BorderBrushProperty, "FloatingBevel");
-        return border;
-    }
-
-    static Brush CreateLens()
-    {
-        // A curved face, its back edge and two partial specular curves share one light direction.
-        // The artwork is a retained drawing; the audio glyph is rendered independently.
-        var drawing = new DrawingGroup();
-        using (var dc = drawing.Open())
-        {
-            dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, 44, 44));
-            dc.DrawEllipse(Gradient(new Point(0, 0), new Point(.8, 1),
-                Stop(0, 0xFF263C60), Stop(1, 0xFF0B1529)), null, new Point(22, 22), 19.6, 19.6);
-            dc.DrawGeometry(Gradient(new Point(.13, 0), new Point(.87, .90),
-                Stop(0, 0xFFE9FFFF), Stop(.12, 0xFFA5E8FF), Stop(.28, 0xFF256DD7),
-                Stop(.49, 0xFF233F8E), Stop(.71, 0xFF75DDFF), Stop(.81, 0xFFD4F9FF),
-                Stop(.91, 0xFF7C8CFC), Stop(1, 0xFF283B77)), null,
-                Geometry.Parse("M 36,9 C 26,0 9,3 4.8,16 C 0.6,27 7.8,40 20,41 C 28.9,42.1 36,36.2 38.4,29.1 C 32.5,35.7 25.9,38.6 18.8,36.2 C 9.4,33 6.3,23.9 9.3,16 C 13.7,5.4 26.5,4.4 36,9 Z"));
-            dc.DrawGeometry(null, new Pen(Solid(0xEDFBFF), .7),
-                Geometry.Parse("M 32.6,7 C 21.5,1.9 10.1,6.5 6.4,15.5"));
-            dc.DrawGeometry(null, new Pen(Solid(0x80D2FF), .65),
-                Geometry.Parse("M 8.5,30.5 C 14.6,40.8 27.2,42 34.4,34.7"));
-            dc.DrawGeometry(null, new Pen(Solid(0x526ED8), .75),
-                Geometry.Parse("M 39.6,13.6 C 42,18.3 42.2,24.2 40.2,28.9"));
-        }
-        return Frozen(new DrawingBrush(drawing));
-    }
-
+        Color.FromArgb(60, 75, 210, 184), Color.FromArgb(0, 75, 210, 184)));
     internal static SolidColorBrush Solid(int rgb) => Frozen(new SolidColorBrush(
         Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb)));
+
+    internal static SolidColorBrush Alpha(uint argb) => Frozen(new SolidColorBrush(
+        Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb)));
 
     static GradientStop Stop(double offset, uint argb) => new GradientStop(
         Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb), offset);

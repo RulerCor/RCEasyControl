@@ -51,11 +51,12 @@ internal sealed class ReplyBubble : IDisposable
     (int Heading, int Text, int Length, bool FollowUp) finalStamp;
     bool paletteReady;
     bool disposed, hasEpisode, working, needsReply, dismissWorking, dismissFinal;
+    readonly FloatingGlassSurface material;
     bool expanded, overflowing, reduceMotion, highContrast, captureProtected, copied;
     SolidColorBrush ink, secondary, signal, success, muted, line, primaryText;
     ControlTemplate primaryTemplate, secondaryTemplate, closeTemplate;
 
-    internal ReplyBubble(Window owner, Action followUp, Action reveal, Action stop)
+    internal ReplyBubble(Window owner, Action followUp, Action reveal, Action stop, Func<bool> glassPolicyForTest = null)
     {
         this.owner = owner ?? throw new ArgumentNullException(nameof(owner));
         owner.Dispatcher.VerifyAccess();
@@ -65,11 +66,11 @@ internal sealed class ReplyBubble : IDisposable
 
         title = new TextBlock
         {
-            FontSize = 20,
+            FontSize = 17,
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            LineHeight = 27,
+            LineHeight = 24,
             LineStackingStrategy = LineStackingStrategy.MaxHeight,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -80,8 +81,8 @@ internal sealed class ReplyBubble : IDisposable
         mark.RenderTransform = markArrival;
         lens = new Border
         {
-            Child = mark, Width = 42, Height = 42, CornerRadius = new CornerRadius(21),
-            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0)
+            Child = mark, Width = 22, Height = 40,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0)
         };
 
         close = ButtonFor("关闭回信", "Close", 100, Hide);
@@ -92,7 +93,7 @@ internal sealed class ReplyBubble : IDisposable
         close.VerticalAlignment = VerticalAlignment.Top;
         close.Padding = new Thickness(0);
         close.ToolTip = "关闭回信（Esc）";
-        header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        header = new DockPanel { Margin = new Thickness(0, 0, 0, 1) };
         DockPanel.SetDock(lens, Dock.Left);
         DockPanel.SetDock(close, Dock.Right);
         header.Children.Add(lens);
@@ -109,7 +110,7 @@ internal sealed class ReplyBubble : IDisposable
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
             FontSize = 16,
-            Padding = new Thickness(12, 10, 12, 10),
+            Padding = new Thickness(3, 4, 3, 4),
             Background = Brushes.Transparent,
             VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -148,14 +149,14 @@ internal sealed class ReplyBubble : IDisposable
         expand = ButtonFor("展开", "Expand", 5, ToggleExpanded);
         AutomationProperties.SetName(expand, "展开回复");
         expand.Visibility = Visibility.Collapsed;
-        actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        actions = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
         foreach (var button in new[] { reply, view, stopButton, copy, expand })
         {
             button.Margin = new Thickness(0, 0, 4, 0);
             actions.Children.Add(button);
         }
 
-        var layout = new Grid { Margin = new Thickness(13, 9, 10, 10) };
+        var layout = new Grid { Margin = new Thickness(13, 3, 10, 6) };
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -164,10 +165,7 @@ internal sealed class ReplyBubble : IDisposable
         layout.Children.Add(header);
         layout.Children.Add(well);
         layout.Children.Add(actions);
-        var surface = new Grid();
-        surface.Children.Add(layout);
-        surface.Children.Add(FloatingGlass.CreateBevel());
-        card = new Border { Child = surface, BorderThickness = new Thickness(1) };
+        card = new Border { Child = layout, BorderThickness = new Thickness(1) };
         KeyboardNavigation.SetTabNavigation(card, KeyboardNavigationMode.Cycle);
 
         window = new Window
@@ -176,7 +174,7 @@ internal sealed class ReplyBubble : IDisposable
             Title = "RCEasyControl 回信",
             Language = XmlLanguage.GetLanguage("zh-CN"),
             FontFamily = FloatingGlass.Typeface,
-            AllowsTransparency = true, Background = Brushes.Transparent,
+            Background = Brushes.Transparent,
             Width = 432,
             SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.Manual,
@@ -191,6 +189,7 @@ internal sealed class ReplyBubble : IDisposable
         AutomationProperties.SetAutomationId(window, "ReplyBubbleWindow");
         AutomationProperties.SetAcceleratorKey(window, "Ctrl+Shift+R");
         window.SourceInitialized += SourceInitialized;
+        material = new FloatingGlassSurface(window, card, testPolicy: glassPolicyForTest);
         window.SizeChanged += (s, e) => ScheduleLayout();
         window.Closed += (s, e) => Release();
         window.MouseEnter += (s, e) => UpdateExpiration();
@@ -703,13 +702,9 @@ internal sealed class ReplyBubble : IDisposable
             line = highContrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0x6684AA);
             success = highContrast ? ink : FloatingGlass.Solid(0xAFF3D8);
             primaryText = highContrast ? SystemColors.HighlightTextBrush : Brushes.White;
-            card.Background = highContrast ? SystemColors.WindowBrush : FloatingGlass.Navy;
-            card.BorderBrush = highContrast ? line : FloatingGlass.Rim;
-            card.CornerRadius = new CornerRadius(highContrast ? 0 : 25);
-            window.Resources["FloatingBevel"] = highContrast ? Brushes.Transparent : FloatingGlass.Bevel;
-            well.Background = highContrast ? SystemColors.WindowBrush : FloatingGlass.Solid(0x13243E);
-            well.CornerRadius = new CornerRadius(highContrast ? 0 : 16);
-            lens.Background = highContrast ? Brushes.Transparent : FloatingGlass.Lens;
+            material.Refresh(highContrast);
+            well.Background = Brushes.Transparent;
+            well.CornerRadius = new CornerRadius(highContrast ? 0 : 8);
             title.Foreground = body.Foreground = ink;
             body.SelectionBrush = signal;
             body.SelectionTextBrush = primaryText;
@@ -731,7 +726,7 @@ internal sealed class ReplyBubble : IDisposable
 
     void UpdateBodyFocus() => well.BorderBrush = body.IsKeyboardFocused
         ? (highContrast ? signal : FloatingGlass.Solid(0xBDEBFF))
-        : line;
+        : highContrast ? line : Brushes.Transparent;
 
     void StyleActions()
     {
@@ -739,7 +734,7 @@ internal sealed class ReplyBubble : IDisposable
         foreach (var button in new[] { reply, view, stopButton, copy, expand, close })
         {
             bool main = button == primary;
-            button.Background = main ? signal : (button == close ? muted : Brushes.Transparent);
+            button.Background = main ? signal : Brushes.Transparent;
             button.BorderBrush = highContrast ? ink : Brushes.Transparent;
             button.Foreground = main ? primaryText : button == copy && copied ? success : ink;
             var template = main ? primaryTemplate : button == close ? closeTemplate : secondaryTemplate;

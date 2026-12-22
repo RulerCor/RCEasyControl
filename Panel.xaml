@@ -253,7 +253,7 @@
  <Grid Name="Shell" Background="{DynamicResource Paper}">
   <Grid.RowDefinitions><RowDefinition Height="52"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <Grid Name="Surround" Grid.RowSpan="3" IsHitTestVisible="False" ClipToBounds="True">
-   <Image Name="Terrain" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
+   <Image Name="Terrain" Stretch="UniformToFill" Opacity=".39" RenderOptions.BitmapScalingMode="HighQuality"/>
    <Border Name="Vignette">
     <Border.Background>
      <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
@@ -370,8 +370,7 @@
         </Button>
        </DockPanel>
        <Grid>
-        <Border Name="SurfaceShadow" IsHitTestVisible="False" Background="#6100070C" Margin="0,3,0,-3"/>
-        <Border Name="Composer" Background="{DynamicResource Deck}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,2" Padding="11">
+        <Border Name="Composer" Background="{DynamicResource Deck}" BorderBrush="{DynamicResource Divider}" BorderThickness="1" Padding="6" CornerRadius="10">
          <StackPanel>
           <Grid Name="Command">
            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -433,7 +432,7 @@
             <TextBlock FontSize="16" TextWrapping="Wrap" Text="每次操作或每批后台操作都要你确认。随时可以停止共享。" Margin="0,6,0,14"/>
            </StackPanel>
           </Grid>
-          <Button Name="More" Grid.Row="1" Style="{StaticResource Glyph}" Height="52" Width="48" VerticalAlignment="Bottom" ToolTip="展开工具栏" AutomationProperties.Name="展开工具栏" Background="{DynamicResource Muted}">
+          <Button Name="More" Grid.Row="1" Style="{StaticResource Glyph}" Height="52" Width="48" VerticalAlignment="Bottom" ToolTip="展开工具栏" AutomationProperties.Name="展开工具栏" Background="Transparent">
            <Path Name="Cross" Width="20" Height="20" Data="M1,10 H19 M10,1 V19" StrokeThickness="2.1" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" RenderTransformOrigin=".5,.5"/>
           </Button>
           <Grid Grid.Row="1" Grid.Column="1" Name="Editor" Height="58" Margin="10,0" IsEnabled="{Binding IsEnabled, ElementName=Options}">
@@ -467,18 +466,18 @@
               <TextBlock Name="MicLabel" Text="说话  F8" VerticalAlignment="Center"/>
              </StackPanel>
             </Button>
-            <Button Name="HandsFree" Grid.Column="1" Visibility="Collapsed" Style="{StaticResource Ghost}" Height="56" MinWidth="68" Padding="15,4" FontSize="16" AutomationProperties.Name="开始持续对话" Content="持续对话">
+            <Button Name="HandsFree" Grid.Column="1" Visibility="Collapsed" Style="{StaticResource Ghost}" Height="48" MinWidth="64" Padding="10,4" FontSize="16" AutomationProperties.Name="开始持续对话" Content="持续对话">
              <Button.ContentTemplate><DataTemplate>
               <Grid>
                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-               <Path Name="Wave" Data="M1 10 V16 M7 5 V20 M13 0 V25 M19 6 V19 M25 10 V16" Width="27" Height="27" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2.7" StrokeStartLineCap="Square" StrokeEndLineCap="Square" VerticalAlignment="Center"/>
-               <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
-                <TextBlock Name="TalkLabel" Text="说话" FontWeight="Bold" FontSize="17" LineHeight="23" LineStackingStrategy="BlockLineHeight"/>
-                <TextBlock Name="AudioLabel" FontSize="14" FontWeight="Medium" LineHeight="20" LineStackingStrategy="BlockLineHeight" Text="{Binding Tag,RelativeSource={RelativeSource AncestorType=Button}}"/>
-               </StackPanel>
-              </Grid>
+               <Path Name="Wave" Data="M1 10 V16 M6 6 V20 M11 1 V25 M16 6 V20 M21 10 V16" Width="20" Height="21" Stretch="Uniform" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center"/>
+               <StackPanel Grid.Column="1" Margin="7,0,0,0" VerticalAlignment="Center">
+                <TextBlock Name="TalkLabel" Text="说话" FontWeight="SemiBold" FontSize="16"/>
+                <TextBlock Name="CaptureDestination" FontSize="15" Foreground="{DynamicResource Ink}" Text="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}"/>
+               </StackPanel>              </Grid>
               <DataTemplate.Triggers>
-               <DataTrigger Binding="{Binding}" Value="结束对话"><Setter TargetName="TalkLabel" Property="Text" Value="结束对话"/><Setter TargetName="AudioLabel" Property="Visibility" Value="Collapsed"/><Setter TargetName="Wave" Property="Data" Value="M5 5 H21 V21 H5Z"/></DataTrigger>
+               <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}" Value="本机转写"><Setter TargetName="CaptureDestination" Property="Visibility" Value="Collapsed"/></DataTrigger>
+               <DataTrigger Binding="{Binding}" Value="结束对话"><Setter TargetName="CaptureDestination" Property="Visibility" Value="Collapsed"/><Setter TargetName="TalkLabel" Property="Text" Value="结束对话"/><Setter TargetName="Wave" Property="Data" Value="M5 5 H21 V21 H5Z"/></DataTrigger>
               </DataTemplate.Triggers>
              </DataTemplate></Button.ContentTemplate>
             </Button>

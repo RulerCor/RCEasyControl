@@ -201,7 +201,7 @@ sealed partial class PanelUI
             Visible("Strict", false);
             Visible("Access", false);
             W.Width = 656; W.Height = 528;
-            foreach (var part in new[] { "Greeting", "More", "Mic", "PracticeLine", "Route", "SurfaceShadow" })
+            foreach (var part in new[] { "Greeting", "More", "Mic", "PracticeLine", "Route" })
                 Visible(part, false);
             Visible("RemoteHint", true);
             B("Run").IsEnabled = false;

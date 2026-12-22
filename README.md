@@ -1,8 +1,8 @@
-# RCEasyControl 1.3.1
+# RCEasyControl 1.3.2
 
 RCEasyControl 是一款国产 Windows 桌面助手。说出应用名和要做的事，或者打一句话，它会找到窗口，定位控件，执行操作，再读取结果。你可以在同一个面板给不同窗口安排任务，随时改口或单独停下一项。
 
-[安装版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/RCEasyControl-1.3.1-windows-x64-setup.exe) · [便携版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/RCEasyControl-1.3.1-windows-x64-portable.zip) · [宣传片](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/RCEasyControl-1.3.1.mp4) · [SHA-256 校验](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/SHA256SUMS.txt) · [发布页](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.3.1)
+[安装版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.2/RCEasyControl-1.3.2-windows-x64-setup.exe) · [便携版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.2/RCEasyControl-1.3.2-windows-x64-portable.zip) · [宣传片](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/RCEasyControl-1.3.1.mp4) · [SHA-256 校验](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.2/SHA256SUMS.txt) · [发布页](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.3.2)
 
 [English](#english) · [使用指南](docs/guide.md) · [安装与维护](setup/README.md) · [构建与测试](docs/build.md) · [本机测量](docs/performance.md) · [MCP](docs/mcp.md) · [RCG API](docs/rcg-api.md)
 
@@ -15,6 +15,8 @@ RCEasyControl 是一款国产 Windows 桌面助手。说出应用名和要做的
 1. 打开 **连接模型**，选择服务商和模型。需要密钥时填入 API 密钥，可用当前 Windows 账户加密保存。也能先点 **试试离线示例**，看它在练习窗口填写、点击和核对查询结果。
 2. 打开一个可编辑文档。点 **说话**，说「在当前文档里输入下周一下午两点开会」。也可以打字按 **Enter**。默认跟随当前应用，点名文档或应用就能换目标。
 3. 继续说「不对，改成下午三点」，或者要求它「指给我看」。说「停」会停止后续操作，麦克风保持开启。说「结束对话」会关闭这次会话和收音。
+
+按 **F9** 打开快捷输入。持续对话时，浮条只显示收音状态、音频去向和常用控制。有任务时再显示当前动作。Windows 11 22H2 及以上在系统允许时使用原生 Acrylic 毛玻璃。关闭透明效果或使用高对比度时使用实底。
 
 ## 一个面板，多个窗口
 
@@ -37,12 +39,14 @@ RCEasyControl 是一款国产 Windows 桌面助手。说出应用名和要做的
 
 RCEasyControl is a Windows desktop assistant for voice and text. Name an app and say what you want to do. It locates the window, uses accessible controls or an image when needed, and reads the result back. The interface is in Chinese.
 
-[Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/RCEasyControl-1.3.1-windows-x64-setup.exe) · [Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/RCEasyControl-1.3.1-windows-x64-portable.zip) · [Product video](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/RCEasyControl-1.3.1.mp4) · [Checksums](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/SHA256SUMS.txt)
+[Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.2/RCEasyControl-1.3.2-windows-x64-setup.exe) · [Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.2/RCEasyControl-1.3.2-windows-x64-portable.zip) · [Product video](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/RCEasyControl-1.3.1.mp4) · [Checksums](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.2/SHA256SUMS.txt)
 
 1. Use x64 Windows 10 version 2004 or later, or Windows 11 x64, with .NET Framework 4.8. The installer is unsigned. Check the published SHA-256 before opening it. For portable use, extract the entire archive.
 2. Choose a provider and model in **连接模型**, or try the offline practice window with **试试离线示例**. Click the model name above the input to switch saved profiles. Proxy settings are per provider under **设置 → 系统代理**.
 3. Type a request and press **Enter**, or press **说话** for ongoing voice interaction. The bar shows where audio goes. Eligible Google and OpenAI connections can use live audio. Local transcription sends text to your selected task model. Model services may charge for requests and receive relevant window contents.
 4. Manage up to six tasks in one panel. Foreground actions take turns. Explicitly ask for background work on supported windows. Stop a row independently or press **Esc** twice in one second to cancel pending work. Already dispatched actions may still take effect.
+
+Press **F9** for a compact composer. The listening bar shows the audio destination and expands when there is a task. The floating composer, listening bar, and replies use Windows Acrylic when available and fall back to a solid color.
 
 The main program is source-available under [MITNC 1.0](LICENSE) for non-commercial use. The RCG acceleration engine is proprietary. Both downloads include it and support fallback to standard capture.
 

@@ -81,7 +81,6 @@ sealed partial class PanelUI
             Visible("Access", true);
             Visible("ModelChoice", false);
             Visible("Greeting", false);
-            Visible("SurfaceShadow", false);
             Visible("Inspector", true);
             detailsOpen = true;
         }
@@ -176,8 +175,7 @@ sealed partial class PanelUI
             W.Resources["OnError"] = SystemColors.WindowBrush;
         }
         Visible("Surround", ConsumerMode && !contrast);
-        Visible("SurfaceShadow", ConsumerMode && !contrast);
-        Get<Border>("Composer").BorderThickness = contrast ? new Thickness(1) : new Thickness(0,0,0,2);
+        Get<Border>("Composer").SetResourceReference(Border.BorderBrushProperty, contrast ? "Line" : "Divider");
     }
     void Settle(FrameworkElement item, double y, double ms = 195)
     {

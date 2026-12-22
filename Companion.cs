@@ -16,136 +16,20 @@ using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
-using System.Windows.Shell;
 using System.Windows.Threading;
-
-// The windows share a static optical surface. No window or desktop pixels are sampled for it.
-static class DesktopGlass
-{
-    internal static readonly Brush Ink = Brush("#10223D");
-    internal static readonly Brush Secondary = Brush("#274568");
-    internal static readonly Brush Blue = Brush("#0064DB");
-    internal static readonly Brush Pale = Brush("#E8F2FB");
-    internal static readonly Brush FieldEdge = Brush("#708CA8");
-    internal static readonly Brush Porcelain = Gradient(new Point(0, 0), new Point(.72, 1),
-        (0, "#FCFFFFFF"), (.48, "#FFF8FCFF"), (1, "#FFF0F6FD"));
-    internal static readonly Brush Edge = Gradient(new Point(0, 0), new Point(.82, 1),
-        (0, "#FFFFFF"), (.4, "#B2DFFF"), (.72, "#9DBAD9"), (1, "#CEE4F9"));
-    internal static readonly Brush Navy = Gradient(new Point(0, 0), new Point(1, 1),
-        (0, "#F2183151"), (.45, "#F8101D33"), (1, "#FA131E39"));
-    internal static readonly Brush NavyEdge = Gradient(new Point(0, 0), new Point(1, 1),
-        (0, "#90D8FF"), (.53, "#447EA8"), (1, "#768AC5"));
-
-    internal static Brush Brush(string hex)
-    {
-        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-        brush.Freeze();
-        return brush;
-    }
-
-    static Brush Gradient(Point from, Point to, params (double offset, string hex)[] stops)
-    {
-        var brush = new LinearGradientBrush { StartPoint = from, EndPoint = to };
-        foreach (var stop in stops)
-            brush.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString(stop.hex), stop.offset));
-        brush.Freeze();
-        return brush;
-    }
-
-    internal sealed class Arc : FrameworkElement
-    {
-        const double WidthAtOrigin = 216, HeightAtOrigin = 78;
-        static readonly Drawing ribbon = MakeRibbon();
-
-        internal Arc()
-        {
-            IsHitTestVisible = false;
-        }
-
-        static Drawing MakeRibbon()
-        {
-            var drawing = new DrawingGroup();
-            using (var ink = drawing.Open())
-            {
-                // The narrow far rim and the denser near rim follow the same bend.
-                ink.DrawGeometry(Gradient(new Point(.1, 1), new Point(.95, 0),
-                    (0, "#007CB9F0"), (.18, "#758FDDFD"), (.45, "#D5E5FAFF"),
-                    (.62, "#A278B4FA"), (.84, "#CE5CA1F2"), (1, "#0089C4FF")), null,
-                    Geometry.Parse("M1,74 C49,75 88,60 126,29 C154,6 183,1 215,13 C176,10 149,34 127,49 C88,76 42,82 1,74 Z"));
-                ink.DrawGeometry(Gradient(new Point(0, .84), new Point(.97, .18),
-                    (0, "#00327CDE"), (.23, "#6384C9FC"), (.44, "#ECF9FFFF"),
-                    (.57, "#D147ADFF"), (.71, "#DD176ED9"), (.85, "#B35A7DE8"), (1, "#0087C8FF")), null,
-                    Geometry.Parse("M4,74 C54,77 97,60 130,35 C158,14 182,7 214,13 C178,11 157,31 131,49 C95,73 49,81 4,74 Z"));
-                ink.DrawGeometry(Gradient(new Point(0, 1), new Point(1, 0),
-                    (0, "#0043BEF2"), (.36, "#CF9AECFF"), (.58, "#F5FCFFFF"),
-                    (.74, "#C2C3D8FF"), (.9, "#C9EDFCFF"), (1, "#00FFFFFF")), null,
-                    Geometry.Parse("M10,74 C59,76 97,57 131,31 C160,9 187,6 211,13 C181,9 153,23 134,39 C99,65 55,77 10,74 Z"));
-                ink.DrawGeometry(Gradient(new Point(.08, 1), new Point(1, .12),
-                    (0, "#002482DB"), (.44, "#5777A6EF"), (.7, "#B62576DC"), (.87, "#BD536EDB"), (1, "#006DABE3")), null,
-                    Geometry.Parse("M16,76 C59,79 102,65 132,43 C162,21 181,14 211,13 C179,17 158,33 135,50 C102,72 56,80 16,76 Z"));
-                ink.DrawGeometry(null, new Pen(Gradient(new Point(.12, .92), new Point(.93, .12),
-                    (0, "#00FFFFFF"), (.53, "#F2FFFFFF"), (.82, "#E5FFFFFF"), (1, "#00FFFFFF")), 1.55),
-                    Geometry.Parse("M12,73 C59,73 96,58 130,32 C159,10 187,5 213,13"));
-                ink.DrawGeometry(null, new Pen(Gradient(new Point(.22, .9), new Point(.93, .12),
-                    (0, "#00CAF6FF"), (.43, "#929AEBFF"), (.7, "#CD8DE6FF"), (1, "#00A6D2FF")), 1.3),
-                    Geometry.Parse("M27,76 C71,75 105,64 142,39 C164,24 179,15 209,14"));
-            }
-            drawing.Freeze();
-            return drawing;
-        }
-
-        protected override void OnRender(DrawingContext context)
-        {
-            var scale = Math.Min(ActualWidth / WidthAtOrigin, ActualHeight / HeightAtOrigin);
-            if (scale <= 0)
-                return;
-            context.PushTransform(new MatrixTransform(scale, 0, 0, scale,
-                ActualWidth - WidthAtOrigin * scale, (ActualHeight - HeightAtOrigin * scale) / 2));
-            context.DrawDrawing(ribbon);
-            context.Pop();
-        }
-
-        internal void Reveal(bool move)
-        {
-            if (!move || !IsVisible)
-                return;
-            BeginAnimation(OpacityProperty, null);
-            Opacity = .48;
-            Emphasize(false, true);
-        }
-
-        internal void Emphasize(bool open, bool move)
-        {
-            var from = Opacity;
-            var to = open ? .56 : 1;
-            Opacity = to;
-            if (!move || !IsVisible || Math.Abs(from - to) < .01)
-            {
-                BeginAnimation(OpacityProperty, null);
-                return;
-            }
-            BeginAnimation(OpacityProperty, new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(open ? 130 : 185))
-            {
-                FillBehavior = FillBehavior.Stop,
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            }, HandoffBehavior.SnapshotAndReplace);
-        }
-    }
-}
 
 sealed partial class PanelUI
 {
     Window companion;
-    TextBlock talkTitle, talkHeading, talkStatus, talkHint, talkSpeech, talkUsage, talkRunNotice, talkSharing;
+    TextBlock talkTitle, talkStatus, talkHint, talkSpeech, talkUsage, talkRunNotice, talkSharing;
     Grid talkFeedback;
     Border talkFeedbackPlate, talkVoiceSurface;
     Grid talkPrompt;
     Path talkFeedbackGlyph;
     CompanionMeter talkMeter;
-    Button talkOpen, talkPick, talkModelSetup;
+    Button talkOpen, talkPick, talkModelSetup, talkMore;
     StackPanel talkComposer, talkConnection;
     Expander talkTools, talkLiveOptions;
-    DesktopGlass.Arc talkArc;
     TextBox phrase, reply;
     TextBlock talkPlaceholder;
     Button talkMic, talkMute, talkStop, talkHintButton, talkAct, talkRehearse, talkLink, talkReview, talkDiscard;
@@ -183,7 +67,6 @@ sealed partial class PanelUI
         companion.Topmost = true;
         RefreshCompanion();
         companion.Show();
-        talkArc.Reveal(motion);
         if (!ConsumerMode || ModelReady && picker.SelectedItem is Target)
             PrepareVoice();
         if (!practiceOnly)
@@ -214,24 +97,6 @@ sealed partial class PanelUI
             _ = speaker.StopAsync();
     }
     static readonly FontFamily CompanionFont = new FontFamily("Microsoft YaHei UI, Segoe UI");
-    static readonly Brush CompanionAcrylic = MakeCompanionTint(true);
-    static readonly Brush CompanionPaper = MakeCompanionTint(false);
-
-    static Brush MakeCompanionTint(bool acrylic)
-    {
-        // Let more of the system material through at the lit edge. The fallback is fully opaque.
-        var tint = new LinearGradientBrush { StartPoint = new Point(.09, 0), EndPoint = new Point(.72, 1) };
-        void Stop(double at, byte alpha, byte red, byte green, byte blue) =>
-            tint.GradientStops.Add(new GradientStop(Color.FromArgb(acrylic ? alpha : (byte)255, red, green, blue), at));
-        Stop(0,   207, 13, 49, 71);
-        Stop(.2,  215, 12, 32, 59);
-        Stop(.54, 223,  4, 15, 32);
-        Stop(.84, 219,  6, 17, 37);
-        Stop(1,   213, 18, 29, 62);
-        tint.Freeze();
-        return tint;
-    }
-
     const string TalkControlStyles = """
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -249,7 +114,7 @@ sealed partial class PanelUI
         <Setter Property="Background" Value="{DynamicResource Muted}"/>
         <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource TalkFocusRing}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource TalkControlLine}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource TalkPlainLine}"/>
         <Setter Property="MinHeight" Value="44"/>
         <Setter Property="FontSize" Value="16"/>
         <Setter Property="Cursor" Value="Hand"/>
@@ -276,8 +141,8 @@ sealed partial class PanelUI
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Tint" Property="Opacity" Value="0"/>
-                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource TalkControlLine}"/>
-                            <Setter TargetName="Face" Property="Background" Value="{DynamicResource Muted}"/>
+                            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource TalkPlainLine}"/>
+                            <Setter TargetName="Face" Property="Background" Value="{DynamicResource TalkDisabledFill}"/>
                             <Setter TargetName="Label" Property="TextElement.Foreground" Value="{DynamicResource TalkDisabledInk}"/>
                             <Setter Property="Cursor" Value="Arrow"/>
                         </Trigger>
@@ -417,16 +282,15 @@ sealed partial class PanelUI
     void BuildCompanion()
     {
         var area = SystemParameters.WorkArea;
-        bool nativeFrame = GlassBackdrop.SupportsSystemBackdrop && (!practiceOnly || CompanionGlassPolicyForTest != null);
+        double widthAtOpen = Math.Min(area.Width - 16, 424);
         var win = companion = new Window
         {
             Title = "协作浮窗",
             Topmost = true,
             WindowStyle = WindowStyle.None,
-            AllowsTransparency = !nativeFrame,
             ResizeMode = ResizeMode.NoResize,
             ShowInTaskbar = false,
-            Width = Math.Min(area.Width - 16, 472),
+            Width = widthAtOpen,
             SizeToContent = SizeToContent.Height,
             MaxHeight = Math.Max(220, area.Height - 28),
             WindowStartupLocation = WindowStartupLocation.Manual,
@@ -435,7 +299,7 @@ sealed partial class PanelUI
             Language = XmlLanguage.GetLanguage("zh-CN"),
             UseLayoutRounding = true,
             Background = Brushes.Transparent,
-            Left = practiceOnly ? -14000 : Math.Max(area.Left, area.Right - 492),
+            Left = practiceOnly ? -14000 : Math.Max(area.Left, area.Right - widthAtOpen - 20),
             Top = practiceOnly ? -13000 : area.Top + Math.Min(80, area.Height * .08),
             ShowActivated = !practiceOnly
         };
@@ -445,55 +309,18 @@ sealed partial class PanelUI
         win.Resources[typeof(ScrollBar)] = (Style)XamlReader.Parse(TalkScrollBarStyle);
 
         var root = new DockPanel();
-        var radius = new CornerRadius(nativeFrame ? 8 : 25);
-        var shell = new Border { CornerRadius = radius, BorderThickness = new Thickness(1.5), Child = root };
-        shell.SetResourceReference(Border.BackgroundProperty, "Paper");
-        shell.SetResourceReference(Border.BorderBrushProperty, "Line");
+        var shell = new Border { BorderThickness = new Thickness(1), Child = root };
         win.Content = shell;
-
-        // Keep the same WPF tree and HWND during policy changes, including while a draft has keyboard focus.
-        GlassBackdrop backdrop = null;
-        bool acrylic = false;
-        if (!practiceOnly || CompanionGlassPolicyForTest != null)
-        {
-            bool rounded = false, protectedFromCapture = false;
-            win.SourceInitialized += (s, e) =>
-            {
-                var handle = new WindowInteropHelper(win).Handle;
-                protectedFromCapture = GlassBackdrop.ProtectFromCapture(handle);
-                if (nativeFrame) rounded = GlassBackdrop.UseRoundedCorners(handle);
-            };
-            if (nativeFrame)
-            {
-                win.SetResourceReference(Window.BackgroundProperty, "Paper");
-                WindowChrome.SetWindowChrome(win, new WindowChrome
-                {
-                    CaptionHeight = 0, ResizeBorderThickness = new Thickness(0), CornerRadius = radius,
-                    // Keep a DWM frame for the shadow and system corners under the solid fallback.
-                    GlassFrameThickness = new Thickness(1), UseAeroCaptionButtons = false
-                });
-                backdrop = new GlassBackdrop(win, enabled =>
-                {
-                    acrylic = enabled;
-                    UpdateMaterial(SystemParameters.HighContrast);
-                }, CompanionGlassPolicyForTest, windowAllowsGlass: () => rounded && protectedFromCapture);
-            }
-        }
-
-        void UpdateMaterial(bool contrast)
-        {
-            if (acrylic && !contrast)
-                shell.Background = CompanionAcrylic;
-            else
-                shell.SetResourceReference(Border.BackgroundProperty, "Paper");
-        }
-
+        AutomationProperties.SetAutomationId(shell, "CompanionSurface");
+        bool productionFrame = !practiceOnly || CompanionGlassPolicyForTest != null;
+        if (productionFrame)
+            win.SourceInitialized += (s, e) => GlassBackdrop.ProtectFromCapture(new WindowInteropHelper(win).Handle);
+        var material = new FloatingGlassSurface(win, shell, allowNative: productionFrame, testPolicy: CompanionGlassPolicyForTest);
         void ApplyContrast()
         {
             var colors = win.Resources;
             bool contrast = SystemParameters.HighContrast;
-            colors["Paper"] = contrast ? SystemColors.WindowBrush : CompanionPaper;
-            colors["Surface"] = contrast ? SystemColors.WindowBrush : FloatingGlass.Solid(0x0B182B);
+            colors["Surface"] = contrast ? SystemColors.WindowBrush : FloatingGlass.Field;
             colors["TalkCard"] = contrast ? SystemColors.WindowBrush : FloatingGlass.Solid(0x13243E);
             colors["Ink"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.BrightInk;
             colors["Secondary"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.SecondaryInk;
@@ -504,22 +331,18 @@ sealed partial class PanelUI
             colors["OnSignal"] = contrast ? SystemColors.HighlightTextBrush : Brushes.White;
             colors["Hover"] = contrast ? SystemColors.ControlBrush : FloatingGlass.Solid(0x233B5D);
             colors["Success"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0xAFF3D8);
-            colors["TalkControlLine"] = contrast ? SystemColors.WindowTextBrush : DesktopGlass.Brush("#6F779BC2");
             colors["TalkPlainLine"] = contrast ? SystemColors.WindowTextBrush : Brushes.Transparent;
+            colors["TalkDisabledFill"] = contrast ? SystemColors.ControlBrush : FloatingGlass.Alpha(0x29101A29);
             colors["TalkDisabledInk"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0xA4B9D4);
             colors["TalkFieldLine"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0x7395B9);
             colors["TalkHoverLine"] = contrast ? SystemColors.HighlightBrush : FloatingGlass.Solid(0x96DFFF);
             colors["TalkTouch"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0x79D6FF);
             colors["TalkPress"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0x020B1C);
             colors["TalkCaret"] = contrast ? SystemColors.WindowTextBrush : colors["Link"];
-            colors["TalkReceipt"] = contrast ? SystemColors.WindowBrush : FloatingGlass.Navy;
-            colors["TalkReceiptEdge"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Rim;
+            colors["TalkReceiptEdge"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Divider;
             colors["TalkReceiptInk"] = colors["Ink"];
             colors["TalkReceiptAccent"] = colors["TalkCaret"];
-            backdrop?.Refresh(true, contrast);
-            UpdateMaterial(contrast);
-            if (talkArc != null)
-                ShowTalkControl(talkArc, !contrast);
+            material.Refresh(contrast);
         }
         ApplyContrast();
 
@@ -557,31 +380,41 @@ sealed partial class PanelUI
             return block;
         }
 
-        var bar = new DockPanel { Background = Brushes.Transparent, Margin = new Thickness(22, 12, 12, 0) };
+        var bar = new DockPanel { Background = Brushes.Transparent };
         DockPanel.SetDock(bar, Dock.Top);
         root.Children.Add(bar);
         var hide = Btn("HideCompanion", "收起", HideCompanion);
         var open = talkOpen = Btn("TaskWindow", "主面板", () => { if (InSheet) RevealReview(); else RevealPanel(); });
         DecorateTalkButton(hide, "M4,8 L12,8", true);
         DecorateTalkButton(open, "M11,6 L11,12 L4,12 L4,5 L8,5 M9,3 L13,3 L13,7 M8,8 L13,3", true);
+        var more = talkMore = Btn("TalkMore", "工具", () =>
+        {
+            talkTools.IsExpanded = !talkTools.IsExpanded;
+            if (!talkTools.IsExpanded) return;
+            // Tools are at the end of the body, so focus and scroll directly to them.
+            win.Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+            {
+                if (!talkTools.IsExpanded || !win.IsVisible || !talkMore.IsKeyboardFocused) return;
+                var firstTool = new[] { talkHintButton, talkLink, talkMute }
+                    .FirstOrDefault(button => button.IsVisible && button.IsEnabled);
+                if (firstTool?.Focus() == true) firstTool.BringIntoView();
+            }));
+        });
+        DecorateTalkButton(more, "M3.5,8 H4 M7.75,8 H8.25 M12,8 H12.5", true);
+        foreach (var button in new[] { hide, open, more })
+            button.Margin = new Thickness(0);
         AutomationProperties.SetHelpText(hide, "F9 收起协作浮窗。");
         DockPanel.SetDock(hide, Dock.Right);
         DockPanel.SetDock(open, Dock.Right);
         bar.Children.Add(hide);
         bar.Children.Add(open);
-        var targetLine = new DockPanel { Margin = new Thickness(0, 0, 6, 6), VerticalAlignment = VerticalAlignment.Center };
-        var targetIcon = TalkIcon("M2.5,4 L13.5,4 L13.5,12 L2.5,12 Z M3,6.5 L13,6.5");
-        targetIcon.SetResourceReference(Shape.StrokeProperty, "TalkCaret");
-        targetIcon.Margin = new Thickness(0, 0, 8, 0);
-        targetIcon.VerticalAlignment = VerticalAlignment.Center;
-        DockPanel.SetDock(targetIcon, Dock.Left);
-        targetLine.Children.Add(targetIcon);
-        talkTitle = Txt("协作", 16, true);
+        DockPanel.SetDock(more, Dock.Right);
+        bar.Children.Add(more);
+        talkTitle = Txt("协作", 15, true);
         talkTitle.TextWrapping = TextWrapping.NoWrap;
         talkTitle.TextTrimming = TextTrimming.CharacterEllipsis;
         talkTitle.VerticalAlignment = VerticalAlignment.Center;
-        targetLine.Children.Add(talkTitle);
-        bar.Children.Add(targetLine);
+        bar.Children.Add(talkTitle);
         bar.MouseLeftButtonDown += (s, e) =>
         {
             if (e.LeftButton == MouseButtonState.Pressed)
@@ -592,26 +425,13 @@ sealed partial class PanelUI
         layout.RowDefinitions.Add(new RowDefinition());
         layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.Children.Add(layout);
-        var body = new StackPanel { Margin = new Thickness(22, 8, 22, 4) };
+        var body = new StackPanel();
         var scroll = new ScrollViewer
         {
             Content = body, Focusable = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
         layout.Children.Add(scroll);
-
-        var opening = new Grid { ClipToBounds = true, Margin = new Thickness(0, 0, 0, 12), MinHeight = 57 };
-        opening.ColumnDefinitions.Add(new ColumnDefinition());
-        opening.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        talkArc = new DesktopGlass.Arc { Width = 142, Height = 57, VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(talkArc, 1);
-        opening.Children.Add(talkArc);
-        talkHeading = Txt("", 28, true);
-        talkHeading.VerticalAlignment = VerticalAlignment.Center;
-        AutomationProperties.SetHeadingLevel(talkHeading, AutomationHeadingLevel.Level1);
-        opening.Children.Add(talkHeading);
-        body.Children.Add(opening);
-        ApplyContrast();
 
         bool pickingFromCompanion = false;
         talkPick = Btn("TalkPickWindow", "选择窗口", () =>
@@ -660,16 +480,16 @@ sealed partial class PanelUI
         phrase = new TextBox
         {
             Name = "Say", TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, VerticalContentAlignment = VerticalAlignment.Top,
-            MinHeight = 70, MaxHeight = 154, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            MinHeight = 46, MaxHeight = 154, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Padding = new Thickness(13, 10, 13, 10), MaxLength = 8000, FontSize = 18
         };
         phrase.SetResourceReference(Control.BackgroundProperty, "Surface");
         AutomationPropertiesShim(phrase, "新指令或补充说明");
         AutomationProperties.SetHelpText(phrase, "Ctrl + Enter 提交，Enter 换行。F8 开始或结束说话。");
-        var prompt = talkPrompt = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        var prompt = talkPrompt = new Grid { Margin = new Thickness(0, 0, 0, 4) };
         prompt.Children.Add(phrase);
-        talkPlaceholder = Txt("输入指令…", 18);
-        talkPlaceholder.Margin = new Thickness(15, 11, 15, 12);
+        talkPlaceholder = Txt("输入任务…", 18);
+        talkPlaceholder.Margin = new Thickness(15, 10, 15, 8);
         talkPlaceholder.IsHitTestVisible = false;
         talkPlaceholder.SetResourceReference(TextBlock.ForegroundProperty, "Secondary");
         prompt.Children.Add(talkPlaceholder);
@@ -679,10 +499,10 @@ sealed partial class PanelUI
         var voiceContent = new StackPanel();
         talkVoiceSurface = new Border
         {
-            CornerRadius = new CornerRadius(16), Child = voiceContent, BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10), Child = voiceContent, BorderThickness = new Thickness(0,1,0,0),
             Margin = new Thickness(0, 0, 0, 9)
         };
-        talkVoiceSurface.SetResourceReference(Border.BackgroundProperty, "TalkReceipt");
+        talkVoiceSurface.Background = Brushes.Transparent;
         talkVoiceSurface.SetResourceReference(Border.BorderBrushProperty, "TalkReceiptEdge");
         body.Children.Add(talkVoiceSurface);
         talkFeedback = new Grid { Margin = new Thickness(0, 0, 0, 2) };
@@ -769,7 +589,7 @@ sealed partial class PanelUI
         talkRunNotice.Margin = new Thickness(0, 4, 0, 4);
         body.Children.Add(talkRunNotice);
 
-        var footer = new StackPanel { Margin = new Thickness(22, 6, 16, 13) };
+        var footer = new StackPanel();
         Grid.SetRow(footer, 1);
         layout.Children.Add(footer);
         var actions = new Grid();
@@ -834,11 +654,31 @@ sealed partial class PanelUI
         talkTools = new Expander { Header = "工具", FontSize = 16, IsTabStop = false };
         if (ConsumerMode)
         {
+            // The tools toggle lives in the title row. The body takes up room only while open.
+            var toolsContent = new FrameworkElementFactory(typeof(ContentPresenter), "ToolsContent");
+            toolsContent.SetValue(ContentPresenter.ContentProperty, new TemplateBindingExtension(ContentControl.ContentProperty));
+            var toolsTemplate = new ControlTemplate(typeof(Expander)) { VisualTree = toolsContent };
+            var folded = new Trigger { Property = Expander.IsExpandedProperty, Value = false };
+            folded.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Collapsed, "ToolsContent"));
+            toolsTemplate.Triggers.Add(folded);
+            talkTools.Template = toolsTemplate;
             talkTools.Content = talkConnection;
             body.Children.Add(talkTools);
+            talkTools.Expanded += (s, e) => SetToolsLabel("收起工具");
+            talkTools.Collapsed += (s, e) => SetToolsLabel("展开工具");
+            SetToolsLabel("展开工具");
         }
         else
+        {
+            ShowTalkControl(more, false);
             body.Children.Add(talkConnection);
+        }
+
+        void SetToolsLabel(string label)
+        {
+            more.ToolTip = label;
+            AutomationProperties.SetName(more, label);
+        }
         var connectionActions = new WrapPanel();
         talkConnection.Children.Add(connectionActions);
         talkLink = Btn("Live", "实时连接", () =>
@@ -860,17 +700,13 @@ sealed partial class PanelUI
             connectionActions.Children.Add(talkHintButton);
         connectionActions.Children.Add(talkLink);
         connectionActions.Children.Add(talkMute);
-        talkTools.Expanded += (s, e) => talkArc.Emphasize(true, motion);
-        talkTools.Collapsed += (s, e) => talkArc.Emphasize(false, motion);
-
         void SetWidth(double width)
         {
             bool narrow = width < (ConsumerMode ? 306 : 380);
-            double inset = width < 340 ? 12 : 22;
-            bar.Margin = new Thickness(inset, 10, Math.Max(6, inset - 10), 0);
-            body.Margin = new Thickness(inset, 1, inset, 4);
-            footer.Margin = new Thickness(inset, 6, Math.Max(6, inset - 6), 13);
-            talkArc.Width = width < 320 ? 65 : width < 390 ? 100 : 142;
+            double inset = width < 340 ? 10 : 14;
+            bar.Margin = new Thickness(inset + 3, 2, 3, 0);
+            body.Margin = new Thickness(inset, 0, inset, 0);
+            footer.Margin = new Thickness(inset, 2, inset - 6, 2);
             Grid.SetColumnSpan(voiceActions, narrow ? 2 : 1);
             Grid.SetColumn(requestActions, narrow ? 0 : 1);
             Grid.SetColumnSpan(requestActions, narrow ? 2 : 1);
@@ -905,7 +741,7 @@ sealed partial class PanelUI
             {
                 e.Handled = true;
                 talkTools.IsExpanded = false;
-                FocusTalkInput();
+                if (!more.IsVisible || !more.Focus()) FocusTalkInput();
             }
             else if (e.Key == Key.F9 && !e.IsRepeat)
             {
@@ -1084,8 +920,6 @@ sealed partial class PanelUI
         var win = companion;
         if (win == null || talkStatus == null || talkStop == null)
             return;
-        if (!motion && talkArc.HasAnimatedProperties)
-            talkArc.Emphasize(talkTools.IsExpanded, false);
         var focused = win.IsActive ? Keyboard.FocusedElement as Control : null;
         var target = picker.SelectedItem as Target;
         bool live = liveCancel != null, listening = flow != null, hasDraft = draftSpeech.Length > 0;
@@ -1095,7 +929,6 @@ sealed partial class PanelUI
         talkTitle.Text = target == null ? "协作" :
             ConsumerMode ? target.ToString() : engine + " · " + target;
         talkTitle.ToolTip = talkTitle.Text;
-        talkHeading.Text = CompanionHeading(target != null || ConsumerMode, missingModel, live);
         ShowTalkControl(talkOpen, ConsumerMode || target != null || InSheet);
         talkPick.IsEnabled = !InSheet && !working && !selecting;
         ShowTalkControl(talkPick, !ConsumerMode && target == null && talkPick.IsEnabled);
@@ -1104,7 +937,7 @@ sealed partial class PanelUI
         ShowTalkControl(talkComposer, canCompose);
         ShowTalkControl(talkPrompt, !listening && !hasDraft || phrase.Text.Length > 0);
         ShowTalkControl(talkPlaceholder, phrase.Text.Length == 0);
-        talkPlaceholder.Text = live ? "输入指令或补充说明…" : "输入指令…";
+        talkPlaceholder.Text = live ? "输入指令或补充说明…" : "输入任务…";
         bool stoppingSpeech = listening && talkInterruption.HasValue;
         ShowTalkControl(talkSpeech, listening && !stoppingSpeech || hasDraft && talkChoice?.Showing != true);
         if (!listening || stoppingSpeech)
@@ -1171,29 +1004,6 @@ sealed partial class PanelUI
         return prefs.Voice == StreamingVoice.Language ? draft + VoiceWarmthText(StreamingVoice.ModelState) : draft;
     }
 
-    string CompanionHeading(bool hasTarget, bool missingModel, bool live)
-    {
-        if (!hasTarget)
-            return "选择要协作的窗口";
-        if (ConsumerMode && InSheet && (working || liveAuthorizing))
-            return TalkAccessReview ? "核对访问范围" : "确认下一步";
-        if (missingModel)
-            return "先设置一个模型";
-        if (live)
-            return liveReady ? "实时协作" : "正在连接";
-        if (flow != null)
-        {
-            if (talkInterruption.HasValue)
-                return "正在停止听写";
-            if (talkPreparing)
-                return "正在准备听写";
-            return flow.IsListening ? "正在听写" : "正在整理听写";
-        }
-        if (draftSpeech.Length > 0)
-            return "核对听写文字";
-        return working ? "正在处理要求" : "想做什么？";
-    }
-
     void RecoverTalkFocus(Window win, Control previous)
     {
         if (previous == null || Window.GetWindow(previous) != win || previous.IsVisible && previous.IsEnabled)
@@ -1239,6 +1049,7 @@ sealed partial class PanelUI
         bool showTools = talkLink.Visibility == Visibility.Visible || talkMute.Visibility == Visibility.Visible ||
             ConsumerMode && talkHintButton.Visibility == Visibility.Visible;
         ShowTalkControl(ConsumerMode ? (UIElement)talkTools : talkConnection, showTools);
+        ShowTalkControl(talkMore, ConsumerMode && showTools);
         if (talkTools.Visibility == Visibility.Collapsed)
             talkTools.IsExpanded = false;
 
@@ -1264,9 +1075,9 @@ sealed partial class PanelUI
         StyleTalkAction(talkReview, layoutReview);
         StyleTalkAction(talkRehearse, rehearsal && !layoutReview && !guidePrimary);
         StyleTalkAction(talkHintButton, guidePrimary && !layoutReview);
-        StyleTalkAction(talkAct, actPrimary);
+        StyleTalkAction(talkAct, actPrimary, plain: true);
         StyleTalkAction(talkMic, flow != null || liveMicReserved || liveMicPreparation != null ||
-            !layoutReview && !guidePrimary && !actPrimary && !rehearsal);
+            !layoutReview && !guidePrimary && !actPrimary && !rehearsal, plain: true);
     }
 
     void RefreshTalkRehearsal()
@@ -1328,7 +1139,7 @@ sealed partial class PanelUI
         bool showFeedback = showStatus || talkHint.Text.Length > 0 || recordingNow;
         ShowTalkControl(talkFeedback, showFeedback);
         ShowTalkControl(talkVoiceSurface, showFeedback || talkSpeech.Visibility == Visibility.Visible);
-        talkVoiceSurface.Padding = new Thickness(10, 8, 13, 8);
+        talkVoiceSurface.Padding = new Thickness(1, 6, 2, 5);
 
         var remote = liveAudio?.Status;
         bool liveWaiting = remote is LiveSession.State.Observing or LiveSession.State.Listening or
@@ -1385,7 +1196,6 @@ sealed partial class PanelUI
         talkFeedbackState = TalkFeedbackState.Unset;
         talkFeedbackGlyph?.BeginAnimation(UIElement.OpacityProperty, null);
         talkMeter?.SetLevel(0, false);
-        talkArc?.Emphasize(talkTools?.IsExpanded == true, false);
     }
 
     sealed class CompanionMeter : FrameworkElement

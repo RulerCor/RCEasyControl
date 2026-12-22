@@ -171,8 +171,11 @@ internal static class ListeningChecks
         var bar = rig.Bar;
         Must(bar != null && bar.IsVisible && bar.Topmost && !bar.ShowActivated && !bar.ShowInTaskbar,
             "浮窗应常驻置顶且不抢激活或出现在任务栏");
-        foreach (string id in new[] { "ResidentStatus", "ResidentMute", "ResidentEnd" })
+        foreach (string id in new[] { "ResidentAudioRoute", "ResidentMute", "ResidentEnd" })
             Must(Find<FrameworkElement>(bar, id).IsVisible, "浮窗缺少可见入口 " + id);
+
+        Must(AudioLabel(rig) == "收音中 · 本机转写" && !Find<TextBlock>(bar, "ResidentStatus").IsVisible,
+            "空闲浮条应完整显示收音去向，省略重复的等待状态。");
 
         var details = Find<Button>(bar,"ResidentDetails");
         if (details.IsVisible)

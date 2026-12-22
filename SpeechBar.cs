@@ -34,7 +34,6 @@ sealed class SpeechBar
         var work = SystemParameters.WorkArea;
         var face = new Grid();
         shell = new Border { Child = face, BorderThickness = new Thickness(1) };
-        face.Children.Add(FloatingGlass.CreateBevel());
 
         var content = new Grid { Margin = new Thickness(17, 12, 17, 12) };
         content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -51,14 +50,14 @@ sealed class SpeechBar
         };
         lens = new Border
         {
-            Width = 42, Height = 42, CornerRadius = new CornerRadius(21),
+            Width = 26, Height = 36,
             Child = glyph, Margin = new Thickness(0, 0, 11, 0), VerticalAlignment = VerticalAlignment.Center
         };
         Grid.SetRowSpan(lens, 2);
         face.UseLayoutRounding = true;
         content.Children.Add(lens);
 
-        state = new TextBlock { FontSize = 19, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+        state = new TextBlock { FontSize = 17, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         detail = new TextBlock { FontSize = 16, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap };
         var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         stack.Children.Add(state);
@@ -79,7 +78,7 @@ sealed class SpeechBar
         surface = new Window
         {
             Width = width,
-            MinHeight = 76,
+            MinHeight = 60,
             SizeToContent = SizeToContent.Height,
             Background = Brushes.Transparent,
             Content = shell,
@@ -123,8 +122,8 @@ sealed class SpeechBar
         void PlaceMeter(double availableWidth)
         {
             bool compact = availableWidth < 280;
-            content.Margin = new Thickness(compact ? 13 : 17, 12, compact ? 13 : 17, 12);
-            lens.Width = lens.Height = compact ? 36 : 42;
+            content.Margin = new Thickness(compact ? 10 : 14, 7, compact ? 10 : 14, 7);
+            lens.Width = compact ? 22 : 26;
             Grid.SetColumn(track, compact ? 1 : 2);
             Grid.SetRow(track, compact ? 1 : 0);
             track.Margin = compact ? new Thickness(0, 6, 0, 0) : new Thickness(13, 0, 0, 0);
@@ -189,9 +188,7 @@ sealed class SpeechBar
 
     void ApplyPalette(bool contrast)
     {
-        shell.CornerRadius = new CornerRadius(contrast ? 0 : 24);
-        surface.Resources["FloatingBevel"] = contrast ? Brushes.Transparent : FloatingGlass.Bevel;
-        lens.Background = contrast ? Brushes.Transparent : FloatingGlass.Lens;
+        shell.CornerRadius = new CornerRadius(contrast ? 0 : 18);
         meter.CornerRadius = new CornerRadius(contrast ? 0 : 2);
         track.CornerRadius = new CornerRadius(contrast ? 0 : 4);
         Use(shell, Border.BackgroundProperty, FloatingGlass.Navy, SystemColors.WindowBrushKey);

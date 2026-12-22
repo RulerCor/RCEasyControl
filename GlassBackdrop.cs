@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Security;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shell;
@@ -16,7 +17,7 @@ sealed class GlassBackdrop : IDisposable
     const int FirstBackdropBuild = 22621;
     const int NonClientRenderingPolicy = 2, ImmersiveDarkMode = 20, WindowCornerPreference = 33, SystemBackdropType = 38;
     const int BackdropNone = 1, BackdropTransient = 3;
-    const int EnableNonClientRendering = 2, RoundCorners = 2;
+    const int EnableNonClientRendering = 2, SquareCorners = 1, RoundCorners = 2;
     const uint ExcludeFromCapture = 0x11;
     const int SettingChange = 0x001A, SysColorChange = 0x0015, ThemeChanged = 0x031A;
     const int DwmCompositionChanged = 0x031E, DwmColorizationChanged = 0x0320;
@@ -70,12 +71,14 @@ sealed class GlassBackdrop : IDisposable
 
     internal static bool SupportsSystemBackdrop => Environment.OSVersion.Version.Build >= FirstBackdropBuild;
 
-    internal static bool UseRoundedCorners(IntPtr handle) =>
+    internal static bool SetCorners(IntPtr handle, bool round) =>
         SupportsSystemBackdrop && SetDwmAttribute(handle, NonClientRenderingPolicy, EnableNonClientRendering) &&
-        SetDwmAttribute(handle, WindowCornerPreference, RoundCorners);
+        SetDwmAttribute(handle, WindowCornerPreference, round ? RoundCorners : SquareCorners);
 
     internal static bool ProtectFromCapture(IntPtr handle) =>
-        SetWindowDisplayAffinity(handle, ExcludeFromCapture) &&
+        SetWindowDisplayAffinity(handle, ExcludeFromCapture) && HasCaptureProtection(handle);
+
+    internal static bool HasCaptureProtection(IntPtr handle) =>
         GetWindowDisplayAffinity(handle, out uint affinity) && affinity == ExcludeFromCapture;
 
     // Call after replacing the palette resources so a fallback sees the latest Paper brush.
@@ -415,4 +418,81 @@ sealed class GlassBackdrop : IDisposable
     [DllImport("kernel32.dll")] static extern bool GetSystemPowerStatus(out PowerStatus status);
     [DllImport("advapi32.dll")] static extern int RegNotifyChangeKeyValue(SafeRegistryHandle key, bool watchSubtree,
         uint flags, SafeWaitHandle notification, bool asynchronous);
+}
+
+// The floating surfaces share one DWM frame and one content tint. Keep the HWND
+// and WPF controls in place as Windows switches between Acrylic and a solid fill.
+sealed class FloatingGlassSurface
+{
+    readonly Window window;
+    readonly Border shell;
+    readonly bool nativeFrame;
+    readonly GlassBackdrop backdrop;
+    readonly WindowChrome chrome;
+    IntPtr hwnd;
+    bool acrylic, cornersApplied;
+    bool? rounded;
+
+    internal FloatingGlassSurface(Window window, Border shell,
+        bool allowNative = true, Func<bool> testPolicy = null)
+    {
+        this.window = window;
+        this.shell = shell;
+        nativeFrame = allowNative && GlassBackdrop.SupportsSystemBackdrop;
+        window.AllowsTransparency = !nativeFrame;
+        if (nativeFrame) window.SetResourceReference(Window.BackgroundProperty, "Paper");
+
+        if (nativeFrame)
+        {
+            chrome = new WindowChrome
+            {
+                CaptionHeight = 0, ResizeBorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(8), GlassFrameThickness = new Thickness(1),
+                UseAeroCaptionButtons = false
+            };
+            WindowChrome.SetWindowChrome(window, chrome);
+            window.SourceInitialized += (sender, args) =>
+            {
+                hwnd = new WindowInteropHelper(window).Handle;
+                ApplyCorners(SystemParameters.HighContrast);
+            };
+            backdrop = new GlassBackdrop(window, enabled =>
+            {
+                acrylic = enabled;
+                Paint(SystemParameters.HighContrast);
+            }, testPolicy, windowAllowsGlass: () => cornersApplied && GlassBackdrop.HasCaptureProtection(hwnd));
+        }
+        Refresh(SystemParameters.HighContrast);
+    }
+
+    internal void Refresh(bool contrast)
+    {
+        window.Resources["Paper"] = contrast ? SystemColors.WindowBrush : FloatingGlass.Navy;
+        ApplyCorners(contrast);
+        backdrop?.Refresh(true, contrast);
+        Paint(contrast);
+    }
+
+    void ApplyCorners(bool contrast)
+    {
+        if (hwnd == IntPtr.Zero || rounded == !contrast) return;
+        rounded = !contrast;
+        cornersApplied = GlassBackdrop.SetCorners(hwnd, !contrast);
+    }
+
+    void Paint(bool contrast)
+    {
+        if (chrome != null)
+        {
+            chrome.CornerRadius = new CornerRadius(contrast ? 0 : 8);
+            if (!acrylic)
+                chrome.GlassFrameThickness = new Thickness(contrast ? 0 : 1);
+        }
+        shell.CornerRadius = new CornerRadius(contrast ? 0 : nativeFrame ? 8 : 20);
+        shell.BorderBrush = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Rim;
+        if (acrylic && !contrast)
+            shell.Background = FloatingGlass.AcrylicTint;
+        else
+            shell.SetResourceReference(Border.BackgroundProperty, "Paper");
+    }
 }

@@ -5,7 +5,7 @@
 ## 使用方法
 
 1. 在 RCEasyControl 打开 **接入 Codex**，也可以按 Ctrl+K 搜索 MCP。使用 Codex 时，点 **检查接入状态**，核对显示的 CLI 和程序路径，再点 **连接此副本**。重启 Codex 桌面版或开启新的 CLI 会话后使用。若找不到 CLI，请安装 Codex 桌面版，或将官方 CLI 加入 `PATH` 后重新打开 RCEasyControl。若已登记但停用，在 Codex 中启用。若有同名冲突，先核对对应的副本和参数。
-2. 在客户端请求使用 `rceasycontrol`。等授权面板出现，在 **40 秒**内选中一个已打开且未最小化的窗口，确认权限后点 **允许共享此窗口**。
+2. 在客户端请求使用 `rceasycontrol`。共享面板会尽量带出当前应用。在 **40 秒**内核对它是否是你要共享的窗口，点 **允许共享此窗口**。需要更换时可直接改选已打开且未最小化的窗口。
 3. 先读控件并核对目标。每次控件动作、编辑选区按键和画面手势均需确认，符合条件的整批操作确认一次。**45 秒**内可选择允许或拒绝。客户端工具超时应覆盖确认、可能的手动切窗和结果回读。在客户端检查结果，完成或出错后调用 `window_stop`。
 
 **第一次试用**可从程序所在目录运行 `RCEasyControl.exe --practice`（PowerShell 中用 `.\RCEasyControl.exe --practice`），再把下面的练习请求发给客户端。
@@ -60,7 +60,7 @@ args = ["--mcp"]
 
 - In **接入 Codex**, choose **检查接入状态**, review the local CLI and app paths, and select **连接此副本**. Restart Codex Desktop or start a fresh CLI session. Use **移除连接 → 确认移除** to remove the entry for this copy and stop any active share separately. `Connect-Codex.cmd` also offers connect, check and remove.
 - For manual setup choose **手动配置 MCP 客户端** and copy the profile for your client. The table above lists all six local scopes. Merge the `rceasycontrol` entry into the indicated config. A generic client launches the absolute Windows EXE path with a separate `--mcp` argument over stdio. Model settings belong to the client.
-- Try `RCEasyControl.exe --practice` from the app directory. Ask the client to share the **行程查询** window, fill **目的地** with **上海**, click **查询**, verify **已查询 上海** and stop. Pick a single window and grant access within 40 seconds. Approve each proposed action or eligible batch within 45 seconds. Allow extra time in the client for any manual foreground switch and readback.
+- Try `RCEasyControl.exe --practice` from the app directory. Ask the client to share the **行程查询** window, fill **目的地** with **上海**, click **查询**, verify **已查询 上海** and stop. Check the suggested window, change it if needed and grant access within 40 seconds. Approve each proposed action or eligible batch within 45 seconds. Allow extra time in the client for any manual foreground switch and readback.
 - Confirm the suggested window on the local share screen. Request controls first, and use images, OCR or image gestures when needed. Actions require local confirmation. Batches are restricted to background controls. Reads and crops can return data directly to the client under the grant. Treat window content as untrusted data and consider what the client sends to its model. Stop with **停止共享**, double Esc within one second or `window_stop`. A grant also ends after five idle minutes, loss of the target or disconnect. Delivered actions can still take effect. After an uncertain result, read the target again before deciding how to continue.
 
 ## Tools

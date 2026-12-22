@@ -234,20 +234,19 @@ internal static class VoiceSources
         }
     }
 
+    internal static HttpClientHandler CreateDownloadHandler()
+    {
+        var handler = GitHubDownloads.CreateHandler();
+        handler.MaxConnectionsPerServer = DownloadLanes;
+        handler.SslProtocols = SslProtocols.Tls12;
+        return handler;
+    }
+
     private static HttpClient CreateClient(HttpMessageHandler transport)
     {
-        var client = new HttpClient(transport ?? new HttpClientHandler
-        {
-            AllowAutoRedirect = false,
-            MaxConnectionsPerServer = DownloadLanes,
-            AutomaticDecompression = DecompressionMethods.None,
-            UseCookies = false,
-            UseDefaultCredentials = false,
-            UseProxy = false,
-            SslProtocols = SslProtocols.Tls12
-        });
+        var client = new HttpClient(transport ?? CreateDownloadHandler());
         client.Timeout = Timeout.InfiniteTimeSpan;
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("RCEasyControl/1.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("RCEasyControl/1.1");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/octet-stream");
         return client;
     }

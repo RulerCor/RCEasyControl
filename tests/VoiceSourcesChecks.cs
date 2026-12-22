@@ -40,6 +40,7 @@ internal static class VoiceSourcesChecks
         var timer = Stopwatch.StartNew();
         try
         {
+            CheckDownloadSettings();
             CheckLocalRejections();
             CheckRetryAndResume();
             CheckSignedUrlRefresh();
@@ -74,6 +75,26 @@ internal static class VoiceSourcesChecks
         {
             Directory.Delete(root, true);
         }
+    }
+
+    private static void CheckDownloadSettings()
+    {
+        using (var first = VoiceSources.CreateDownloadHandler())
+        using (var next = VoiceSources.CreateDownloadHandler())
+        {
+            Require(first.UseProxy && first.Proxy != null && !ReferenceEquals(first.Proxy, next.Proxy),
+                "Each public download should resolve the Windows network settings independently.");
+            Require(!first.AllowAutoRedirect && !first.UseCookies && !first.UseDefaultCredentials &&
+                first.Credentials == null && !first.PreAuthenticate && first.DefaultProxyCredentials == null &&
+                first.Proxy.Credentials == null, "Unexpected automatic redirect, cookies or credentials.");
+            first.Proxy.Credentials = new NetworkCredential("test", "synthetic");
+            Require(first.Proxy.Credentials == null && next.Proxy.Credentials == null,
+                "Public requests must not retain proxy credentials.");
+            Require(first.AutomaticDecompression == DecompressionMethods.None &&
+                first.SslProtocols == System.Security.Authentication.SslProtocols.Tls12 &&
+                first.MaxConnectionsPerServer == 4, "Download range or transport limits changed.");
+        }
+        Console.WriteLine("PASS public download uses Windows network settings without cookies or credentials");
     }
 
     private static void CheckLocalRejections()

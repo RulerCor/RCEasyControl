@@ -12,6 +12,33 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
 
+// Public GitHub content only. Model endpoints keep their own credential and proxy policy.
+internal static class GitHubDownloads
+{
+    internal static HttpClientHandler CreateHandler() => new HttpClientHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        UseDefaultCredentials = false,
+        Credentials = null,
+        PreAuthenticate = false,
+        UseProxy = true,
+        Proxy = new SystemProxy(),
+        DefaultProxyCredentials = null,
+        AutomaticDecompression = DecompressionMethods.None
+    };
+
+    private sealed class SystemProxy : IWebProxy
+    {
+        // Resolve Windows settings on the first request without inheriting application proxy credentials.
+        private readonly Lazy<IWebProxy> proxy = new Lazy<IWebProxy>(WebRequest.GetSystemWebProxy);
+
+        public ICredentials Credentials { get { return null; } set { } }
+        public Uri GetProxy(Uri destination) => proxy.Value.GetProxy(destination);
+        public bool IsBypassed(Uri host) => proxy.Value.IsBypassed(host);
+    }
+}
+
 internal sealed class UpdateRelease
 {
     internal Version Version;
@@ -46,18 +73,7 @@ internal sealed class UpdateFeed : IDisposable
     private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
     private bool disposed;
 
-    internal UpdateFeed() : this(new HttpClientHandler
-    {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-        UseDefaultCredentials = false,
-        Credentials = null,
-        PreAuthenticate = false,
-        UseProxy = true,
-        Proxy = new SystemProxy(),
-        DefaultProxyCredentials = null,
-        AutomaticDecompression = DecompressionMethods.None
-    }, PublicKey)
+    internal UpdateFeed() : this(GitHubDownloads.CreateHandler(), PublicKey)
     {
     }
 
@@ -466,16 +482,6 @@ internal sealed class UpdateFeed : IDisposable
     private sealed class UpdateError : IOException
     {
         internal UpdateError(string message) : base(message) { }
-    }
-
-    private sealed class SystemProxy : IWebProxy
-    {
-        // Resolve Windows settings on the first request without inheriting application proxy credentials.
-        private readonly Lazy<IWebProxy> proxy = new Lazy<IWebProxy>(WebRequest.GetSystemWebProxy);
-
-        public ICredentials Credentials { get { return null; } set { } }
-        public Uri GetProxy(Uri destination) => proxy.Value.GetProxy(destination);
-        public bool IsBypassed(Uri host) => proxy.Value.IsBypassed(host);
     }
 
     private sealed class SignedRelease

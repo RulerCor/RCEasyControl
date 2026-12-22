@@ -42,6 +42,8 @@
 
 持续对话的音频在本机转写。识别出的文字及最近三条要求可能发给所选模型，用于判断是否在对程序说话。请留意旁人的谈话也可能被转写。连续两次无法判断语音时会自动静音。
 
+增强语音和软件更新从 GitHub 下载时会沿用 Windows 系统网络设置，无需另填代理地址。下载不会携带模型密钥。
+
 听写会自动优先使用 Windows 中文识别。未安装中文识别时可使用已装的增强语音。需要中英混说时，在 **+ → 语音** 中点 **在线安装增强语音**。如果系统中文听写可用，安装按钮和 **离线导入** 都在 **更多语音设置** 中。可同时导入两个原包，或导入兼容的语音 ZIP。核验后选 **中英混合 · 本机增强** 并保存。 [引擎原包](https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-no-tts-lib.tar.bz2) · [模型原包](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2)
 
 ## 本机查看和共享

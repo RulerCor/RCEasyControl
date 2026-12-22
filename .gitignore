@@ -27,3 +27,9 @@
 *.bin
 .env
 .env.*
+
+/tests/geometry/build-*/
+/tests/plane/build-*/
+/tests/interleave/.build/
+/tests/voice/out-*/
+/tests/latecancel/test-build-*/

@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [switch]$ManagedOnly,
     [switch]$Codex,
@@ -31,6 +31,7 @@ function Invoke-CheckGroup([string]$Name, [scriptblock]$Block) {
 }
 function Build-Check([string]$Name) {
     $sources = @("tests/$Name.cs")
+    if ($Name -eq 'VoiceRepairChecks') { $sources += 'tests/VoicePackChecks.cs' }
     if ($name -eq 'SpeechAimChecks') { $sources += 'tests/CaptureLifetimeChecks.cs' }
     if ($Name -in 'VisionChecks','WatchBoxChecks') { $sources += 'tests/GraphicsChecks.cs' }
     if ($Name -eq 'LivePanelChecks') { $sources += 'tests/LiveCalloutChecks.cs' }
@@ -45,16 +46,17 @@ function Build-Check([string]$Name) {
     if (Test-Path -LiteralPath $plugin) { Copy-Item -LiteralPath $plugin -Destination $scratch -Force }
 }
 & .\build.ps1 -ManagedOnly:$ManagedOnly
-foreach ($name in 'PlannerChecks','StorageChecks','VoiceChecks','VoicePackChecks','VoiceSourcesChecks','SapiCommandsChecks','SpokenChecks','DictationChecks','CodexPanelChecks','WorkspaceChecks','WorkflowChecks','OcrChecks','DesktopChecks','PointerChecks','RunbookChecks','GrantChecks','RangeChecks','RadioChecks','ParallelChecks','BackgroundChecks','CapturePolicyChecks','GraphicsChecks','VisionChecks','NarratorChecks','JournalChecks','VisualDeltaChecks','LeaseChecks','KeyChecks','GuideChecks','LocalGuideChecks','TrayChecks','ProfileChecks','LeadChecks','LiveMicChecks','RealtimeChecks','LiveSessionChecks','ConnectPanelChecks','LatencyChecks','LivePanelChecks','CompanionChecks','LivePictureFollowChecks','GuidePanelChecks','ContextSpeechChecks','SpeechChoiceChecks','McpManualChecks','CompanionContextChecks','AutoFlowChecks','SpeechCorpusChecks','LivePicturesChecks','CompactRawChecks','LessonChannelChecks','SpeechDisambiguationChecks','LessonPanelChecks','WatchBoxChecks','WordReviewChecks','ExpansionPanelChecks','BranchPairChecks','VisualPointerChecks','SpeechAimChecks','FollowPointChecks','FollowSwitchChecks') {
+foreach ($name in 'FrameContractChecks','JpegMemoryChecks','LiveQueueChecks','PlannerChecks','StorageChecks','VoiceChecks','VoicePackChecks','VoiceRepairChecks','VoiceSourcesChecks','SapiCommandsChecks','SpokenChecks','DictationChecks','CodexPanelChecks','WorkspaceChecks','WorkflowChecks','OcrChecks','DesktopChecks','PointerChecks','RunbookChecks','GrantChecks','RangeChecks','RadioChecks','ParallelChecks','BackgroundChecks','CapturePolicyChecks','GraphicsChecks','VisionChecks','NarratorChecks','JournalChecks','VisualDeltaChecks','LeaseChecks','KeyChecks','GuideChecks','LocalGuideChecks','TrayChecks','ProfileChecks','LeadChecks','LiveMicChecks','RealtimeChecks','LiveSessionChecks','ConnectPanelChecks','LatencyChecks','LivePanelChecks','CompanionChecks','LivePictureFollowChecks','GuidePanelChecks','ContextSpeechChecks','SpeechChoiceChecks','McpManualChecks','CompanionContextChecks','AutoFlowChecks','SpeechCorpusChecks','LivePicturesChecks','CompactRawChecks','LessonChannelChecks','SpeechDisambiguationChecks','LessonPanelChecks','WatchBoxChecks','WordReviewChecks','ExpansionPanelChecks','BranchPairChecks','VisualPointerChecks','SpeechAimChecks','FollowPointChecks','FollowSwitchChecks') {
     Invoke-CheckGroup $name {
         Build-Check $name
         $exe = Join-Path $scratch "$name.exe"
         if ($name -in 'RunbookChecks','StorageChecks') { & $exe --store-root $scratch }
-        elseif ($name -in 'RangeChecks','RadioChecks','WorkflowChecks','LeaseChecks','KeyChecks','GuideChecks','ConnectPanelChecks','LatencyChecks','LivePanelChecks','CompanionChecks','GuidePanelChecks','CompanionContextChecks','AutoFlowChecks','LessonPanelChecks','ExpansionPanelChecks','BranchPairChecks','VisualPointerChecks','SpeechAimChecks','FollowPointChecks','FollowSwitchChecks') {
+        elseif ($name -in 'LiveQueueChecks','RangeChecks','RadioChecks','WorkflowChecks','LeaseChecks','KeyChecks','GuideChecks','ConnectPanelChecks','LatencyChecks','LivePanelChecks','CompanionChecks','GuidePanelChecks','CompanionContextChecks','AutoFlowChecks','LessonPanelChecks','ExpansionPanelChecks','BranchPairChecks','VisualPointerChecks','SpeechAimChecks','FollowPointChecks','FollowSwitchChecks') {
             Build-Check 'PrivateRun'
             & (Join-Path $scratch 'PrivateRun.exe') $exe
         }
         elseif ($name -in 'LivePicturesChecks','WatchBoxChecks') { & $exe --input-desktop }
+        elseif ($name -eq 'JpegMemoryChecks') { & $exe --checks-only }
         elseif ($name -eq 'CompactRawChecks') { & $exe pixels }
         elseif ($name -eq 'SpeechCorpusChecks') { & $exe --verify }
         elseif ($name -eq 'McpManualChecks') {
@@ -152,6 +154,24 @@ Invoke-CheckGroup 'MCP' {
     & $image --codec
     if ($LASTEXITCODE) { throw 'Image encoding test failed' }
     & node tests/mcp-checks.cjs (Join-Path $scratch 'McpHarness.exe') --ocr --require-batch "--delta-exe=$delta" "--image-exe=$image" --image-edge
+}
+Invoke-CheckGroup 'DirectViewLateCancel' {
+    & ./tests/latecancel/Run-DirectViewLateCancelTests.ps1 -SourceDirectory $PSScriptRoot
+}
+Invoke-CheckGroup 'VoiceSettingsChoice' {
+    $out = Join-Path $scratch 'voice-choice'
+    & ./tests/Build-VoiceSettingsChoiceChecks.ps1 -OutDir $out
+    & (Join-Path $out 'PrivateRun.exe') (Join-Path $out 'VoiceSettingsChoiceChecks.exe')
+}
+Invoke-CheckGroup 'McpDetailOcr' {
+    Build-Check 'McpHarness'
+    Build-Check 'McpPictureChecks'
+    Build-Check 'PrivateRun'
+    $image = Join-Path $scratch 'McpPictureChecks.exe'
+    $runner = Join-Path $scratch 'PrivateRun.exe'
+    # WGC can report a zero-sized surface on an inactive desktop. Only the synthetic
+    # image fixture intersects one screen pixel. The controls fixture stays isolated.
+    & node tests/mcp-checks.cjs (Join-Path $scratch 'McpHarness.exe') --detail-ocr-only "--image-exe=$image" "--private-run=$runner" --image-edge
 }
 Invoke-CheckGroup 'Integration' {
     Build-Check 'Integration'

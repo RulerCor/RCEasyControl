@@ -78,6 +78,16 @@ $pack = Join-Path $env:LOCALAPPDATA 'RCEasyControl\Voice\zh-en-1'
 .\tests\Run-RcgApiV2Tests.ps1 -InputDesktop
 ```
 
+原生 ABI 回归要求图形模块报告 `RcgWatchPlane`（512）并导出 `RcgWatchPlaneV2`。测试将合法输出结构的载荷字段预填为非零值，检查 Read V1/V2 遇到无效请求时的清理。每次取消用例都传入独立的预置自动重置事件，检查 Read、Visit、Pair 和各观察入口的失败结果及零回调。整窗和框选的 WatchPlane 用例使用自建窗口，检查显式字节行距、右下边界的逐行像素、非法框及宿主拒绝。
+
+### 采集与语音专项测试
+
+`test.ps1` 包含对宿主回调收尾时取消的内存回归、合成选区的英文 OCR、设置页拒绝替换与取消选档测试。实际档案、模块和多窗口基准可另行测试。
+
+- [取消与原图交付](../tests/latecancel/README.md)直接编译 DirectView.cs。用内存替身验证取消、回调顺序和非法元数据。
+- [真实离线包修复](../tests/voice/README.md)需要单独下载两份校验匹配的原始归档。它使用临时目录，无需真实音频。
+- [选区与像素](../tests/geometry/README.md)、[跨窗回调](../tests/interleave/README.md)和[观察行距](../tests/plane/README.md)需要 PowerShell 7、MinGW-w64 x64 和单独的可信加速模块。未传入 `-InputDesktop` 时只编译。每次只跑一套桌面采集，测试时保持桌面解锁。
+
 ### 重复测量采集
 
 ```powershell

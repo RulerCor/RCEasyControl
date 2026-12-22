@@ -42,24 +42,52 @@ static class WindowQueue
             }
         }
     }
-    internal static async Task<IDisposable> Enter(Target target, Action<string> phase, CancellationToken ct)
+    internal static Task<IDisposable> Enter(Target target, Action<string> phase, CancellationToken ct) =>
+        Enter(target.H, phase, ct);
+
+    internal static async Task<IDisposable> Enter(IntPtr key, Action<string> phase, CancellationToken ct)
     {
-        var key = target.H;
+        ct.ThrowIfCancellationRequested();
         Entry item;
-        bool occupied;
+        Task admission;
+        CancellationTokenSource notification = null;
         lock (all)
         {
             if (!all.TryGetValue(key, out item))
                 all.Add(key, item = new Entry());
-            occupied = item.users++ > 0;
+            if (item.users++ > 0 && phase != null)
+                notification = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            // Reserve the position before reporting the wait. A slow status callback
+            // must not let a later caller join ahead of this one.
+            admission = item.mutex.WaitAsync(notification?.Token ?? ct);
         }
         try
         {
-            if (occupied)
-                phase?.Invoke("等待同一窗口中的任务结束");
-            await item.mutex.WaitAsync(ct).ConfigureAwait(false);
+            if (notification != null)
+            {
+                try { phase("正在等待此窗口上的其他任务结束。"); }
+                catch
+                {
+                    notification.Cancel();
+                    // The lease may already have been handed over while reporting.
+                    try
+                    {
+                        await admission.ConfigureAwait(false);
+                        item.mutex.Release();
+                    }
+                    catch (OperationCanceledException) { }
+                    throw;
+                }
+            }
+            await admission.ConfigureAwait(false);
+            if (ct.IsCancellationRequested)
+            {
+                item.mutex.Release();
+                ct.ThrowIfCancellationRequested();
+            }
             return new Lease(key, item);
         }
         catch { Release(key, item); throw; }
+        finally { notification?.Dispose(); }
     }
 }

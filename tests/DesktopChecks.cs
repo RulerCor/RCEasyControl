@@ -115,13 +115,19 @@ static class DesktopChecks
 
         var foreground = Native.GetForegroundWindow();
         Point cursor, after;
-        Native.GetCursorPos(out cursor);
+        bool cursorAvailable = Native.GetCursorPos(out cursor);
         Assert(Desktop.Direct(view, set) && Desktop.Direct(view, press), "WinForms direct routes");
         Desktop.Apply(view, set, NoCancel, true);
         Desktop.Apply(view, press, NoCancel, true);
         Assert(Eventually(target, v => v.items.Any(x => x.name == "Result 南京")), "WinForms result");
-        Native.GetCursorPos(out after);
-        Assert(Native.GetForegroundWindow() == foreground && after == cursor, "direct action moved foreground or cursor");
+        bool afterAvailable = Native.GetCursorPos(out after);
+        var currentForeground = Native.GetForegroundWindow();
+        bool stableForeground = foreground != IntPtr.Zero && currentForeground == foreground;
+        bool stableCursor = cursorAvailable && afterAvailable && after == cursor;
+        Console.WriteLine("Direct WinForms observations: foreground_known={0}, foreground_stable={1}, fixture_foreground={2}, cursor_known={3}, cursor_stable={4}",
+            foreground != IntPtr.Zero && currentForeground != IntPtr.Zero, stableForeground,
+            currentForeground == target.H, cursorAvailable && afterAvailable, stableCursor);
+        Assert(stableForeground && stableCursor, "Foreground or cursor changed or could not be verified during direct actions.");
 
         var changed = Desktop.Scan(target, false, NoCancel);
         var toggle = Desktop.Parse(changed, "切换 Enable fixture");

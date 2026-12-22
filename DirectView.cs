@@ -59,18 +59,12 @@ static partial class GraphicsBridge
             {
                 token.ThrowIfCancellationRequested();
                 int sw = f.sourceWidth, sh = f.sourceHeight, w = f.width, h = f.height;
-                int rw = crop ? region.Width : sw, rh = crop ? region.Height : sh;
                 bool second = ++count == 2 && pair;
                 bool full = exact && !second;
-                if ((count != 1 && !second) || f.bytes != Marshal.SizeOf<Plane>() || f.pixels == IntPtr.Zero ||
-                    sw < 1 || sh < 1 || sw > 16384 || sh > 16384 || (long)sw * sh > 32000000 ||
-                    w < 1 || h < 1 || w > rw || h > rh || pitch < w * 4 || pitch > 131072 ||
-                    (long)pitch * h > int.MaxValue || f.route == 0 || f.route > 6 || crop != (f.route == 5 || f.route == 6) ||
-                    crop && (expectedWidth != sw || expectedHeight != sh) ||
-                    f.route == 3 && !classic || full && (f.route != (crop ? 5u : 1u) || w != rw || h != rh) ||
-                    second && (observed.sourceWidth != sw || observed.sourceHeight != sh || Math.Max(rw, rh) <= maximum ||
-                        f.route != 2 && f.route != 4 || Math.Abs((long)w * rh - (long)h * rw) > Math.Max(rw, rh)) ||
-                    !full && Math.Max(w, h) != Math.Min(maximum, Math.Max(rw, rh)))
+                if ((count != 1 && !second) ||
+                    !ValidReadPlane(f, full, classic && !pair, maximum, region, expectedWidth, expectedHeight) ||
+                    !ValidPitch(w, h, pitch) ||
+                    second && (observed.sourceWidth != sw || observed.sourceHeight != sh || Math.Max(sw, sh) <= maximum))
                     return unchecked((int)0x80070057);
                 if (pair && full && Math.Max(w, h) > maximum)
                     original = ExactPixels.CopyFrom(f.pixels, (int)pitch, w, h);
@@ -115,6 +109,7 @@ static partial class GraphicsBridge
                 metadata.width != observed.width || metadata.height != observed.height || metadata.route != observed.route)
                 return null;
             t.Check();
+            token.ThrowIfCancellationRequested();
             if (preview == null)
                 return image;
             originals.Add(preview, original);

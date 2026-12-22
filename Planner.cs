@@ -10,6 +10,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
+using System.Windows.Media.Imaging;
 
 static class Json
 {
@@ -236,10 +237,9 @@ History entries record requests already made, not confirmed results. Use the lat
         {
             if ((long)image.PixelWidth * image.PixelHeight > 12000000)
                 throw new InvalidOperationException("窗口图像过大。请关闭画面后重试。");
-            byte[] jpeg = image.IsFrozen
-                ? await Task.Run(() => Native.Encode(image), ct).ConfigureAwait(false)
-                : Native.Encode(image);
-            string url = ImageUrl(jpeg);
+            string url = image.IsFrozen
+                ? await Task.Run(() => ImageUrl(image), ct).ConfigureAwait(false)
+                : ImageUrl(image);
             if (responses)
                 content.Add(new
                 {
@@ -350,11 +350,15 @@ History entries record requests already made, not confirmed results. Use the lat
         return pt;
     }
 
-    static string ImageUrl(byte[] jpeg)
+    internal static string ImageUrl(BitmapSource image)
     {
-        if (jpeg.Length > 3 * 1024 * 1024)
-            throw new InvalidOperationException("窗口图像过大。请关闭画面后重试。");
-        return "data:image/jpeg;base64," + Convert.ToBase64String(jpeg);
+        using (var jpeg = new MemoryStream())
+        {
+            Native.WriteImage(image, jpeg);
+            if (jpeg.Length > 3 * 1024 * 1024)
+                throw new InvalidOperationException("窗口图像过大。请关闭画面后重试。");
+            return "data:image/jpeg;base64," + Convert.ToBase64String(jpeg.GetBuffer(), 0, (int)jpeg.Length);
+        }
     }
 
     static bool IsAction(string op) => op == "set" || op == "press" || op == "toggle" || op == "select" || op == "range" || op == "scroll";

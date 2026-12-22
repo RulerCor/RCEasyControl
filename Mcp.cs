@@ -29,6 +29,8 @@ sealed class Mcp
     const int ImageByteLimit = 5 * 1024 * 1024;
     const int ImageReplyByteLimit = 8000000;
     const string ImageTooLarge = "编码后的画面超过 5 MiB。请用 JPEG、缩小局部区域，或仅观察控件。";
+    const string DetailObservation = "请调用 window_observe 重新观察后再执行操作。取下一张局部图前须重新获取完整画面。";
+    const string DetailExpired = "局部观察已失效。" + DetailObservation;
     readonly IWindowHost host;
     readonly object requests = new object();
     // Keep protocol reads and revocation independent of a slow stdout consumer.
@@ -38,6 +40,7 @@ sealed class Mcp
         public int Turn;
         public object Id;
         public Session Scope;
+        public Frame Detail;
     }
     readonly BlockingCollection<Outgoing> replies = new BlockingCollection<Outgoing>(64);
     int queuedChars;
@@ -64,6 +67,7 @@ sealed class Mcp
             {"image",new{type="boolean",description="Include a window image if granted. Off by default."}},
             {"format",new{type="string",@enum=new[]{"jpeg","jpeg_hd","png"},description="画面默认使用 JPEG 质量 84。jpeg_hd 使用质量 92，png 无损。window_observe 须同时传入 image:true。"}},
             {"ocr",new{type="boolean",description="Include local text recognition if authorized."}},
+            {"original_ocr",new{type="boolean",description="Off by default. With ocr:true and image and OCR grants, read original crop pixels locally for small text. The source crop is limited to a 4096-pixel longest side and 9000000 pixels. Returns OCR coordinates in the preview and no action token."}},
             {"absent",new{type="boolean"}},
             {"timeout_ms",new{type="integer",minimum=0,maximum=15000}},
             {"op",new{type="string",@enum=new[]{"set","press","toggle","select","range","scroll"}}},
@@ -127,7 +131,7 @@ sealed class Mcp
         add("window_batch", "Ask once to perform 2–12 ordered, distinct, low-risk background controls. Requires background-only mode. Each step has id, op, and text for set. Changes may stop a partially completed batch. Never replay it.", "token steps", "image ocr");
         add("window_point", "User-confirmed background gesture on the latest authorized image. Image pixel coordinates only. For drag pass end_x/end_y. For scroll pass delta in notches, positive is up. Prefer window_act.", "token gesture x y", "end_x end_y delta image ocr");
         add("window_wait", "Wait for a label to appear or disappear. No new action is sent. Only searches controls unless OCR is requested. Default 4 seconds.", "text", "absent timeout_ms ocr");
-        add("window_detail", "Read a new detailed image of a rectangle in the preceding full image, in that image's pixels. Controls still describe the selected window. No pointing on a cropped image. Re-observe before pointing or taking another crop.", "token x y width height", "ocr format");
+        add("window_detail", "Read a new crop in the preceding full image's pixels. Controls still describe the selected window. Re-observe a full image before pointing or taking another crop. Use ocr:true and original_ocr:true to read small text from the original crop locally. In that mode, call window_observe again before any action.", "token x y width height", "ocr format original_ocr");
         add("window_wait_change", "Compare a fresh window image with the last full image. Optional x,y,width,height restrict detection to a region. Returns the changed bounding rectangle and new full image. Visual change alone does not prove success.", "token", "x y width height timeout_ms format");
         add("window_keys", "Ask to change the selection of one native background edit control using Ctrl+A, Home, End, Ctrl+Home or Ctrl+End. Shift extends a collapsed selection. Does not read or copy selected text.", "token id chord", "image ocr");
         add("window_stop", "Cancel pending actions and revoke the current grant. Always use when finished.", "", "");
@@ -285,7 +289,7 @@ sealed class Mcp
         return steps.ToArray();
     }
     const string NeedObservation = "无法继续增量观察，请省略 since 重新调用 window_observe 读取完整控件。";
-    async Task<(object Result, string Token, bool HasImage)> Call(string name, Map a, Session s, string baseline, CancellationToken cancel)
+    async Task<(object Result, string Token, bool HasImage, Frame Detail)> Call(string name, Map a, Session s, string baseline, CancellationToken cancel)
     {
         Desktop.Require(s != null && s.Active, "没有共享窗口。请先调用 window_share。");
         using (var linked = CancellationTokenSource.CreateLinkedTokenSource(s.Token, cancel))
@@ -303,6 +307,8 @@ sealed class Mcp
             Desktop.Require(!img || s.Picture, "用户未允许画面。");
             var encoding = ReadEncoding(a, img);
             var ocr = Flag(a, "ocr");
+            var originalOcr = Flag(a, "original_ocr");
+            Desktop.Require(!originalOcr || ocr, "original_ocr:true 需要明确设置 ocr:true。");
             var only = Flag(a, "active_only");
             var filter = Str(a, "filter", 120);
             Desktop.Require(!ocr || s.Ocr, "用户未允许本机文字识别。");
@@ -324,10 +330,15 @@ sealed class Mcp
             {
                 var previous = s.Match(Str(a, "token", 64));
                 var selection = Region(a);
-                var source = Session.RegionOf(previous, selection);
-                CheckImageSize(source.Width, source.Height);
-                frame = await s.Detail(previous, selection, ocr, ct).ConfigureAwait(false);
-                message = "已读取局部画面";
+                if (!originalOcr)
+                {
+                    var source = Session.RegionOf(previous, selection);
+                    CheckImageSize(source.Width, source.Height);
+                }
+                // Detail limits the original crop before capture; EncodeImage limits the returned preview.
+                frame = await s.Detail(previous, selection, ocr, ct, readOriginalForOcr: originalOcr).ConfigureAwait(false);
+                Desktop.Require(!originalOcr || frame.View.token == null && !frame.PointGrant, DetailObservation);
+                message = originalOcr ? "已精读局部文字" : "已读取局部画面";
             }
             else if (name == "window_wait_change")
             {
@@ -383,17 +394,20 @@ sealed class Mcp
             var picture = img ? EncodeImage(frame.View.image, encoding, ct) : null;
             ct.ThrowIfCancellationRequested();
             Desktop.Require(s == host.Current, "共享已取消。若操作已发出，请勿重复提交。");
+            Desktop.Require(!originalOcr || s.Last == frame, DetailExpired);
             host.Report(s, frame, message);
             var content = new List<object> { new { type = "text", text = Json.Dump(frame.Data(s.Strict, s.Points && img, filter, only, previousObservation)) } };
             if (picture != null)
                 content.Add(picture);
+            if (originalOcr)
+                content.Add(new { type = "text", text = DetailObservation });
             ct.ThrowIfCancellationRequested();
             bool eligible = name == "window_observe" && !frame.View.truncated && !img && !ocr && !only && filter.Length == 0;
             return (new
             {
                 content,
                 isError = false
-            }, eligible ? frame.View.token : null, img);
+            }, eligible ? frame.View.token : null, img, originalOcr ? frame : null);
         }
     }
     internal static string SerializeImageReply(object reply, object id)
@@ -413,12 +427,12 @@ sealed class Mcp
             result = Text("画面响应超过 MCP 单行上限。请用 JPEG、缩小局部区域，或仅观察控件。", true)
         });
     }
-    void Send(object reply, int turn = -1, object id = null, Session scope = null, bool hasImage = false)
+    void Send(object reply, int turn = -1, object id = null, Session scope = null, bool hasImage = false, Frame detail = null)
     {
         if (ended)
             return;
         string line = hasImage ? SerializeImageReply(reply, id) : Json.Dump(reply);
-        var record = new Outgoing { Payload = line, Turn = turn, Id = id, Scope = scope };
+        var record = new Outgoing { Payload = line, Turn = turn, Id = id, Scope = scope, Detail = detail };
         try
         {
             if (Interlocked.Add(ref queuedChars, line.Length) <= 8000000 && replies.TryAdd(record))
@@ -450,6 +464,8 @@ sealed class Mcp
                             id = record.Id,
                             result = Text("共享已取消。若操作已发出，请勿重复提交。", true)
                         });
+                    else if (record.Detail != null && record.Scope.Last != record.Detail)
+                        line = Json.Dump(new { jsonrpc = "2.0", id = record.Id, result = Text(DetailExpired, true) });
                     output.WriteLine(line);
                 }
             }
@@ -516,6 +532,7 @@ sealed class Mcp
             Session scope = null;
             string nextToken = null;
             bool hasImage = false;
+            Frame detail = null;
             try
             {
                 Desktop.Require(!args.Keys.Except(allowed).Any(), "未知工具或参数。");
@@ -529,7 +546,7 @@ sealed class Mcp
                     scope = host.Current;
                     if (scope != null && !scope.Active)
                         scope = null;
-                    (result, nextToken, hasImage) = await Call(name, args, scope, baseline, pending.Token).ConfigureAwait(false);
+                    (result, nextToken, hasImage, detail) = await Call(name, args, scope, baseline, pending.Token).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException) { result = Text("已取消，请勿重复提交。", true); }
@@ -540,6 +557,7 @@ sealed class Mcp
                 {
                     result = Text("本次操作已取消。请先检查窗口，未确认结果时请勿重复提交。", true);
                     nextToken = null;
+                    detail = null;
                 }
                 if (nextToken != null)
                 {
@@ -562,7 +580,7 @@ sealed class Mcp
                     jsonrpc = "2.0",
                     id,
                     result
-                }, turn, id, scope, hasImage);
+                }, turn, id, scope, hasImage, detail);
             }
             catch (Exception)
             {

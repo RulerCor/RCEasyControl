@@ -179,6 +179,7 @@ sealed partial class LiveSession : IDisposable
         readonly Item item;
         readonly string op, name, nativeName, kind, runtimeId, richClass;
         readonly double? minimum, maximum, position;
+        readonly bool? selected, checkState;
         readonly bool direct;
         readonly IntPtr handle;
         readonly Rect bounds;
@@ -196,6 +197,8 @@ sealed partial class LiveSession : IDisposable
             minimum = item.minimum;
             maximum = item.maximum;
             position = item.position;
+            selected = item.selected;
+            checkState = item.checkState;
             direct = item.direct;
             handle = item.hwnd;
             bounds = item.bounds;
@@ -207,13 +210,16 @@ sealed partial class LiveSession : IDisposable
             current.op == op && current.name == name && current.nativeName == nativeName && current.kind == kind &&
             current.rid == runtimeId && current.richClass == richClass && current.minimum == minimum &&
             current.maximum == maximum && current.position == position && current.direct == direct &&
-            current.hwnd == handle && ReferenceEquals(current.node, node) && ReferenceEquals(current.radio, radio);
+            current.selected == selected && current.checkState == checkState &&
+            current.hwnd == handle && current.bounds == bounds &&
+            ReferenceEquals(current.node, node) && ReferenceEquals(current.radio, radio);
 
         internal bool CanLocate => !string.IsNullOrWhiteSpace(runtimeId) && Usable(bounds) &&
             (handle != IntPtr.Zero || node != null);
 
         internal bool MatchesLocation(Item fresh) => CanLocate && item.bounds == bounds &&
-            fresh != null && fresh.bounds == bounds && fresh.hwnd == handle && Desktop.SameItem(item, fresh);
+            fresh != null && fresh.bounds == bounds && fresh.hwnd == handle &&
+            fresh.selected == selected && fresh.checkState == checkState && Desktop.SameItem(item, fresh);
     }
 
     enum WorkKind
@@ -773,10 +779,37 @@ sealed partial class LiveSession : IDisposable
 
     async Task<long> Apply(Work work)
     {
+        bool waited = false;
+        // Only action reviews take the queue. Reading, listening and model replies
+        // can continue independently until the user asks to review a specific step.
+        using var lease = await WindowQueue.Enter(handle, message =>
+        {
+            waited = true;
+            lock (gate)
+                if (!closed && !work.Token.IsCancellationRequested && ReferenceEquals(running, work))
+                    Present(State.Reviewing, message);
+        }, work.Token).ConfigureAwait(false);
         var candidate = work.Proposal;
         var step = new Step { id = candidate.Id, op = candidate.Op, text = candidate.Text };
+        var controls = waited ? window as ICalloutWindow : null;
+        Frame fresh = null;
+        if (controls != null)
+        {
+            // A predecessor may have changed this window. Compare against a new
+            // controls-only read without replacing the frame the suggestion names.
+            lock (gate)
+                VerifyReview(work, true);
+            fresh = await controls.ReadGuideControls(work.Token).ConfigureAwait(false);
+        }
         lock (gate)
+        {
             VerifyReview(work, true);
+            var original = work.Binding;
+            if (controls != null && (!original.Controls.TryGetValue(step.id, out var identity) ||
+                MatchCallout(original, step.id, identity, fresh) == null))
+                throw new InvalidOperationException(NeedObservation);
+            Present(State.Reviewing, "");
+        }
         await window.Act(work.Binding.Frame, step, review => Confirm(work, review), work.Token).ConfigureAwait(false);
         lock (gate)
         {
@@ -840,7 +873,6 @@ sealed partial class LiveSession : IDisposable
                 return false;
             }
             work.Approved = true;
-            work.Stop.CancelAfter(Timeout.InfiniteTimeSpan);
             Present(State.Applying, "");
             return true;
         }
@@ -889,7 +921,9 @@ sealed partial class LiveSession : IDisposable
                 if (work.Declined)
                     Present(State.Declined, "本次操作已拒绝。");
                 else if (cancelled && !work.Approved)
-                    Present(State.Interrupted, "本轮实时协作已取消。");
+                    Present(State.Interrupted, work.Kind == WorkKind.Review &&
+                        DateTime.UtcNow - work.Binding.Observation.CapturedUtc >= RealtimeLink.ObservationLifetime
+                        ? NeedObservation : "本轮实时协作已取消。");
                 else
                     Present(State.Failed, message);
             }

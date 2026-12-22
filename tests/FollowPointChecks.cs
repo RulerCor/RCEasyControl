@@ -63,6 +63,7 @@ internal static class FollowPointChecks
                 ("高风险与语义不明按钮", Risk),
                 ("后台拒绝 UIA、允许定向消息", Background),
                 ("先定位再开关、同状态、批准时变化与实际回读", LinkedSwitch),
+                ("同窗排队、停止、过期和核对占用", WaitForTarget),
                 ("两块面板各自核对", ParallelPanels)
             };
             var wpf = new (string Name, Func<Rig, Task> Run)[]
@@ -664,6 +665,45 @@ internal static class FollowPointChecks
 
         public ControlLeaseObservation Read() => sample;
         public void Dispose() { }
+    }
+
+    static async Task WaitForTarget(Rig rig)
+    {
+        await rig.Locate();
+        using (var held = await WindowQueue.Enter(rig.Primary.Target, null, CancellationToken.None))
+        {
+            rig.Start(Follow, false);
+            await Until(() => rig.State.Contains("等待此窗口"), "等待同窗让出");
+            Require(!rig.Panel.FollowSheet && rig.Primary.Clicks == 0, "排队时不得确认或点击。");
+            Click(rig.Panel.Get<Button>("Stop"));
+            await rig.Idle();
+        }
+        Require(rig.Primary.Clicks == 0, "停止后不得恢复排队任务。");
+
+        await rig.Locate();
+        using (var held = await WindowQueue.Enter(rig.Primary.Target, null, CancellationToken.None))
+        {
+            rig.Start(Follow, false);
+            await Until(() => rig.State.Contains("等待此窗口"), "再次同窗排队");
+            rig.Panel.FollowClock = () => DateTime.UtcNow.AddMinutes(2);
+        }
+        await rig.Idle();
+        rig.Rejected("已过期");
+        rig.Panel.FollowClock = () => DateTime.UtcNow;
+
+        await rig.Locate();
+        using (var held = await WindowQueue.Enter(rig.Primary.Target, null, CancellationToken.None))
+        {
+            rig.Start(Follow, false);
+            await Until(() => rig.State.Contains("等待此窗口"), "正常排队");
+        }
+        await Until(() => rig.Panel.FollowSheet, "轮到跟随任务核对");
+        using var limit = new CancellationTokenSource(Limit);
+        var next = WindowQueue.Enter(rig.Primary.Target, null, limit.Token);
+        Require(!next.IsCompleted, "等待核对时必须保持同窗独占。");
+        await rig.Accept();
+        using var released = await next;
+        Require(rig.Primary.Clicks == 1, "同窗排队后只执行一次。");
     }
 
     static async Task ParallelPanels(Rig first)

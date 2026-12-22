@@ -43,6 +43,11 @@ static partial class GraphicsBridge
     }
     [UnmanagedFunctionPointer(CallingConvention.Winapi)]
     delegate int BoxWatchFn(ref Request req, ref PreviewBox region, uint interval, uint duration, PreviewFn callback, IntPtr context);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    delegate int PreviewPlaneFn(IntPtr plane, uint pitch, IntPtr context);
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    delegate int WatchPlaneFn(ref Request req, IntPtr box, uint interval, uint duration, PreviewPlaneFn callback, IntPtr context);
+    internal static bool CanWatchPlane => CanWatch && (Capabilities.features & 512) != 0 && plugin.Value.WatchPlane != null;
     internal static bool CanWatchBox => CanWatch && (Capabilities.features & 256) != 0 && plugin.Value.WatchBox != null;
 
     // This is a synchronous callback. A plane is borrowed only until the callback returns.
@@ -78,7 +83,9 @@ static partial class GraphicsBridge
         SafeWaitHandle handle = ct.WaitHandle.SafeWaitHandle;
         ExceptionDispatchInfo error = null;
         bool held = false;
-        PreviewFn callback = (ptr, context) =>
+        bool strided = CanWatchPlane;
+        GCHandle pinned = default;
+        int Receive(IntPtr ptr, uint pitch, IntPtr context)
         {
             try
             {
@@ -87,6 +94,7 @@ static partial class GraphicsBridge
                 Native.RequireVisibleFrame(target.H);
                 if (ptr == IntPtr.Zero)
                 {
+                    Desktop.Require(pitch == 0, "观察检查参数无效。");
                     Desktop.CheckCapture(target, ct);
                     ct.ThrowIfCancellationRequested();
                     return 0;
@@ -96,19 +104,22 @@ static partial class GraphicsBridge
                     (tile.HasValue ?
                         pixels.route == 7 && pixels.sourceWidth == box.sourceWidth && pixels.sourceHeight == box.sourceHeight &&
                         pixels.width == box.width && pixels.height == box.height :
-                        pixels.route == 1 || pixels.route == 2 || pixels.route == 4) &&
+                        ValidReadPlane(pixels, false, false, maximum, Int32Rect.Empty, 0, 0)) &&
                     pixels.sourceWidth >= 1 && pixels.sourceHeight >= 1 &&
                     pixels.sourceWidth <= 16384 && pixels.sourceHeight <= 16384 &&
                     (long)pixels.sourceWidth * pixels.sourceHeight <= 32000000 &&
                     pixels.width > 0 && pixels.height > 0 && pixels.width <= maximum && pixels.height <= maximum &&
                     pixels.width <= pixels.sourceWidth && pixels.height <= pixels.sourceHeight, "实时画面尺寸无效。");
+                if (!strided)
+                    pitch = checked((uint)pixels.width * 4);
+                Desktop.Require(ValidPitch(pixels.width, pixels.height, pitch), "观察画面行距无效。");
                 var view = Desktop.ReadView(target, true, ct, true);
                 Desktop.Require(!view.truncated, Desktop.Incomplete);
                 target.Check();
                 Native.RequireVisibleFrame(target.H);
                 ct.ThrowIfCancellationRequested();
                 view.image = BitmapSource.Create(pixels.width, pixels.height, 96, 96, PixelFormats.Bgra32, null,
-                    pixels.pixels, pixels.width * pixels.height * 4, pixels.width * 4);
+                    pixels.pixels, checked((pixels.height - 1) * (int)pitch + pixels.width * 4), (int)pitch);
                 view.image.Freeze();
                 view.token = null;
                 view.frameRoute = pixels.route;
@@ -125,15 +136,26 @@ static partial class GraphicsBridge
                 error = ExceptionDispatchInfo.Capture(e);
                 return unchecked((int)0x80004004);
             }
-        };
+        }
+        PreviewPlaneFn planeCallback = Receive;
+        PreviewFn callback = (ptr, context) => Receive(ptr, 0, context);
         try
         {
             handle.DangerousAddRef(ref held);
             req.cancelled = handle.DangerousGetHandle();
             using var native = Lifetime.EnterNative();
-            int hr = tile.HasValue ?
-                plugin.Value.WatchBox(ref req, ref box, (uint)interval, (uint)duration, callback, IntPtr.Zero) :
-                plugin.Value.Watch(ref req, (uint)interval, (uint)duration, callback, IntPtr.Zero);
+            int hr;
+            if (strided)
+            {
+                if (tile.HasValue)
+                    pinned = GCHandle.Alloc(box, GCHandleType.Pinned);
+                hr = plugin.Value.WatchPlane(ref req, pinned.IsAllocated ? pinned.AddrOfPinnedObject() : IntPtr.Zero,
+                    (uint)interval, (uint)duration, planeCallback, IntPtr.Zero);
+            }
+            else
+                hr = tile.HasValue ?
+                    plugin.Value.WatchBox(ref req, ref box, (uint)interval, (uint)duration, callback, IntPtr.Zero) :
+                    plugin.Value.Watch(ref req, (uint)interval, (uint)duration, callback, IntPtr.Zero);
             ct.ThrowIfCancellationRequested();
             error?.Throw();
             if (hr == unchecked((int)0x80070005))
@@ -149,6 +171,9 @@ static partial class GraphicsBridge
         {
             if (held)
                 handle.DangerousRelease();
+            if (pinned.IsAllocated)
+                pinned.Free();
+            GC.KeepAlive(planeCallback);
             GC.KeepAlive(callback);
         }
     }

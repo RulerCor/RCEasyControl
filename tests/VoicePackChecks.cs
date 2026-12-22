@@ -23,6 +23,7 @@ internal static class VoicePackChecks
     private static readonly BindingFlags PrivateStatic = BindingFlags.NonPublic | BindingFlags.Static;
     private static readonly MethodInfo FixtureInstall = typeof(VoicePack).GetMethod("Install", PrivateStatic);
     private static readonly MethodInfo FixtureOpen = typeof(VoicePack).GetMethod("OpenPack", PrivateStatic);
+    private static readonly MethodInfo FixtureInspect = typeof(VoicePack).GetMethod("Inspect", PrivateStatic);
     private static readonly Dictionary<string, byte[]> Payload = Names.ToDictionary(
         name => name, name => Encoding.UTF8.GetBytes("Offline voice pack check: " + name + "\n"));
 
@@ -54,6 +55,9 @@ internal static class VoicePackChecks
             CheckRollback(root, zip, manifest);
             CheckFilesystemLinks(root, zip, manifest);
             CheckConcurrentInstalls(root, zip, manifest);
+            CheckInspectionAndManualRecovery(root, zip, manifest);
+            CheckInstallExclusion(root, zip);
+            CheckRollbackPreservesForeignFile(root, zip, manifest);
             Console.WriteLine("PASS: offline ZIP, hash, exactness, locking, rollback, links and concurrency ({0:F2} s).",
                 timer.Elapsed.TotalSeconds);
             if (args.Length == 1)
@@ -305,6 +309,145 @@ internal static class VoicePackChecks
         }
     }
 
+    private static void CheckInspectionAndManualRecovery(string root, string zip, Array manifest)
+    {
+        string destination = Path.Combine(root, "repair", "pack");
+        string backup = destination + ".backup";
+        string file = Path.Combine(destination, Names[0]);
+        string last = Path.Combine(destination, Names.Last());
+        string extra = Path.Combine(destination, "keep.txt");
+        VoicePack.Inspection Inspect() =>
+            (VoicePack.Inspection)Invoke(FixtureInspect, destination, manifest, CancellationToken.None);
+
+        Require(Inspect().Status == VoicePack.State.Missing && !Directory.Exists(Path.GetDirectoryName(destination)),
+            "Inspecting an absent pack wrote to disk.");
+        Install(zip, destination, manifest);
+        Require(Inspect().Status == VoicePack.State.Verified, "A valid pack did not verify.");
+        byte[] damaged = (byte[])Payload[Names[0]].Clone();
+        damaged[0] ^= 1;
+        File.WriteAllBytes(file, damaged);
+        var result = Inspect();
+        Require(result.Status == VoicePack.State.Damaged && result.Detail.Contains("SHA-256") &&
+            result.Detail.Contains(Names[0]), "Same-size corruption lacked a hash diagnosis.");
+
+        using (File.Open(last, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+            Require(Inspect().Status == VoicePack.State.Busy, "An earlier hash mismatch masked a file in use.");
+        File.WriteAllText(extra, "keep");
+        Require(Inspect().Status == VoicePack.State.Unsafe, "An unexpected entry was classified as repairable.");
+        Expect<InvalidDataException>(() => Install(zip, destination, manifest));
+        Require(File.ReadAllText(extra) == "keep", "An unexpected file was changed.");
+        File.Delete(extra);
+
+        File.Delete(last);
+        Directory.CreateDirectory(last);
+        Require(Inspect().Status == VoicePack.State.Unsafe, "A directory under an expected file name was accepted.");
+        Directory.Delete(last);
+        if (new DriveInfo(Path.GetPathRoot(root)).DriveFormat == "NTFS")
+        {
+            string target = Path.Combine(root, "diagnosis junction target");
+            Directory.CreateDirectory(target);
+            MakeJunction(last, target);
+            try
+            {
+                Require(Inspect().Status == VoicePack.State.Unsafe, "A reparse point was mistaken for ordinary damage.");
+                Require(!Directory.EnumerateFileSystemEntries(target).Any(), "Inspection wrote to the junction target.");
+            }
+            finally { Directory.Delete(last); }
+        }
+        File.WriteAllBytes(file, Payload[Names[0]]);
+        result = Inspect();
+        Require(result.Status == VoicePack.State.Damaged && result.Detail.Contains(Names.Last()),
+            "Missing files lacked a diagnosis.");
+        File.WriteAllBytes(last, Array.Empty<byte>());
+        result = Inspect();
+        Require(result.Status == VoicePack.State.Damaged && result.Detail.Contains("大小"), "Wrong size lacked a diagnosis.");
+        using (var cancelled = new CancellationTokenSource())
+        {
+            cancelled.Cancel();
+            Expect<OperationCanceledException>(() => Invoke(FixtureInspect, destination, manifest, cancelled.Token));
+        }
+        Expect<InvalidDataException>(() => Install(zip, destination, manifest));
+        Require(File.ReadAllBytes(last).Length == 0 && !Directory.Exists(backup),
+            "Read-only inspection or a normal install moved or replaced the original.");
+
+        // Simulate the user's rename and recovery, including a cancelled reinstall.
+        Directory.Move(destination, backup);
+        using (var cancel = new CancellationTokenSource())
+        {
+            var progress = new ProgressSink(value => { if (value >= 90) cancel.Cancel(); });
+            Expect<OperationCanceledException>(() => Install(zip, destination, manifest, progress, cancel.Token));
+        }
+        Require(Inspect().Status == VoicePack.State.Missing && File.ReadAllBytes(Path.Combine(backup, Names.Last())).Length == 0,
+            "A cancelled reinstall changed the backup or published the new pack.");
+        Install(zip, destination, manifest);
+        Require(Inspect().Status == VoicePack.State.Verified && Directory.Exists(backup), "Reinstall lost the original.");
+        Directory.Move(destination, destination + ".new");
+        Directory.Move(backup, destination);
+        Require(File.ReadAllBytes(last).Length == 0 && Inspect().Status == VoicePack.State.Damaged,
+            "Manual recovery did not restore the original contents.");
+        NoStagingDirectories(Path.GetDirectoryName(destination));
+        Console.WriteLine("PASS: explicit SHA-256 diagnosis, safe stop and manual recovery.");
+    }
+
+    private static void CheckInstallExclusion(string root, string zip)
+    {
+        string destination = Path.Combine(root, "source gate");
+        using (var entered = new ManualResetEventSlim())
+        using (var release = new ManualResetEventSlim())
+        using (var cancel = new CancellationTokenSource())
+        {
+            var progress = new ProgressSink(value =>
+            {
+                if (value != 0)
+                    return;
+                entered.Set();
+                Require(release.Wait(TimeSpan.FromSeconds(5)), "Holding the first install timed out.");
+            });
+            string[] selection = { zip };
+            Task first = VoiceSources.InstallAsync(selection, destination, progress, cancel.Token);
+            try
+            {
+                Require(entered.Wait(TimeSpan.FromSeconds(5)), "The first install never entered source handling.");
+                Expect<InvalidOperationException>(() => VoiceSources.InstallAsync(selection, destination.ToUpperInvariant(),
+                    null, CancellationToken.None).GetAwaiter().GetResult(), "另一个程序");
+            }
+            finally
+            {
+                cancel.Cancel();
+                release.Set();
+                Expect<OperationCanceledException>(() => first.GetAwaiter().GetResult());
+            }
+            Expect<InvalidDataException>(() => VoiceSources.InstallAsync(selection, destination,
+                null, CancellationToken.None).GetAwaiter().GetResult());
+        }
+        Require(!Directory.Exists(destination), "A rejected import created the target.");
+        Console.WriteLine("PASS: competing imports stop, and cancellation releases the install slot.");
+    }
+
+    private static void CheckRollbackPreservesForeignFile(string root, string zip, Array manifest)
+    {
+        string parent = Path.Combine(root, "foreign");
+        string destination = Path.Combine(parent, "pack");
+        string replacement = null;
+        using (var cancel = new CancellationTokenSource())
+        {
+            var progress = new ProgressSink(value =>
+            {
+                if (value != 90)
+                    return;
+                string stage = Directory.EnumerateDirectories(parent, ".voice-import-*").Single();
+                replacement = Path.Combine(stage, Names[0]);
+                File.Delete(replacement);
+                File.WriteAllText(replacement, "foreign data");
+                cancel.Cancel();
+            });
+            Expect<OperationCanceledException>(() => Install(zip, destination, manifest, progress, cancel.Token));
+        }
+        Require(!Directory.Exists(destination) && File.ReadAllText(replacement) == "foreign data",
+            "Cancellation deleted a replacement file it did not create.");
+        Console.WriteLine("PASS: rollback preserved a foreign replacement in staging.");
+    }
+
     private static void CheckRealPack(string root, string zip)
     {
         string destination = Path.Combine(root, "真实语音包", "zh-en-1");
@@ -426,7 +569,7 @@ internal static class VoicePackChecks
             stream.Write(bytes, 0, bytes.Length);
     }
 
-    private static void MakeJunction(string link, string target)
+    internal static void MakeJunction(string link, string target)
     {
         Directory.CreateDirectory(link);
         using (var handle = CreateFile(link, 0x40000000, 0, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero))

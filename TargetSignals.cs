@@ -24,7 +24,10 @@ sealed class TargetSignals : IDisposable
     bool started;
     volatile bool stopped, listening;
     uint targetThread;
-    int armed;
+    // One waiter and one hook thread per operation. Keep at most one hint
+    // between scans, including one arriving as a timed wait expires.
+    int armed = 1;
+    long lastHint = -1;
 
     internal TargetSignals(Target target, CancellationToken cancel)
     {
@@ -62,20 +65,28 @@ sealed class TargetSignals : IDisposable
         }
     }
 
+    // Throttle consecutive wakeups, not the first useful change. Never
+    // postpone a polling deadline to satisfy the notification cooldown.
+    internal static int Cooldown(long previous, long started, long now, int timeout)
+    {
+        if (previous < 0 || timeout <= 0)
+            return 0;
+        double ms = 1000d / Stopwatch.Frequency;
+        double gap = MinWakeDelay - (now - previous) * ms;
+        double left = timeout - (now - started) * ms;
+        return (int)Math.Ceiling(Math.Max(0, Math.Min(gap, left)));
+    }
     async Task WaitForHint(int milliseconds)
     {
-        var clock = Stopwatch.StartNew();
-        pulse.Wait(0);
+        long start = Stopwatch.GetTimestamp();
+        if (!await pulse.WaitAsync(milliseconds, cancel).ConfigureAwait(false))
+            return;
+        int pause = Cooldown(lastHint, start, Stopwatch.GetTimestamp(), milliseconds);
+        if (pause > 0)
+            await Task.Delay(pause, cancel).ConfigureAwait(false);
+        cancel.ThrowIfCancellationRequested();
+        lastHint = Stopwatch.GetTimestamp();
         Volatile.Write(ref armed, 1);
-        try
-        {
-            if (!await pulse.WaitAsync(milliseconds, cancel).ConfigureAwait(false))
-                return;
-            int remaining = Math.Min(milliseconds, MinWakeDelay) - (int)clock.ElapsedMilliseconds;
-            if (remaining > 0)
-                await Task.Delay(remaining, cancel).ConfigureAwait(false);
-        }
-        finally { Volatile.Write(ref armed, 0); }
     }
 
     void Pump()

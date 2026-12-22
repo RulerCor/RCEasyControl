@@ -27,6 +27,7 @@ internal static class VoiceSources
     private const string ReleaseRoot = "https://github.com/k2-fsa/sherpa-onnx/releases/download/";
     private const string ApiRoot = "https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/assets/";
     private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(45);
+    private static readonly TimeSpan RepairTimeout = TimeSpan.FromMinutes(60);
     private static readonly TimeSpan HeadersTimeout = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(45);
 
@@ -55,19 +56,68 @@ internal static class VoiceSources
         HttpMessageHandler transport, string tempRoot)
     {
         string[] selection = files == null ? null : (string[])files.Clone();
-        return Task.Run(() => InstallCoreAsync(selection, destination, progress, cancel, transport, tempRoot), cancel);
+        return RunInstallationAsync(destination, cancel, null,
+            (path, token) => InstallCoreAsync(selection, path, progress, token, transport, tempRoot, null));
     }
 
-    private static async Task InstallCoreAsync(string[] files, string destination, IProgress<int> progress,
-        CancellationToken cancel, HttpMessageHandler transport, string tempRoot)
+    internal static Task<string> RepairAsync(string[] files, VoicePack.RepairPlan confirmed, IProgress<int> progress,
+        CancellationToken cancel)
+        => RepairWithDeadlineAsync(files, confirmed, progress, cancel, RepairTimeout);
+
+    private static Task<string> RepairWithDeadlineAsync(string[] files, VoicePack.RepairPlan confirmed, IProgress<int> progress,
+        CancellationToken cancel, TimeSpan timeout)
+    {
+        string[] selection = files == null ? null : (string[])files.Clone();
+        return RunInstallationAsync(confirmed.Destination, cancel, timeout, (path, token) =>
+        {
+            VoicePack.RecheckRepair(confirmed, token);
+            return InstallCoreAsync(selection, path, progress, token, null, null, confirmed);
+        });
+    }
+
+    private static Task<string> RunInstallationAsync(string destination, CancellationToken cancel, TimeSpan? timeout,
+        Func<string, CancellationToken, Task<string>> install)
+    {
+        return Task.Run(() =>
+        {
+            string path = VoicePack.LocalPath(destination);
+            string key;
+            using (SHA256 sha = SHA256.Create())
+                key = Convert.ToBase64String(sha.ComputeHash(Encoding.Unicode.GetBytes(path.ToUpperInvariant())))
+                    .Replace('/', '_');
+            // The same thread owns the mutex across source preparation and commit. Windows
+            // releases ownership if the installer exits before it can clean up.
+            using var slot = new Mutex(false, @"Global\RCEasyControl.VoiceInstall." + key);
+            cancel.ThrowIfCancellationRequested();
+            bool entered;
+            try { entered = slot.WaitOne(0); }
+            catch (AbandonedMutexException) { entered = true; }
+            if (!entered)
+                throw new InvalidOperationException("另一个程序正在安装此语音包，请稍后再试。");
+            try
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                if (timeout.HasValue)
+                    deadline.CancelAfter(timeout.Value);
+                try { return install(path, deadline.Token).GetAwaiter().GetResult(); }
+                catch (OperationCanceledException) when (!cancel.IsCancellationRequested && deadline.IsCancellationRequested)
+                {
+                    throw new TimeoutException("语音包替换超时。请重新核验后重试。");
+                }
+            }
+            finally { slot.ReleaseMutex(); }
+        }, cancel);
+    }
+
+    private static async Task<string> InstallCoreAsync(string[] files, string destination, IProgress<int> progress,
+        CancellationToken cancel, HttpMessageHandler transport, string tempRoot, VoicePack.RepairPlan repair)
     {
         cancel.ThrowIfCancellationRequested();
         if (files != null)
         {
             if (files.Length == 1 && string.Equals(Path.GetExtension(files[0]), ".zip", StringComparison.OrdinalIgnoreCase))
             {
-                await VoicePack.InstallAsync(files[0], destination, progress, cancel).ConfigureAwait(false);
-                return;
+                return await VoicePack.InstallZipAsync(files[0], destination, progress, cancel, repair).ConfigureAwait(false);
             }
             if (files.Length != 2 || string.IsNullOrWhiteSpace(files[0]) || string.IsNullOrWhiteSpace(files[1]))
                 throw new ArgumentException("请选择两个官方原始归档，或一个语音包 ZIP。", nameof(files));
@@ -135,8 +185,8 @@ internal static class VoiceSources
                 temp.DeleteFile(RuntimeArchive);
                 temp.DeleteFile(ModelArchive);
             }
-            await VoicePack.InstallAsync(Path.Combine(temp.Path, ZipName), destination,
-                new InstallProgress(value => report(70 + value * 30 / 100)), cancel).ConfigureAwait(false);
+            return await VoicePack.InstallZipAsync(Path.Combine(temp.Path, ZipName), destination,
+                new InstallProgress(value => report(70 + value * 30 / 100)), cancel, repair).ConfigureAwait(false);
         }
     }
 

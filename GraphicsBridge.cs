@@ -14,7 +14,7 @@ static partial class GraphicsBridge
     internal static readonly CaptureLifetime Lifetime = new CaptureLifetime(Reset, work => Task.Run(work));
 
     const string FileName = "RCEasyControl.Graphics.dll";
-    const string Expected = "FF5B88A7A507FFDA472E0A7B1E2974262FC5663ABA5B5146896C59F52EA78729";
+    const string Expected = "A61E51E663E8EE10D7C04FF02032B4BC6DECEDBF3B247314355BFD11AE25A97A";
     const uint Exact = 1, Classic = 2, Burst = 4;
     const int ShutdownWaitMilliseconds = 250;
     [StructLayout(LayoutKind.Sequential)]
@@ -107,6 +107,7 @@ static partial class GraphicsBridge
         public VisitFn Visit, Pair;
         public WatchFn Watch;
         public BoxWatchFn WatchBox;
+        public WatchPlaneFn WatchPlane;
     }
     static readonly Lazy<Plugin> plugin = new Lazy<Plugin>(Open, true);
     static Plugin Open()
@@ -133,14 +134,14 @@ static partial class GraphicsBridge
                 var close = GetProcAddress(module, "RcgCloseV2");
                 var watch = GetProcAddress(module, "RcgWatchV2");
                 var watchBox = GetProcAddress(module, "RcgWatchBoxV2");
+                var watchPlane = GetProcAddress(module, "RcgWatchPlaneV2");
                 var visit = GetProcAddress(module, "RcgVisitV2");
                 var pair = GetProcAddress(module, "RcgPairV2");
                 var shutdown = GetProcAddress(module, "RcgShutdownV2");
                 var features = new Info { bytes = (uint)Marshal.SizeOf<Info>() };
                 if (query == IntPtr.Zero || read == IntPtr.Zero || close == IntPtr.Zero ||
                     Marshal.GetDelegateForFunctionPointer<InfoFn>(query)(ref features) != 0 ||
-                    features.abi != 2 || (features.features & 11) != 11 ||
-                    features.maxSide < 1440 || features.maxPixels < 32000000)
+                    !Compatible(features))
                 {
                     FreeLibrary(module);
                     return null;
@@ -152,6 +153,7 @@ static partial class GraphicsBridge
                     Pair = pair == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<VisitFn>(pair),
                     Shutdown = shutdown == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<ShutdownFn>(shutdown),
                     WatchBox = watchBox == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<BoxWatchFn>(watchBox),
+                    WatchPlane = watchPlane == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<WatchPlaneFn>(watchPlane),
                     Watch = watch == IntPtr.Zero ? null : Marshal.GetDelegateForFunctionPointer<WatchFn>(watch),
                     Read = Marshal.GetDelegateForFunctionPointer<ReadFn>(read),
                     Close = Marshal.GetDelegateForFunctionPointer<CloseFn>(close)
@@ -165,6 +167,48 @@ static partial class GraphicsBridge
             return null;
         }
     }
+    internal static bool Compatible(Info features) =>
+        features.bytes == Marshal.SizeOf<Info>() && features.abi == 2 && (features.features & 11) == 11 &&
+        features.maxSide >= 1440 && features.maxPixels >= 32000000 && features.maxTargets > 0;
+
+    // The host accepts a complete raw plane or a proportional reduction.
+    // All geometry is checked before reading even the first byte. A preview
+    // tile has a separate contract and cannot be used as an owned input.
+    internal static bool ValidReadPlane(Plane f, bool exact, bool classic, int maximum,
+        System.Windows.Int32Rect region, int expectedWidth, int expectedHeight)
+    {
+        if (f.bytes != Marshal.SizeOf<Plane>() || f.pixels == IntPtr.Zero ||
+            f.sourceWidth < 1 || f.sourceHeight < 1 || f.sourceWidth > 16384 || f.sourceHeight > 16384 ||
+            (long)f.sourceWidth * f.sourceHeight > 32000000 || maximum < 128 || maximum > 16384)
+            return false;
+        bool crop = region != System.Windows.Int32Rect.Empty;
+        if (crop && (expectedWidth != f.sourceWidth || expectedHeight != f.sourceHeight ||
+            region.X < 0 || region.Y < 0 || region.Width < 1 || region.Height < 1 ||
+            region.Width > f.sourceWidth || region.Height > f.sourceHeight ||
+            region.X > f.sourceWidth - region.Width || region.Y > f.sourceHeight - region.Height))
+            return false;
+        int w = crop ? region.Width : f.sourceWidth, h = crop ? region.Height : f.sourceHeight;
+        if (exact || Math.Max(w, h) <= maximum)
+            return f.width == w && f.height == h &&
+                (crop ? f.route == 5 : f.route == 1 || f.route == 3 && classic && !exact);
+        int longest = Math.Max(w, h);
+        return (crop ? f.route == 6 : f.route == 2 || f.route == 4) &&
+            f.width == Math.Max(1, (w * maximum + longest / 2) / longest) &&
+            f.height == Math.Max(1, (h * maximum + longest / 2) / longest);
+    }
+
+    internal static bool ValidPitch(int width, int height, uint pitch) =>
+        width > 0 && height > 0 && width <= 16384 && height <= 16384 &&
+        pitch >= width * 4 && pitch <= 131072 && (long)pitch * height <= int.MaxValue;
+
+    internal static void DiscardRead(ref Plane frame, bool owned)
+    {
+        IntPtr pixels = frame.pixels;
+        frame = default;
+        if (owned && pixels != IntPtr.Zero)
+            Marshal.FreeCoTaskMem(pixels);
+    }
+
     public static bool Enabled => !Lifetime.Stopping &&
         !string.Equals(Environment.GetEnvironmentVariable("RCEASYCONTROL_CAPTURE"), "standard", StringComparison.OrdinalIgnoreCase) && plugin.Value != null;
     internal static Info Capabilities => Enabled ? plugin.Value.Features : default(Info);
@@ -185,8 +229,12 @@ static partial class GraphicsBridge
                 return "RCG · 局部原图";
             case 6:
                 return "RCG · 局部缩放";
-            default:
+            case 7:
+                return "RCG · 预览选区";
+            case 0:
                 return "Windows 标准采集";
+            default:
+                return "未知采集路线 " + id;
         }
     }
     public static void Reset(IntPtr window)
@@ -206,7 +254,8 @@ static partial class GraphicsBridge
         bool crop = region != System.Windows.Int32Rect.Empty;
         if (maximum < 128 || maximum > 16384 || crop && (region.Width <= 0 || region.Height <= 0 ||
             region.X < 0 || region.Y < 0 || expectedWidth < 1 || expectedHeight < 1 ||
-            expectedWidth > 16384 || expectedHeight > 16384 || region.Width > expectedWidth || region.Height > expectedHeight ||
+            expectedWidth > 16384 || expectedHeight > 16384 || (long)expectedWidth * expectedHeight > 32000000 ||
+            region.Width > expectedWidth || region.Height > expectedHeight ||
             region.X > expectedWidth - region.Width || region.Y > expectedHeight - region.Height))
             throw new ArgumentOutOfRangeException("region");
         if (!Enabled)
@@ -228,7 +277,7 @@ static partial class GraphicsBridge
             flags = (exact ? Exact : 0) | (classic ? Classic : 0) | (burst ? Burst : 0)
         };
         SafeWaitHandle handle = cancel.CanBeCanceled ? cancel.WaitHandle.SafeWaitHandle : null;
-        bool held = false, accepted = false;
+        bool held = false, accepted = false, owned = false;
         try
         {
             if (handle != null)
@@ -238,6 +287,7 @@ static partial class GraphicsBridge
             }
             using var native = Lifetime.EnterNative();
             var hr = plugin.Value.Read(ref req, ref frame);
+            owned = hr == 0; // Only S_OK transfers a CoTaskMem allocation.
             cancel.ThrowIfCancellationRequested();
             if (hr == unchecked((int)0x80070005))
                 throw new CaptureUnavailable("窗口已关闭或不允许采集画面。");
@@ -246,18 +296,9 @@ static partial class GraphicsBridge
             if (hr != 0)
                 return false;
             target.Check();
-            if (frame.pixels == IntPtr.Zero || frame.sourceWidth < 1 || frame.sourceHeight < 1 ||
-                (long)frame.sourceWidth * frame.sourceHeight > 32000000 || frame.width < 1 || frame.height < 1 ||
-                frame.width > frame.sourceWidth || frame.height > frame.sourceHeight ||
-                frame.sourceWidth > 16384 || frame.sourceHeight > 16384 ||
-                frame.route == 0 || frame.route > 6 || crop != (frame.route == 5 || frame.route == 6) ||
-                crop && (frame.sourceWidth != expectedWidth || frame.sourceHeight != expectedHeight ||
-                    frame.width > region.Width || frame.height > region.Height) ||
-                frame.route == 3 && !classic ||
-                exact && (frame.route != (crop ? 5u : 1u) || frame.width != (crop ? region.Width : frame.sourceWidth) ||
-                    frame.height != (crop ? region.Height : frame.sourceHeight)) ||
-                !exact && Math.Max(frame.width, frame.height) > maximum)
+            if (!ValidReadPlane(frame, exact, classic, maximum, region, expectedWidth, expectedHeight))
                 return false;
+            cancel.ThrowIfCancellationRequested();
             accepted = true;
             return true;
         }
@@ -265,11 +306,8 @@ static partial class GraphicsBridge
         {
             if (held)
                 handle.DangerousRelease();
-            if (!accepted && frame.pixels != IntPtr.Zero)
-            {
-                Marshal.FreeCoTaskMem(frame.pixels);
-                frame.pixels = IntPtr.Zero;
-            }
+            if (!accepted)
+                DiscardRead(ref frame, owned);
         }
     }
 }

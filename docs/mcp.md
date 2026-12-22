@@ -76,7 +76,7 @@ args = ["--mcp"]
 | `window_batch` | `token`, `steps` | `image`, `ocr` | 仅后台模式，确认一次并按序执行不同的低风险后台控件。单选按钮、富文本和需辅助功能的操作要单独确认。 / Review one background batch. |
 | `window_point` | `token`, `gesture`, `x`, `y` | `end_x`, `end_y`, `delta`, `image`, `ocr` | 确认一次画面手势。 / Review an image gesture. |
 | `window_wait` | `text` | `absent`, `timeout_ms`, `ocr` | 等控件名称或 OCR 文字包含指定片段，忽略大小写。`absent: true` 等它消失。 / Wait for text to appear or disappear. |
-| `window_detail` | `token`, `x`, `y`, `width`, `height` | `ocr`, `format` | 采集新的局部图像，控件列表仍对应整个窗口。 / Read a fresh crop. |
+| `window_detail` | `token`, `x`, `y`, `width`, `height` | `ocr`, `format`, `original_ocr` | 采集新的局部图像，控件列表仍对应整个窗口。可对选区原始像素做本机 OCR。 / Read a fresh crop with optional local OCR at source resolution. |
 | `window_wait_change` | `token` | `x`, `y`, `width`, `height`, `timeout_ms`, `format` | 等待完整图或指定区域出现明显变化，返回 `changed_region`、`changed_pixels` 和新的完整图。 / Wait for a visual change. |
 | `window_keys` | `token`, `id`, `chord` | `image`, `ocr` | 确认后调整后台原生编辑框的插入点或选区。 / Move or extend a native edit selection. |
 | `window_stop` | — | — | 撤销并取消进行中的请求。 / Revoke and cancel. |
@@ -88,6 +88,7 @@ args = ["--mcp"]
 | `id` | 整数，至少 1，取当前 `items` 中的编号。 |
 | `filter` | 字符串，最多 120 个字符，按控件名称做不区分大小写的子串筛选。 |
 | `active_only`, `image`, `ocr`, `absent` | 布尔值。`active_only` 只保留标有 `op` 的控件，仍须核对 `route`。 |
+| `original_ocr` | 布尔值，仅供 `window_detail` 使用。省略或传 `false` 时沿用默认行为。传 `true` 须同时明确填写 `ocr: true`，并获得画面和文字识别授权。 |
 | `format` | 区分大小写的字符串枚举 `jpeg`（默认，质量 84）、`jpeg_hd`（质量 92）、`png`（无损）。 |
 | `op` | 字符串枚举 `set`、`press`、`toggle`、`select`、`range`、`scroll`。 |
 | `text` | 字符串，通常最多 2000 个字符。`set` 要填 1–2000 个字符，会替换整个字段。`range` 和 `scroll` 用十进制字符串，最多 32 个字符，并落在 `limits` 的 `[最小值, 最大值, 当前值]` 内。控件 `scroll` 表示垂直百分比。其他 `op` 省略 `text`。`window_wait` 要求 1–200 个字符，至少含一个非空白字符。 |
@@ -104,10 +105,13 @@ args = ["--mcp"]
 - **连续观察。** 从完整、未截断、未筛选且无画面或 OCR 的 `window_observe` 开始。下一次只传 `since`。收到 `delta: true` 时，删除 `removed_ids`，按 `id` 更新或插入 `items` 并升序排列，然后保存新令牌。可用新令牌继续读取增量。出错时用 `{}` 重新获取完整控件。增量调用仍会重新检查窗口。
 - **画面。** 用 `window_observe` 加 `image: true` 取得完整图。确认 `point_allowed` 为真才可按图中像素调用 `window_point`，优先使用有对应操作的控件。局部图只用于查看细节，局部读取后先重新观察完整图，再取另一局部或使用该图坐标。`source_region`、`changed_region` 均为 `[x, y, width, height]`，前者是裁剪在采集源中的区域，后者是检测出的变化边界。画面变化也可能来自计时器等无关内容，仍需核对任务结果。
 - **编码。** 三个画面工具均需画面授权。`window_observe` 只有在 `image: true` 时接受 `format`。`since` 必须独用。编码只影响返回的图像，变化检测比较采集到的像素。JPEG 和高清 JPEG 都返回 `image/jpeg`，PNG 返回 `image/png`。其余工具的可选画面沿用默认 JPEG。
-- **图像上限。** 完整图最长边 1440 像素。局部图按采集源像素裁剪，最长边 4096 像素、最多 8,388,608 像素。单张编码图最多 5 MiB（Base64 前），含图的 MCP 响应每行最多 8,000,000 个 UTF-8 字节（不含换行）。超限会返回工具错误。重新取图时可选择更小的区域、JPEG 或仅观察控件。
+- **局部小字。** 客户端可在 `tools/list` 中检查 `window_detail.inputSchema.properties.original_ocr`。启用后，选区先从完整预览坐标换算到采集源像素，再用原始选区做本机 OCR。选区长边最多 4096 像素、总计最多 9,000,000 像素，超限时需缩小选区。返回局部预览的长边最多 1440 像素，OCR 矩形以该预览的左上角为原点。精读使用原始像素，响应包含常规编码的预览。结果保留控件列表，`token` 为 `null`，`point_allowed` 为 `false`，图像后附有重新观察的文字提示。执行任何操作前须重新调用 `window_observe`；取下一张局部图或使用像素坐标前须重新获取完整图。
+- **图像上限。** 完整图最长边 1440 像素。普通局部读取的采集源选区和编码前图像最长边 4096 像素、最多 8,388,608 像素。精读返回的预览同样经过编码前尺寸检查。单张编码图最多 5 MiB（Base64 前），含图的 MCP 响应每行最多 8,000,000 个 UTF-8 字节（不含换行）。超限会返回工具错误。重新取图时可选择更小的区域、JPEG 或仅观察控件。
 - **等待与并发。** `window_wait` 只读控件名称和可选 OCR，`window_wait_change` 只比较画面。每个 MCP 进程同时处理一个共享、观察、等待或操作请求。`window_status` 和 `window_stop` 可在请求进行时调用。
 
 Use matching `id`, `op` and the latest observation `token`, which lasts two minutes. Check `route` on each control. Pass `since` alone for a delta, apply removals and updates by ID, and keep the returned token. Use image pixel coordinates and check `point_allowed` before a gesture. Re-observe a full image after a crop. Text and image waits default to 4 seconds and accept 0–15 seconds. Verify task completion separately from visual change. Status and stop may run while another request is pending.
+
+For small text, check whether `tools/list` advertises `original_ocr` on `window_detail`. With image and OCR grants, pass both `ocr: true` and `original_ocr: true`. The source selection is limited to a 4096-pixel longest side and 9,000,000 pixels. OCR runs locally on the source selection, and text rectangles use the returned preview's pixels. The result has a null `token` and `point_allowed: false`. Call `window_observe` before any action, requesting a full image for a new crop or pixel-based gesture.
 
 ## Examples
 
@@ -135,4 +139,5 @@ Send one UTF-8 JSON-RPC 2.0 message per line. The input limit is 65,536 UTF-16 c
 {"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"window_status","arguments":{}}}
 {"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"window_batch","arguments":{"token":"LATEST_TOKEN","steps":[{"id":4,"op":"set","text":"上海"},{"id":5,"op":"press"}]}}}
 {"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"window_point","arguments":{"token":"LATEST_TOKEN","gesture":"click","x":120,"y":80}}}
+{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"window_detail","arguments":{"token":"FULL_IMAGE_TOKEN","x":16,"y":32,"width":180,"height":90,"ocr":true,"original_ocr":true,"format":"png"}}}
 ```

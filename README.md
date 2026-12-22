@@ -29,7 +29,7 @@ Windows 10 2004 或更新的 x64 系统、Windows 11 x64，需 .NET Framework 4.
 | 继续用自己的鼠标 | 默认 **后台** 只向能定向操作的控件或窗口发送消息。允许被遮挡，请勿最小化。应用本身仍可能弹窗或切到前台。 |
 | 处理需要焦点的控件 | **自动** 先尝试后台，有需要时等你确认并手动切回。**前台** 提供辅助功能操作。失焦或检测到你接管时停止这次协作。 |
 | 学习软件 | 选 **引导** 或按 **F9 → 指给我看**。在预览或目标上查看标记，再自己操作。箭头、画笔、方框和便签都可以撤回。 |
-| 说完改变主意 | **F9** 打开协作浮窗，可说话、打字和改口。在本地练习窗问「查询按钮在哪」，点 **指给我看**。再说「帮我点它」，点 **帮我做** 核对动作。普通模型的「继续上次」会列出准备沿用的文字。 |
+| 说完改变主意 | **F9** 打开协作浮窗，可说话、打字和改口。在本地练习窗问「查询按钮在哪」，点 **指给我看**。再说「帮我点它」，点 **帮我做** 核对动作。浮窗里 **帮我做** 和 Ctrl + Enter 请求实际操作。只想演练本地指令时点 **演练这份草稿**。普通模型的「继续上次」会列出准备沿用的文字。 |
 | 同时处理多个任务 | **Ctrl + N** 新建任务，最多六个任务窗。同一实例内，同一目标的操作排队。需要前台的任务轮流操作。 |
 | 放大细节和等结果 | 勾选 **附带画面**，读取后框选局部，可选本机 OCR。**持续观察** 只在本机更新。画面操作需要单独开启并逐次核对落点。 |
 | 查看一块屏幕 | 点 **桌面讲解**，用 Windows 选择器选择窗口或显示器。先本机预览或识字，拖动框选。对外提问需另行核对范围与服务。此入口只有读图与文字指引。 |
@@ -49,7 +49,7 @@ Use x64 Windows 10 version 2004 or later or Windows 11 with .NET Framework 4.8. 
 
 1. Run Setup or extract the entire portable ZIP. Start `RCEasyControl.exe` and select **试跑离线示例** for an offline fill, click and readback in a practice window.
 2. Read a restored target with **Ctrl + R**. Hold **F8** for local dictation. Review the draft, especially names, negation and numbers. Press **F9** to open the companion for voice, text, guidance or a reviewed action.
-3. Keep **仅演练** checked for a rehearsal with **Ctrl + Enter**. Clear it and run again to review a real operation. Use **Stop** or press **Esc twice** to interrupt further work. Recheck the result before retrying a delivered action.
+3. On the main panel, keep **仅演练** checked for a rehearsal with **Ctrl + Enter**. In the companion choose **演练这份草稿** to rehearse. Its Ctrl + Enter shortcut requests a real action for review. Clear it and run again to review a real operation. Use **Stop** or press **Esc twice** to interrupt further work. Recheck the result before retrying a delivered action.
 4. **Ctrl + K** finds tools and windows. **Ctrl + N** creates a task for another target, up to six panels. A background target can be covered but must remain restored. Applications can still raise windows.
 5. **桌面讲解** opens the Windows picker for a read-only view. You can crop and read locally. Review the exact region and destination before sending any image. Notifications and secrets in the selected area may be visible. External services may retain data and charge for usage.
 

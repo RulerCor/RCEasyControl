@@ -12,6 +12,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 internal static class CompanionChecks
@@ -19,7 +20,7 @@ internal static class CompanionChecks
     static readonly TimeSpan Deadline = TimeSpan.FromSeconds(5);
 
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
         Console.OutputEncoding = Encoding.UTF8;
         var name = new StringBuilder(128);
@@ -32,6 +33,9 @@ internal static class CompanionChecks
         foreach (string suffix in new[] { "URL", "MODEL", "KEY", "RESPONSES" })
             Environment.SetEnvironmentVariable("RCEASYCONTROL_" + suffix, null, EnvironmentVariableTarget.Process);
 
+        bool focusedOnly = args.Contains("--rehearsal");
+        if (focusedOnly)
+            RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.DispatcherUnhandledException += (_, error) =>
         {
@@ -41,7 +45,13 @@ internal static class CompanionChecks
         };
         app.Dispatcher.BeginInvoke((Action)(async () =>
         {
-            var cases = new (string name, Func<Rig, Task> run)[]
+            var focused = new (string name, Func<Rig, Task> run)[]
+            {
+                ("多宽度演练提示、草稿演练及两个实跑入口", RehearsalAndApproval),
+                ("演练入口按模式、草稿与连接状态限制", RehearsalGuards),
+                ("模拟停听、尾句超时、故障及重试", VoiceRecovery)
+            };
+            var existing = new (string name, Func<Rig, Task> run)[]
             {
                 ("浮窗、模式和实时授权退回", PanelAndModes),
                 ("快捷键预选、快速撤销和并行草稿隔离", ShortcutPick),
@@ -57,6 +67,7 @@ internal static class CompanionChecks
                 ("控件操作确认和拒绝", DeclineControl),
                 ("模拟识别失败后重开", FailureRecovery)
             };
+            var cases = focusedOnly ? focused : existing.Concat(focused).ToArray();
             int passed = 0;
             foreach (var check in cases)
             {
@@ -77,6 +88,200 @@ internal static class CompanionChecks
             app.Shutdown(passed == cases.Length ? 0 : 1);
         }));
         return app.Run();
+    }
+
+    static async Task RehearsalAndApproval(Rig rig)
+    {
+        var panel = rig.Open();
+        var window = panel.CheckCompanion;
+        var editor = panel.CheckPhrase;
+        var dry = panel.Get<CheckBox>("Dry");
+        var shade = panel.Get<Grid>("Shade");
+        var rehearse = panel.CheckButton("TalkRehearse");
+        var notice = panel.CheckRunNotice;
+        int approvals = 0;
+        shade.IsVisibleChanged += (_, e) => { if ((bool)e.NewValue) approvals++; };
+        double wideHeight = 0;
+        foreach (double width in new[] { 436.0, 320.0, 260.0 })
+        {
+            window.Width = width;
+            await Drain();
+            window.UpdateLayout();
+            Must(notice.IsVisible && notice.Text.Contains("帮我做") && notice.Text.Contains("Ctrl + Enter") &&
+                notice.Text.Contains("确认实际操作") && notice.Text.Contains("仅演练"), "操作前没有完整的实跑说明");
+            var bounds = notice.TransformToAncestor((Visual)window.Content)
+                .TransformBounds(new Rect(notice.RenderSize));
+            var buttonBounds = rehearse.TransformToAncestor((Visual)window.Content)
+                .TransformBounds(new Rect(rehearse.RenderSize));
+            var host = (FrameworkElement)window.Content;
+            notice.Measure(new Size(notice.ActualWidth + notice.Margin.Left + notice.Margin.Right, double.PositiveInfinity));
+            Must(bounds.Left >= 0 && bounds.Right <= host.ActualWidth && bounds.Top >= 0 &&
+                bounds.Bottom <= buttonBounds.Top && buttonBounds.Bottom <= host.ActualHeight &&
+                notice.DesiredSize.Height <= notice.ActualHeight + notice.Margin.Top + notice.Margin.Bottom + 1,
+                "浮窗说明被裁切或盖住按钮，宽度 " + width);
+            if (width == 436)
+                wideHeight = notice.ActualHeight;
+            if (width == 260)
+                Must(notice.ActualHeight > wideHeight, "窄浮窗说明没有换行");
+        }
+
+        const string draft = "把目的地填成杭州，点一下查询，等到出现已查询杭州";
+        editor.Text = draft;
+        panel.Get<TextBox>("Input").Text = "主面板草稿";
+        Click(rehearse);
+        Must(panel.CheckWorking && !rehearse.IsEnabled, "任务开始后仍可发起演练");
+        await Until(() => !panel.CheckWorking, "演练结束");
+        Must(panel.CheckState.Contains("演练结束") && panel.CheckReply.Contains("杭州") &&
+            panel.CheckReply.Contains("查询") && approvals == 0 && !panel.CheckInSheet &&
+            editor.Text == draft && panel.Get<TextBox>("Input").Text == "主面板草稿" && dry.IsChecked == true &&
+            rig.Primary.Clicks == 0 && rig.Primary.Value == "初始值", "演练未保留草稿、出现审批或改变了目标窗口");
+
+        panel.Get<RadioButton>("Automatic").IsChecked = true;
+        editor.Text = "点击 查询";
+        for (int index = 0; index < 2; index++)
+        {
+            if (index == 0)
+                Click(panel.CheckButton("TalkAction"));
+            else
+                Must(Keys(window, Key.Enter, control: true), "Ctrl + Enter 未响应");
+            await Until(() => panel.CheckInSheet || !panel.CheckWorking, "实跑审批");
+            Must(panel.CheckInSheet, "实跑未打开审批，状态为 " + panel.CheckState);
+            Must(approvals == index + 1 && panel.Get<Button>("Accept").IsEnabled && !rehearse.IsEnabled &&
+                rig.Primary.Clicks == 0 && rig.Primary.Value == "初始值", "实际操作未等审批或审批中仍可演练");
+            Click(panel.Get<Button>("Decline"));
+            await Until(() => !panel.CheckWorking, "拒绝实际操作");
+            Must(editor.Text == "点击 查询" && dry.IsChecked == true && rig.Primary.Clicks == 0, "拒绝后改变了草稿、开关或目标");
+        }
+    }
+
+    static Task RehearsalGuards(Rig rig)
+    {
+        var panel = rig.Panel();
+        Click(panel.Get<Button>("Companion"));
+        var rehearse = panel.CheckButton("TalkRehearse");
+        var editor = panel.CheckPhrase;
+        editor.Text = "点击 查询";
+        Must(!rehearse.IsEnabled, "无目标仍可演练");
+        rig.Select(panel);
+        Must(!rehearse.IsEnabled, "空稿仍可演练");
+        editor.Text = "帮我点它";
+        Must(!rehearse.IsEnabled, "指代稿仍可演练");
+        editor.Text = "点击 查询";
+        Must(rehearse.IsEnabled, "普通本地草稿无法演练");
+        panel.Get<RadioButton>("Model").IsChecked = true;
+        Must(!rehearse.IsEnabled, "模型模式仍可演练");
+        panel.Get<RadioButton>("Local").IsChecked = true;
+        panel.Get<RadioButton>("Guide").IsChecked = true;
+        Must(!rehearse.IsEnabled, "引导模式仍可演练");
+        panel.Get<RadioButton>("Silent").IsChecked = true;
+        var dry = panel.Get<CheckBox>("Dry");
+        dry.IsChecked = false;
+        Must(!rehearse.IsEnabled && !panel.CheckRunNotice.IsVisible, "取消仅演练未同步到浮窗");
+        dry.IsChecked = true;
+        Must(rehearse.IsEnabled && panel.CheckRunNotice.IsVisible, "重新勾选仅演练未同步到浮窗");
+        using var connection = new CancellationTokenSource();
+        panel.CheckSetLive(connection);
+        try
+        {
+            Must(!rehearse.IsVisible && !rehearse.IsEnabled && !panel.CheckRunNotice.IsVisible &&
+                Equals(panel.CheckButton("TalkAction").Content, "发送指令"), "实时模式仍显示本地演练入口");
+            rehearse.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Must(panel.CheckLive && !connection.IsCancellationRequested && panel.CheckTask == null &&
+                editor.Text == "点击 查询", "演练入口改变了实时连接或草稿");
+        }
+        finally { panel.CheckSetLive(null); }
+        Must(rehearse.IsEnabled && panel.CheckRunNotice.IsVisible, "退出实时状态后未恢复演练入口");
+        return Task.CompletedTask;
+    }
+
+    static async Task VoiceRecovery(Rig rig)
+    {
+        var panel = rig.Open();
+        var editor = panel.CheckPhrase;
+        var mic = panel.CheckButton("TalkMic");
+        var rehearse = panel.CheckButton("TalkRehearse");
+        editor.Text = "核对 查询";
+        var stopped = rig.AttachFlow(panel);
+        Click(mic);
+        await Within(stopped.Started.Task, "开始模拟听写");
+        Must(!rehearse.IsEnabled, "听写中仍可演练");
+        stopped.Segment("点击 查询");
+        Click(panel.CheckButton("TalkStop"));
+        await Until(() => !panel.CheckListening, "停听后释放");
+        Must(panel.CheckState.Contains("已停止听写") && panel.CheckState.Contains("重新听写") &&
+            panel.CheckDraft == "" && editor.Text == "核对 查询" && mic.IsEnabled && rehearse.IsEnabled,
+            "停听后未丢弃本轮片段、损坏旧稿或无法重试");
+
+        var spokenStop = rig.AttachFlow(panel);
+        Click(mic);
+        await Within(spokenStop.Started.Task, "开始模拟语音停听");
+        spokenStop.Segment("点击 查询");
+        spokenStop.Segment("停止听写");
+        await Until(() => !panel.CheckListening, "语音停听后释放");
+        Must(panel.CheckState.Contains("已停止听写") && panel.CheckState.Contains("已转写的片段") &&
+            panel.CheckDraft == "点击 查询" && editor.Text == "核对 查询" && !rehearse.IsEnabled,
+            "语音停听未保留已转写片段或错误写入草稿");
+        Click(panel.CheckButton("DiscardDraft"));
+
+        foreach (bool hasSegment in new[] { false, true })
+        {
+            Action expire = null;
+            var capture = rig.AttachFlow(panel, schedule: (delay, tick) =>
+            {
+                if (delay == VoiceFlow.FinishLimit)
+                    expire = tick;
+                return new Timer(_ => { }, null, Timeout.Infinite, Timeout.Infinite);
+            });
+            Click(mic);
+            await Within(capture.Started.Task, "开始模拟超时会话");
+            if (hasSegment)
+                capture.Segment("点击 查询");
+            Click(mic);
+            Must(panel.CheckState.Contains("等待最后一句"), "结束听写时缺少尾句提示");
+            await Within(capture.Finishing.Task, "等待尾句的计时已启动");
+            Must(expire != null, "未设置收尾超时");
+            expire();
+            await Until(() => !panel.CheckListening, "尾句超时后释放");
+            Must(panel.CheckState.Contains("转写超时") && editor.Text == "核对 查询" &&
+                capture.Disposals == 1, "超时提示、设备释放或原草稿错误");
+            if (hasSegment)
+            {
+                Must(panel.CheckDraft == "点击 查询" && !mic.IsEnabled && !rehearse.IsEnabled &&
+                    panel.CheckState.Contains("已转写的片段"), "超时没有保留片段或仍可提交");
+                Click(panel.CheckButton("KeepDraft"));
+                Must(!rehearse.IsEnabled, "待核实的语音原话仍可演练");
+                editor.Text = "点击 筛选";
+                Must(rehearse.IsEnabled, "编辑并消除语音歧义后仍无法演练");
+                editor.Text = "核对 查询";
+            }
+            else
+                Must(panel.CheckDraft == "" && panel.CheckState.Contains("重新听写") && mic.IsEnabled,
+                    "无尾句片段时未给出重试入口");
+        }
+
+        var failed = rig.AttachFlow(panel);
+        Click(mic);
+        await Within(failed.Started.Task, "模拟识别故障");
+        failed.Segment("保留已转写的片段");
+        failed.End(new InvalidOperationException("模拟异常私密细节"));
+        await Until(() => !panel.CheckListening, "识别故障后释放");
+        Must(panel.CheckState.Contains("语音识别失败") && panel.CheckState.Contains("麦克风权限") &&
+            !panel.CheckState.Contains("模拟异常私密细节") && panel.CheckDraft == "保留已转写的片段" && !mic.IsEnabled,
+            "识别故障未保留片段、缺少恢复提示或暴露异常");
+        Click(panel.CheckButton("DiscardDraft"));
+        panel.FlowFactory = () => throw new InvalidOperationException("模拟启动私密细节");
+        Click(mic);
+        Must(!panel.CheckListening && panel.CheckState.Contains("重新听写") &&
+            !panel.CheckState.Contains("模拟启动私密细节") && mic.IsEnabled && editor.Text == "核对 查询",
+            "启动故障暴露异常或锁定了浮窗");
+        var retry = rig.AttachFlow(panel);
+        Click(mic);
+        await Within(retry.Started.Task, "识别故障后重试");
+        retry.Segment("重试已收到文字");
+        retry.End();
+        await Until(() => !panel.CheckListening, "重试后释放");
+        Must(panel.CheckDraft == "重试已收到文字" && retry.Disposals == 1,
+            "重新听写未得到新片段或混入上一轮的文字");
     }
 
     static async Task PanelAndModes(Rig rig)
@@ -623,14 +828,15 @@ internal static class CompanionChecks
             return panel;
         }
 
-        internal Capture AttachFlow(PanelUI panel, bool holdRelease = false)
+        internal Capture AttachFlow(PanelUI panel, bool holdRelease = false,
+            Func<TimeSpan, Action, IDisposable> schedule = null)
         {
             var capture = new Capture();
             captures.Add(capture);
             if (!holdRelease)
                 capture.Release.TrySetResult(true);
             panel.FlowFactory = () => new VoiceFlow(_ => { Interlocked.Increment(ref capture.Opens); return capture; },
-                (delay, tick) => new Timer(_ => tick(), null, delay, Timeout.InfiniteTimeSpan));
+                schedule ?? ((delay, tick) => new Timer(_ => tick(), null, delay, Timeout.InfiniteTimeSpan)));
             return capture;
         }
 
@@ -834,6 +1040,12 @@ sealed partial class PanelUI
     internal TextBox CheckPhrase => phrase;
     internal string CheckTitle => talkTitle.Text;
     internal string CheckState => T("State").Text;
+    internal TextBlock CheckRunNotice => talkRunNotice;
+    internal void CheckSetLive(CancellationTokenSource connection)
+    {
+        liveCancel = connection;
+        RefreshCompanion();
+    }
     internal string CheckSpeech => talkSpeech.Text;
     internal bool CheckSpeechVisible => talkSpeech.IsVisible;
     internal string CheckReply => reply.Text;
@@ -859,6 +1071,8 @@ sealed partial class PanelUI
             return talkMic;
         if (name == "TalkAction")
             return talkAct;
+        if (name == "TalkRehearse")
+            return talkRehearse;
         if (name == "TalkGuide")
             return talkHintButton;
         if (name == "TalkStop")

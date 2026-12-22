@@ -6,6 +6,7 @@
 // --delta-exe=<path> adds topology, truncation, revocation and replay checks with DeltaChecks.exe.
 // --private-run=<path> starts fixtures on an isolated desktop.
 // --image-exe=<path> adds McpPictureChecks.exe. --image-edge makes only that fixture use the screen edge.
+// --detail-ocr-only runs just the original-resolution OCR cases; requires --image-exe and --private-run.
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
@@ -21,6 +22,7 @@ const deltaExe = optionPath('--delta-exe');
 const privateRun = optionPath('--private-run');
 const imageExe = optionPath('--image-exe');
 const imageEdge = options.includes('--image-edge');
+const detailOcrOnly = options.includes('--detail-ocr-only');
 const cases = [];
 const deadline = 12000;
 const responseBytes = new WeakMap();
@@ -30,7 +32,8 @@ class Harness {
     constructor(args, program = exe) {
         const isolate = privateRun && !(imageEdge && program === imageExe);
         const command = isolate ? path.resolve(privateRun) : path.resolve(program);
-        const forwarded = isolate ? [path.resolve(program), ...(args.length ? [args.join(' ')] : [])] : args;
+        const forwarded = isolate ? [path.resolve(program), ...(args.length ? [args.join(' ')] : [])] :
+            detailOcrOnly && imageEdge && program === imageExe ? ['--edge', ...args] : args;
         this.child = spawn(command, forwarded, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
         this.pending = new Map();
         this.events = [];
@@ -242,6 +245,16 @@ async function share(harness, image = true, ocr = false) {
         { shared: true, background_only: true, image, ocr, point: image });
 }
 
+function checkOriginalOcrSchema(tools) {
+    for (const { name, inputSchema } of tools) {
+        const property = inputSchema.properties.original_ocr;
+        assert.equal(property?.type, name === 'window_detail' ? 'boolean' : undefined);
+        assert.ok(!inputSchema.required.includes('original_ocr'));
+    }
+    const detail = tools.find(tool => tool.name === 'window_detail').inputSchema;
+    assert.deepEqual(Object.keys(detail.properties).sort(), ['format', 'height', 'ocr', 'original_ocr', 'token', 'width', 'x', 'y']);
+}
+
 scenario('stdio, initialization, discovery and unauthorized calls', [], async h => {
     const initialized = result(await h.rpc('initialize', {
         protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'practice-🧪', version: '1' }
@@ -273,6 +286,7 @@ scenario('stdio, initialization, discovery and unauthorized calls', [], async h 
     assert.deepEqual(actTool.inputSchema.properties.op.enum, ['set', 'press', 'toggle', 'select', 'range', 'scroll']);
     assert.deepEqual(Object.keys(observe.inputSchema.properties).sort(), ['active_only', 'filter', 'format', 'image', 'ocr', 'since']);
     assert.equal(observe.inputSchema.properties.since.type, 'string');
+    checkOriginalOcrSchema(tools);
     for (const entry of tools) {
         const format = entry.inputSchema.properties.format;
         if (['window_observe', 'window_detail', 'window_wait_change'].includes(entry.name)) {
@@ -659,9 +673,13 @@ scenario('fixture window exit during review rejects the action and clears shared
     assert.equal(h.count('mutation'), 0);
 });
 
-function pictureReply(reply, format) {
+function pictureReply(reply, format, originalOcr = false) {
     const [summary, picture, ...extra] = tool(reply);
-    assert.equal(extra.length, 0);
+    assert.equal(extra.length, originalOcr ? 1 : 0);
+    if (originalOcr) {
+        assert.equal(extra[0].type, 'text');
+        assert.match(extra[0].text, /window_observe.*重新观察/);
+    }
     assert.equal(picture?.type, 'image');
     assert.ok(responseBytes.get(reply) - 2 <= 8000000, 'MCP image exceeded the line budget');
     const view = JSON.parse(summary.text);
@@ -695,7 +713,12 @@ function pictureReply(reply, format) {
     }
     assert.ok(view.width > 0 && view.height > 0);
     assert.deepEqual(dimensions, [view.width, view.height]);
-    assert.match(view.token, /^[0-9a-f]{32}$/);
+    if (originalOcr) {
+        assert.equal(view.token, null);
+        assert.equal(view.point_allowed, false);
+    } else {
+        assert.match(view.token, /^[0-9a-f]{32}$/);
+    }
     return { view, quantization };
 }
 
@@ -1122,12 +1145,140 @@ scenario('warmed stdio performance', [], async h => {
     }
 });
 
+if (detailOcrOnly) {
+    cases.length = 0;
+    const region = { x: 170, y: 120, width: 1100, height: 450 };
+    const originalArgs = { ...region, format: 'png', ocr: true, original_ocr: true };
+    const observe = async h => pictureReply(await h.call('window_observe', { image: true, format: 'png' }), 'png').view;
+    const read = (h, token, overrides = {}) => h.call('window_detail', { ...originalArgs, token, ...overrides });
+
+    scenario('original OCR requires its advertised grants', ['--no-image'], async h => {
+        checkOriginalOcrSchema(result(await h.rpc('tools/list')).tools);
+        tool(await read(h, 'missing'), true, /没有共享窗口/);
+        await share(h, false);
+        tool(await read(h, 'missing'), true, /未允许画面/);
+        assert.equal(h.count('report'), 0);
+    });
+
+    scenario('original OCR is denied when only picture is granted', [], async h => {
+        await share(h);
+        tool(await read(h, 'missing'), true, /未允许本机文字识别/);
+        assert.equal(h.count('report'), 0);
+    });
+
+    scenario('original OCR rejects invalid options and preserves legacy crop replies', ['--original-ocr'], async h => {
+        await share(h, true, true);
+        const full = await observe(h);
+        for (const original_ocr of [null, 0, 1, '', 'true', 'false', [], {}]) {
+            tool(await read(h, full.token, { original_ocr }), true, /布尔值 original_ocr/);
+        }
+        for (const ocr of [undefined, false]) {
+            tool(await read(h, full.token, { ocr }), true, /original_ocr.*ocr:true/);
+        }
+        tool(await read(h, full.token, { ocr: 'true' }), true, /布尔值 ocr/);
+        tool(await read(h, full.token, { format: 'raw' }), true, /format/);
+        tool(await read(h, full.token, { width: 1441 }), true, /范围.*width/);
+        tool(await read(h, full.token, { readOriginalForOcr: true }), true, /未知工具或参数/);
+        tool(await h.call('window_observe', { image: true, ocr: true, original_ocr: false }), true, /未知工具或参数/);
+        tool(await read(h, null), true, /无效文本参数 token/);
+
+        const implicit = pictureReply(await read(h, full.token, { original_ocr: undefined }), 'png').view;
+        const fresh = await observe(h);
+        const explicit = pictureReply(await read(h, fresh.token, { original_ocr: false }), 'png').view;
+        assert.equal(implicit.point_allowed, false);
+        assert.equal(explicit.point_allowed, false);
+        assert.deepEqual(implicit.source_region, explicit.source_region);
+        assert.deepEqual([implicit.width, implicit.height], [explicit.width, explicit.height]);
+        tool(await read(h, explicit.token), true, /完整窗口画面/);
+        const bounds = await observe(h);
+        tool(await read(h, bounds.token, { x: bounds.width - 1 }), true, /超出窗口画面/);
+    }, false, imageExe);
+
+    scenario('original OCR returns mapped text and a preview without an action token', ['--original-ocr'], async h => {
+        await share(h, true, true);
+        const full = await observe(h);
+        assert.equal(full.width, 1440);
+        const view = pictureReply(await read(h, full.token), 'png', true).view;
+        const left = Math.floor(region.x * 4160 / full.width);
+        const top = Math.floor(region.y * 2240 / full.height);
+        const width = Math.ceil((region.x + region.width) * 4160 / full.width) - left;
+        const height = Math.ceil((region.y + region.height) * 2240 / full.height) - top;
+        assert.deepEqual(view.source_region, [left, top, width, height]);
+        assert.equal(view.width, 1440);
+        assert.ok(Math.abs(view.height - 1440 * height / width) <= 1);
+        assert.equal(view.controls_total, full.controls_total);
+        assert.deepEqual(view.items.map(item => item.name), full.items.map(item => item.name));
+        assert.ok(view.ocr.every(line => line.x >= 0 && line.y >= 0 && line.width > 0 && line.height > 0 &&
+            line.x + line.width <= view.width && line.y + line.height <= view.height));
+        const recognized = line => line.text.toLowerCase().replace(/[^a-z]/g, '');
+        assert.ok(view.ocr.every(line => !recognized(line).includes('outsideregion')));
+        const sample = view.ocr.find(line => recognized(line).includes('bluelanternready'));
+        assert.ok(sample, JSON.stringify(view.ocr));
+        assert.ok(Math.abs(sample.x - (2180 - left) * view.width / width) < 16);
+        assert.ok(Math.abs(sample.y - (840 - top) * view.height / height) < 16);
+
+        for (const token of [view.token, full.token, '']) {
+            const failure = /无效文本参数 token|观察已失效/;
+            tool(await read(h, token), true, failure);
+            tool(await h.call('window_act', { token, id: 1, op: 'press' }), true, failure);
+            tool(await h.call('window_point', { token, gesture: 'click', x: 0, y: 0 }), true, failure);
+            tool(await h.call('window_keys', { token, id: 1, chord: 'Home' }), true, failure);
+        }
+        const fresh = await observe(h);
+        assert.notEqual(fresh.token, full.token);
+        pictureReply(await read(h, fresh.token, { format: 'jpeg_hd' }), 'jpeg_hd', true);
+        assert.equal(h.count('review'), 0);
+    }, false, imageExe);
+
+    scenario('original OCR applies the source budget separately from image output limits', ['--original-ocr'], async h => {
+        await share(h, true, true);
+        let full = await observe(h);
+        const area = { x: 0, y: 0, width: 1390, height: full.height };
+        tool(await read(h, full.token, { ...area, original_ocr: false }), true, /8388608/);
+        const large = pictureReply(await read(h, full.token, area), 'png', true).view;
+        assert.deepEqual(large.source_region, [0, 0, 4016, 2240]);
+        assert.equal(large.width, 1440);
+        full = await observe(h);
+        tool(await read(h, full.token, { ...area, width: full.width, height: 50 }), true, /框选更小/);
+        full = await observe(h);
+        tool(await read(h, full.token, { ...area, width: 1417 }), true, /框选更小/);
+    }, false, imageExe);
+
+    scenario('original OCR refuses an expired full observation', ['--original-ocr', '--expire'], async h => {
+        await share(h, true, true);
+        const full = await observe(h);
+        tool(await read(h, full.token), true, /观察已失效/);
+    }, false, imageExe);
+
+    scenario('original OCR withholds a result invalidated after capture', ['--original-ocr', '--invalidate'], async h => {
+        await share(h, true, true);
+        const full = await observe(h);
+        tool(await read(h, full.token), true, /局部观察已失效.*window_observe/);
+        tool(await read(h, full.token), true, /观察已失效/);
+    }, false, imageExe);
+
+    scenario('stopping during original OCR report withholds text, image and token', ['--original-ocr', '--hold'], async h => {
+        await share(h, true, true);
+        const full = await observe(h);
+        const pending = read(h, full.token);
+        await h.event('detail-report');
+        tool(await h.call('window_stop'));
+        tool(await pending, true, /取消/);
+        tool(await read(h, full.token), true, /没有共享窗口/);
+        await share(h, true, true);
+        tool(await read(h, full.token), true, /观察已失效/);
+    }, false, imageExe);
+}
+
 async function main() {
     const paths = [['--delta-exe', deltaExe], ['--private-run', privateRun], ['--image-exe', imageExe]];
-    assert.ok(options.every(option => ['--controls-only', '--ocr', '--require-batch', '--image-edge'].includes(option) ||
+    assert.ok(options.every(option => ['--controls-only', '--ocr', '--require-batch', '--image-edge', '--detail-ocr-only'].includes(option) ||
         paths.some(([name, value]) => value && option === name + '=' + value)), 'Unknown runner option');
     assert.ok(!(options.includes('--controls-only') && options.includes('--ocr')), 'OCR needs image support');
     assert.ok(!imageEdge || imageExe, '--image-edge requires --image-exe');
+    if (detailOcrOnly)
+        assert.ok(imageExe && privateRun && !options.includes('--controls-only'),
+            '--detail-ocr-only requires --image-exe and --private-run. Add --image-edge for the WGC fixture.');
     accessSync(exe);
     for (const [, value] of paths) if (value) accessSync(value);
     let failed = 0;

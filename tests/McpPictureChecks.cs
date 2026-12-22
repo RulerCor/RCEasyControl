@@ -28,10 +28,14 @@ static class McpPictureChecks
                 Console.WriteLine("通过 JPEG84、JPEG92、PNG 像素、尺寸、编码体积、响应行及取消检查。");
                 return 0;
             }
-            bool edge = args.SequenceEqual(new[] { "--edge" });
-            Require(edge || args.Length == 0 && OnPrivateDesktop(), "请通过 PrivateRun 运行，或为合成窗口显式指定 --edge。");
+            bool edge = args.Length > 0 && args[0] == "--edge";
+            if (edge) args = args.Skip(1).ToArray();
+            bool originalOcr = args.Length > 0 && args[0] == "--original-ocr" &&
+                (args.Length == 1 || args.Length == 2 && new[] { "--expire", "--invalidate", "--hold" }.Contains(args[1]));
+            Require((args.Length == 0 || originalOcr) && (edge || OnPrivateDesktop()),
+                "请通过 PrivateRun 运行，或为自建合成窗口显式指定 --edge。");
             Native.SetProcessDpiAwarenessContext(new IntPtr(-4));
-            RunFixture(edge);
+            RunFixture(edge, originalOcr, originalOcr ? args.Last() : "");
             Console.Error.WriteLine("fixture {\"kind\":\"exit\"}");
             return 0;
         }
@@ -147,14 +151,14 @@ static class McpPictureChecks
         throw new InvalidOperationException("应拒绝该画面。");
     }
 
-    static void RunFixture(bool edge)
+    static void RunFixture(bool edge, bool originalOcr, string mode)
     {
         var ready = new TaskCompletionSource<Surface>();
         var thread = new Thread(() =>
         {
             try
             {
-                using (var surface = new Surface(edge))
+                using (var surface = new Surface(edge, originalOcr))
                 {
                     surface.Shown += (sender, args) =>
                     {
@@ -185,7 +189,7 @@ static class McpPictureChecks
         var fixture = ready.Task.GetAwaiter().GetResult();
         try
         {
-            new Mcp(new Host(fixture)).Serve();
+            new Mcp(new Host(fixture, originalOcr, mode)).Serve();
         }
         finally { fixture.BeginInvoke((Action)fixture.Close); }
         Require(thread.Join(4000), "合成画面未及时退出。");
@@ -195,12 +199,19 @@ static class McpPictureChecks
     {
         readonly Surface surface;
         readonly Target target;
+        readonly string language, mode;
         Session current;
         public Session Current => Volatile.Read(ref current);
 
-        internal Host(Surface surface)
+        internal Host(Surface surface, bool originalOcr, string mode)
         {
             this.surface = surface;
+            this.mode = mode;
+            if (originalOcr)
+            {
+                language = LocalOcr.Languages().FirstOrDefault(tag => tag.StartsWith("en-", StringComparison.OrdinalIgnoreCase));
+                Require(language != null, "精读夹具需要已安装的 Windows 英语 OCR。");
+            }
             using (var owner = Process.GetCurrentProcess())
                 target = new Target { H = surface.WindowHandle, Pid = owner.Id, Start = owner.StartTime.ToUniversalTime().Ticks, Title = Surface.Caption };
             target.Check();
@@ -210,7 +221,8 @@ static class McpPictureChecks
         {
             ct.ThrowIfCancellationRequested();
             target.Check();
-            var next = new Session(target, strict: true, picture: true, ocr: false, points: false);
+            var next = new Session(target, strict: true, picture: true, ocr: language != null,
+                points: language != null, language: language ?? "");
             var previous = Interlocked.Exchange(ref current, next);
             previous?.End();
             if (ct.IsCancellationRequested)
@@ -221,13 +233,31 @@ static class McpPictureChecks
             return Task.FromResult(next);
         }
 
-        public Task<bool> Review(Session scope, Review action, CancellationToken ct) => Task.FromResult(false);
+        public Task<bool> Review(Session scope, Review action, CancellationToken ct)
+        {
+            if (language != null)
+                Console.Error.WriteLine("fixture {\"kind\":\"review\"}");
+            return Task.FromResult(false);
+        }
 
         public void Report(Session scope, Frame frame, string message)
         {
             Require(frame.View.target == target, "观察超出合成窗口。");
-            if (Current == scope && scope.Active && frame.View.image != null && frame.View.crop.IsEmpty)
+            if (Current != scope || !scope.Active || frame.View.image == null)
+                return;
+            if (language == null && frame.View.crop.IsEmpty)
                 surface.Invoke((Action)surface.PaintSample);
+            if (mode == "--expire" && frame.View.crop.IsEmpty)
+                frame.View.created = DateTime.UtcNow.AddMinutes(-3);
+            if (frame.View.crop.IsEmpty || frame.View.token != null)
+                return;
+            if (mode == "--invalidate")
+                scope.Invalidate();
+            if (mode == "--hold")
+            {
+                Console.Error.WriteLine("fixture {\"kind\":\"detail-report\"}");
+                Require(scope.Token.WaitHandle.WaitOne(6000), "精读回执等待取消超时。");
+            }
         }
 
         public void Stop() => Interlocked.Exchange(ref current, null)?.End();
@@ -237,7 +267,8 @@ static class McpPictureChecks
     {
         internal const string Caption = "MCP 合成画面";
         readonly Point position;
-        readonly Size dimensions = new Size(256, 144);
+        readonly Size dimensions;
+        readonly bool originalOcr;
         bool activated;
         bool alternate;
         internal IntPtr WindowHandle
@@ -245,8 +276,10 @@ static class McpPictureChecks
             get; private set;
         }
 
-        internal Surface(bool edge)
+        internal Surface(bool edge, bool originalOcr)
         {
+            this.originalOcr = originalOcr;
+            dimensions = originalOcr ? new Size(4160, 2240) : new Size(256, 144);
             Text = Caption;
             FormBorderStyle = Forms.FormBorderStyle.None;
             AutoScaleMode = Forms.AutoScaleMode.None;
@@ -283,6 +316,16 @@ static class McpPictureChecks
                 dimensions.Width, dimensions.Height, 0x10 | 0x200), "无法无激活置底合成窗口。");
         }
 
+        protected override void WndProc(ref Forms.Message message)
+        {
+            base.WndProc(ref message);
+            if (originalOcr && message.Msg == 0x0024 && message.LParam != IntPtr.Zero)
+            {
+                Marshal.WriteInt32(message.LParam, 32, dimensions.Width);
+                Marshal.WriteInt32(message.LParam, 36, dimensions.Height);
+            }
+        }
+
         internal void PaintSample()
         {
             Require(!activated && Location == position && ClientSize == dimensions, "合成窗口位置、尺寸或激活状态异常。");
@@ -290,9 +333,21 @@ static class McpPictureChecks
             {
                 using (var graphics = Graphics.FromImage(sample))
                 {
-                    graphics.Clear(Color.DarkSlateBlue);
-                    graphics.FillRectangle(Brushes.LightSeaGreen, 176, 80, 40, 32);
-                    graphics.FillRectangle(alternate ? Brushes.White : Brushes.DarkRed, 34, 27, 60, 40);
+                    if (originalOcr)
+                    {
+                        graphics.Clear(Color.White);
+                        graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                        using var small = new Font("Segoe UI", 20, FontStyle.Regular, GraphicsUnit.Pixel);
+                        using var large = new Font("Segoe UI", 60, FontStyle.Regular, GraphicsUnit.Pixel);
+                        graphics.DrawString("Blue lantern ready", small, Brushes.Black, 2180, 840, StringFormat.GenericTypographic);
+                        graphics.DrawString("OUTSIDE REGION", large, Brushes.Black, 100, 120, StringFormat.GenericTypographic);
+                    }
+                    else
+                    {
+                        graphics.Clear(Color.DarkSlateBlue);
+                        graphics.FillRectangle(Brushes.LightSeaGreen, 176, 80, 40, 32);
+                        graphics.FillRectangle(alternate ? Brushes.White : Brushes.DarkRed, 34, 27, 60, 40);
+                    }
                 }
                 var dc = CreateCompatibleDC(IntPtr.Zero);
                 Require(dc != IntPtr.Zero, "无法创建合成画面的内存设备。");

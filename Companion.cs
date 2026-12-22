@@ -13,10 +13,10 @@ using System.Windows.Threading;
 sealed partial class PanelUI
 {
     Window companion;
-    TextBlock talkTitle, talkStatus, talkHint, talkSpeech, talkUsage;
+    TextBlock talkTitle, talkStatus, talkHint, talkSpeech, talkUsage, talkRunNotice;
     TextBox phrase, reply;
     TextBlock talkPlaceholder;
-    Button talkMic, talkMute, talkStop, talkHintButton, talkAct, talkLink, talkReview, talkDiscard;
+    Button talkMic, talkMute, talkStop, talkHintButton, talkAct, talkRehearse, talkLink, talkReview, talkDiscard;
     UniformGrid draftActions;
     VoiceFlow flow;
     internal Func<VoiceFlow> FlowFactory = () => new VoiceFlow();
@@ -137,17 +137,16 @@ sealed partial class PanelUI
         brand.MouseLeftButtonDown += (s, e) => { if (e.LeftButton == MouseButtonState.Pressed) try { win.DragMove(); } catch (InvalidOperationException) { } };
         bar.Children.Add(brand);
         var body = new StackPanel { Margin = new Thickness(13, 12, 13, 10) };
-        var actions = new UniformGrid { Rows = 1, Columns = 4, Margin = new Thickness(13, 4, 13, 13) };
-        DockPanel.SetDock(actions, Dock.Bottom);
-        root.Children.Add(actions);
+        var footer = new StackPanel { Margin = new Thickness(13, 4, 13, 13) };
+        var actions = new UniformGrid { Columns = win.Width < 334 ? 2 : 4 };
+        DockPanel.SetDock(footer, Dock.Bottom);
+        root.Children.Add(footer);
         root.Children.Add(new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
         talkTitle = Txt("", true);
         talkTitle.TextWrapping = TextWrapping.NoWrap;
         talkTitle.TextTrimming = TextTrimming.CharacterEllipsis;
         body.Children.Add(talkTitle);
         talkStatus = Txt();
-        talkStatus.MaxHeight = 69;
-        talkStatus.TextTrimming = TextTrimming.CharacterEllipsis;
         body.Children.Add(talkStatus);
         reply = new TextBox
         {
@@ -195,6 +194,7 @@ sealed partial class PanelUI
         talkSpeech = Txt();
         body.Children.Add(talkSpeech);
         InsertTalkChoice(body);
+        phrase.TextChanged += (s, e) => RefreshTalkRehearsal();
         draftActions = new UniformGrid { Rows = 1, Columns = 2 };
         draftActions.Children.Add(Btn("KeepDraft", "加入输入框", KeepSpeech));
         talkDiscard = Btn("DiscardDraft", "丢弃这段", () =>
@@ -235,8 +235,27 @@ sealed partial class PanelUI
         talkAct = Btn("TalkAction", "帮我做", () => _ = SubmitTalk(false));
         talkAct.Background = ColorOf("Signal");
         talkAct.FontWeight = FontWeights.Bold;
+        talkRunNotice = Txt("「帮我做」和 Ctrl + Enter 会请求确认实际操作，即使主面板已勾选「仅演练」。");
+        talkRunNotice.Name = "TalkRunNotice";
+        talkRunNotice.FontSize = 13;
+        talkRunNotice.LineHeight = 19;
+        footer.Children.Add(talkRunNotice);
+        talkRehearse = Btn("TalkRehearse", "演练这份草稿", () => _ = RehearseTalk());
+        ToolTipService.SetShowOnDisabled(talkRehearse, true);
+        footer.Children.Add(talkRehearse);
+        footer.Children.Add(actions);
+        var dry = C("Dry");
+        RoutedEventHandler updateDry = (s, e) => RefreshTalkRehearsal();
+        dry.Checked += updateDry;
+        dry.Unchecked += updateDry;
         talkReview = Btn("TalkReview", "回到主窗", () => { if (liveCancel != null) _ = ReviewLive(); else if (InSheet) RevealReview(); else { RevealPanel(); input.Focus(); } });
-        talkStop = Btn("TalkStop", "停止", () => { CancelVoice(); Stop("已停止，请核对已送达的动作。"); });
+        talkStop = Btn("TalkStop", "停止", () =>
+        {
+            string message = flow != null ? "已停止听写。本轮语音已丢弃，仍可继续输入或重新听写。" :
+                "已停止，请核对已送达的动作。";
+            CancelVoice();
+            Stop(message);
+        });
         talkStop.Background = new SolidColorBrush(Color.FromRgb(164, 47, 27));
         talkStop.Foreground = Brushes.White;
         actions.Children.Add(talkHintButton);
@@ -287,6 +306,8 @@ sealed partial class PanelUI
         };
         win.Closed += (s, e) =>
         {
+            dry.Checked -= updateDry;
+            dry.Unchecked -= updateDry;
             if (liveCancel != null || flow != null)
                 Stop("已结束协作。");
             InvalidateFollowPoint("协作浮窗已关闭。" + FollowPoint.AskAgain);
@@ -297,6 +318,8 @@ sealed partial class PanelUI
         };
         win.SizeChanged += (s, e) =>
         {
+            if (e.WidthChanged)
+                actions.Columns = e.NewSize.Width < 334 ? 2 : 4;
             if (!practiceOnly && win.Top >= area.Top && win.Top < area.Bottom && win.Left >= area.Left && win.Left < area.Right && win.Top + win.ActualHeight > area.Bottom)
                 win.Top = Math.Max(area.Top, area.Bottom - win.ActualHeight - 6);
         };
@@ -329,7 +352,7 @@ sealed partial class PanelUI
             working ? "可输入新要求并点「改方向」打断。已送达的动作不会自动撤销。" :
             followPoint != null && followRevision == revision
                 ? followPoint.Hint :
-            "可说话或打字。指给我看只做引导，帮我做会先核对操作。";
+            Is("Dry") ? "「指给我看」只做引导。" : "「指给我看」只做引导。实际操作会先请求确认。";
         talkMic.Content = live ? (liveMicReserved || liveMicPreparation != null ? "停止收音" : "语音直传") : listening ? "结束说话" : working ? "改口说话" : "连续说话";
         talkMic.ToolTip = !live && prefs.Voice == StreamingVoice.Language ? VoiceWarmthText(StreamingVoice.ModelState) : null;
         talkMute.Content = Muted ? "恢复收音" : "静音";
@@ -351,7 +374,51 @@ sealed partial class PanelUI
         talkUsage.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
         RefreshLiveControls();
         phrase.IsReadOnly = listening || voiceCancel != null;
+        RefreshTalkRehearsal();
         RefreshCompanionContext();
+    }
+    void RefreshTalkRehearsal()
+    {
+        if (companion == null || talkRehearse == null)
+            return;
+        bool live = liveCancel != null;
+        talkRunNotice.Visibility = !live && Is("Dry") && !working ? Visibility.Visible : Visibility.Collapsed;
+        talkRehearse.Visibility = live ? Visibility.Collapsed : Visibility.Visible;
+        string problem = TalkRehearsalProblem(phrase.Text.Trim());
+        talkRehearse.IsEnabled = problem == null;
+        talkRehearse.ToolTip = problem ?? "检查草稿中的步骤，保留输入文字。";
+    }
+    string TalkRehearsalProblem(string text)
+    {
+        if (liveCancel != null || liveAuthorizing)
+            return "实时协作中无法演练草稿。";
+        if (R("Local").IsChecked != true || Guided)
+            return "请在主面板选择「本地指令」及后台、自动或前台模式。";
+        if (!Is("Dry"))
+            return "请在主面板勾选「仅演练」。";
+        if (working || InSheet || selecting || flow != null || voiceCancel != null || talkReplay != null)
+            return "请先结束当前任务、确认或听写。";
+        if (picker.SelectedItem is not Target)
+            return "请先在主面板选择目标窗口。";
+        if (draftSpeech.Length != 0 || PendingSpeech(phrase).Count != 0)
+            return "请先核对听写草稿，写明准确的控件名称或编号。";
+        if (text.Length == 0)
+            return "请先输入要演练的指令。";
+        if (FollowPoint.Parse(text) != FollowPoint.Request.None)
+            return "演练时请直接写明控件名称或编号。";
+        return null;
+    }
+    async Task RehearseTalk()
+    {
+        if (companion?.IsVisible != true)
+            return;
+        var text = phrase.Text.Trim();
+        if (TalkRehearsalProblem(text) != null || picker.SelectedItem is not Target target)
+            return;
+        if (Spoken.TryConvert(text, out var script))
+            text = script;
+        // With no explicit companion guidance choice, Local uses the main panel's Dry setting.
+        await RunTalkTask(target, text, null, local: true);
     }
     void KeepSpeech()
     {
@@ -377,9 +444,15 @@ sealed partial class PanelUI
         if (flow != null)
         {
             if (talkPreparing)
+            {
                 InterruptTalk(VoiceFlowEnd.Cancelled);
-            else
+                Status("已取消启动听写。释放后可重试，也可直接输入。");
+            }
+            else if (flow.IsListening)
+            {
                 flow.Finish();
+                Status("正在结束听写，等待最后一句转写。");
+            }
             return;
         }
         if (liveCancel != null)
@@ -397,7 +470,14 @@ sealed partial class PanelUI
         if (working)
             Stop("已停止旧任务。请说出新的要求。");
         ClearSpeechChoices();
-        using var currentFlow = flow = FlowFactory();
+        VoiceFlow recognizer;
+        try { recognizer = FlowFactory(); }
+        catch (Exception)
+        {
+            Status(TalkEndMessage(VoiceFlowEnd.Failed), true);
+            return;
+        }
+        using var currentFlow = flow = recognizer;
         talkInterruption = null;
         talkPreparing = true;
         recording = this;
@@ -490,14 +570,9 @@ sealed partial class PanelUI
             talkDraftNeedsReview = speechAssessment?.KeepsOriginal == true;
             if (end == VoiceFlowEnd.Replay)
                 replayText = result.ReplayText;
-            Status(end == VoiceFlowEnd.Deactivated ? "已离开浮窗，取消本次听写。" :
-                end == VoiceFlowEnd.Cancelled ? "已取消本次听写。" :
-                end == VoiceFlowEnd.Failed ? "语音识别失败，请检查本机引擎和麦克风。" :
-                end == VoiceFlowEnd.FinishTimedOut ? "尾句转写超时，请核对已有片段。" :
-                talkDraftNeedsReview ? UnclearSpeech :
-                draftSpeech.Length > 0 ? "已听完。核对后点击「加入输入框」。" : "已结束，没有保留语音。", end == VoiceFlowEnd.Failed);
+            Status(TalkEndMessage(end, result == null), end == VoiceFlowEnd.Failed || end == VoiceFlowEnd.FinishTimedOut);
         }
-        catch (Exception e) { if (id == revision) Status(e.Message, true); }
+        catch (Exception) { if (id == revision) Status(TalkEndMessage(VoiceFlowEnd.Failed), true); }
         finally
         {
             meter.Stop();
@@ -530,6 +605,26 @@ sealed partial class PanelUI
                     talkReplay = null;
                 RefreshCompanion();
             }
+        }
+    }
+    string TalkEndMessage(VoiceFlowEnd end, bool cancelledBeforeStart = false)
+    {
+        bool hasDraft = draftSpeech.Length > 0;
+        string recover = hasDraft ? "请核对已转写的片段，可加入输入框或丢弃后重说。" : "可重新听写或直接输入。";
+        switch (end)
+        {
+            case VoiceFlowEnd.Deactivated: return "已离开浮窗，本轮听写已丢弃。可返回浮窗重新听写。";
+            case VoiceFlowEnd.Cancelled:
+                return (cancelledBeforeStart ? "已取消启动听写。" : "已取消本轮听写。") + "可重新听写或直接输入。";
+            case VoiceFlowEnd.Stopped: return "已停止听写。" + recover;
+            case VoiceFlowEnd.FinishTimedOut: return "最后一句转写超时。" + recover;
+            case VoiceFlowEnd.Failed:
+                string check = prefs.Voice == StreamingVoice.Language ? "请检查增强语音包，或在设置中改用 Windows 听写。" :
+                    "请检查本机听写语言、麦克风权限和占用情况。";
+                return "语音识别失败。" + recover + "\n" + check;
+            default:
+                return talkDraftNeedsReview ? UnclearSpeech :
+                    hasDraft ? "已听完。核对后点击「加入输入框」。" : "没有听到可用的文字。" + recover;
         }
     }
     async Task SubmitTalk(bool guide)
@@ -598,6 +693,10 @@ sealed partial class PanelUI
         bool local = R("Local").IsChecked == true;
         if (local && !guide && Spoken.TryConvert(text, out var script))
             text = script;
+        await RunTalkTask(target, text, guide, local);
+    }
+    async Task RunTalkTask(Target target, string text, bool? guide, bool local)
+    {
         if (text.Length > input.MaxLength)
         {
             Status("指令过长。", true);
@@ -608,12 +707,12 @@ sealed partial class PanelUI
         var turn = local ? null : BeginCompanionTurn(target, text);
         if (!local && turn == null)
             return;
-        var run = Local(false, false, text, guide, turn, local && !guide ? phrase : null);
+        var run = Local(false, false, text, guide, turn, local && guide == false ? phrase : null);
         var id = revision;
         await run;
         if (companion == window && revision == id && picker.SelectedItem == target && liveCancel == null && !working && !statusProblem)
         {
-            if (local && guide && followPoint != null && followRevision == id && phrase.Text.Trim() == text)
+            if (local && guide == true && followPoint != null && followRevision == id && phrase.Text.Trim() == text)
                 phrase.Clear();
             if (log.Text.Length > 0)
                 reply.Text = log.Text.Length > 1000 ? "…" + log.Text.Substring(log.Text.Length - 999) : log.Text;
@@ -645,6 +744,10 @@ sealed partial class PanelUI
                 var token = deadline.Token;
                 try
                 {
+                    // A follow-up action reserves this window through review and readback.
+                    // Keep the original deadline active while waiting for another run.
+                    using var turn = guide ? null : await WindowQueue.Enter(target, note => Status(note), token);
+                    CheckGuide(id, target, token);
                     var frame = await scope.Read(false, false, token, false);
                     CheckGuide(id, target, token);
                     var item = point.Revalidate(frame.View, followNow());

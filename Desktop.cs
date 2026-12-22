@@ -955,13 +955,18 @@ static class Native
     }
     public static byte[] Encode(BitmapSource img, bool png = false)
     {
-        BitmapEncoder enc = png ? (BitmapEncoder)new PngBitmapEncoder() : new JpegBitmapEncoder { QualityLevel = 84 };
-        enc.Frames.Add(BitmapFrame.Create(img));
         using (var stream = new MemoryStream())
         {
-            enc.Save(stream);
+            WriteImage(img, stream, png);
             return stream.ToArray();
         }
+    }
+
+    internal static void WriteImage(BitmapSource img, Stream stream, bool png = false)
+    {
+        BitmapEncoder enc = png ? (BitmapEncoder)new PngBitmapEncoder() : new JpegBitmapEncoder { QualityLevel = 84 };
+        enc.Frames.Add(BitmapFrame.Create(img));
+        enc.Save(stream);
     }
 }
 

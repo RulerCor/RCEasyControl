@@ -251,12 +251,18 @@ static class TargetSignalsChecks
         await fixture.Send(command);
         await timing;
         double elapsed = watch.Elapsed.TotalMilliseconds;
-        Check(expected ? elapsed >= 55 && elapsed < 375 : elapsed >= 395, command + " finished after " + elapsed.ToString("F1", Invariant) + " ms");
+        Check(expected ? elapsed < 375 : elapsed >= 395, command + " finished after " + elapsed.ToString("F1", Invariant) + " ms");
         Console.WriteLine("{0}: {1:F1} ms", command, elapsed);
     }
 
     static async Task Signals(Practice fixture)
     {
+        long f = Stopwatch.Frequency;
+        Check(TargetSignals.Cooldown(-1, 0, 0, 500) == 0, "First event must not be debounced");
+        Check(TargetSignals.Cooldown(f, f, f, 500) == 75, "Second immediate signal must be coalesced");
+        Check(TargetSignals.Cooldown(f, f, f, 17) == 17, "Cooldown must not postpone normal polling");
+        Check(TargetSignals.Cooldown(f, f, f * 2, 500) == 0, "Elapsed cooldown should not delay a quiet window");
+        Check(TargetSignals.Cooldown(f, f, f + f / 25, 25) == 0, "Expired timeout must not be extended");
         uint targetThread = Native.GetWindowThreadProcessId(fixture.Target.H, out int firstPid);
         uint siblingThread = Native.GetWindowThreadProcessId(fixture.Sibling.H, out int secondPid);
         Check(targetThread != 0 && targetThread == siblingThread && firstPid == secondPid, "Sibling must share the target process and UI thread");
@@ -265,8 +271,14 @@ static class TargetSignalsChecks
             var startup = signals.WaitAsync(80);
             await Until(() => signals.Listening, 1200, "Local hook registration");
             await startup;
+            var pair = Stopwatch.StartNew();
             await MeasureHint(signals, fixture, "name", true);
             await MeasureHint(signals, fixture, "value", true);
+            Check(pair.ElapsedMilliseconds >= 60, "Two hints must not bypass the coalescing interval");
+            // The next change may arrive while the caller is reading the window.
+            await fixture.Send("value");
+            await Task.Delay(130);
+            await Within(signals.WaitAsync(900), 400, "An event in the gap between reads was dropped");
             await MeasureHint(signals, fixture, "ignored", false);
             await MeasureHint(signals, fixture, "sibling", false);
             await MeasureHint(signals, fixture, "quiet", false);

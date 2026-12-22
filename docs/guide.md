@@ -57,7 +57,7 @@
 
 选中练习窗，按 **F9** 或点**协作**打开浮窗。浮窗保持焦点时，点击**连续说话**或按一次 **F8** 开始本机听写。每次最多 45 秒。可以分句说，查看累计片段。可单独说「撤回上一句」「重听上一句」或「结束语音协作」，也可点**结束说话**。重听由本机声音朗读。离开浮窗会取消本次听写。
 
-点**加入输入框**后编辑文字，或点**丢弃这段**重来。试在浮窗输入「查询按钮在哪」，点**指给我看**。想运行任务时点**帮我做**，它会使用主面板的目标、执行路线和任务模式并打开相应确认。要先演练，请回主面板。任务中点**改方向**或开始**改口说话**，会打断旧任务。核对窗口当前状态，再提交新要求。再次按 **F9** 或点**收起**可关闭浮窗视图，结束正在进行的连听和实时连接。
+点**加入输入框**后编辑文字，或点**丢弃这段**重来。试在浮窗输入「查询按钮在哪」，点**指给我看**。只想检查步骤时，在主面板选好目标、**本地指令**和**仅演练**，结束听写，在浮窗写明控件名称或编号，点**演练这份草稿**。草稿会保留。浮窗里的**帮我做**和 **Ctrl + Enter** 会进入实际操作核对，即使主面板勾着**仅演练**。确认前请核对窗口、文字和动作。任务中点**改方向**或开始**改口说话**，会打断旧任务。核对窗口当前状态，再提交新要求。再次按 **F9** 或点**收起**可关闭浮窗视图，结束正在进行的连听和实时连接。
 
 **先问位置，再请它点。** 在本地指令模式的浮窗，用「查询按钮在哪」和**指给我看**找出按钮。两分钟内说或写「帮我点它」，再点**帮我做**，检查弹出的单次确认。仅支持名称为「查询、搜索、查找、查看、预览」或对应英文的低风险按钮。程序重新核实控件和位置，如果换过目标、改了路线、收起过浮窗或出现新的同名项，请重新指明目标。只看到听写时的虚线，还需要先用**指给我看**确定位置。
 
@@ -73,6 +73,10 @@
 | [X-ASR 中英混合模型 · int8](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-x-asr-160ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05.tar.bz2) | `8a6fca056e1a342546edd78be4d50274e2c01898e7b8ae8fc336f6410319c399` |
 
 导入原包需要 Windows 自带的 `tar.exe`，建议预留 1 GB 临时空间。安装时核对原包和实际使用的组件。出现版本或占用提示时，先关掉正在使用语音包的其他实例，再检查原包。
+
+如果设置页显示文件损坏，点击**备份并在线重装**或**备份并离线替换**，确认目录后再继续。只对可安全检查的普通本地 NTFS 目录提供自动替换。新包完成校验后，原目录才会改名为 `zh-en-1.backup-…`。拒绝确认、取消选档或在准备新包时取消，都会保留原目录。替换途中出错会尝试自动恢复，遇到目录被占用或无法自动恢复时，请先保留提示的备份和暂存目录。
+
+手动恢复时，退出所有使用该包的程序，在 `%LOCALAPPDATA%\RCEasyControl\Voice` 下把现有的 `zh-en-1` 另行改名留存，再把选定的备份改回 `zh-en-1`。重新打开设置核验文件。原包本身已经损坏时，恢复原包只会回到之前的状态，仍须重新安装完整的官方包。
 
 安装后可断网听写。增强引擎默认在内存保留 60 秒，可选按需释放、15 秒或 300 秒。「按需释放」在开始听写时加载。预热只准备模型，主动听写才会打开麦克风。本机听写不会保存录音文件。可选组件的许可和使用条款见 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/LICENSE)、[ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/v1.28.2/LICENSE)、[第三方声明](https://github.com/microsoft/onnxruntime/blob/v1.28.2/ThirdPartyNotices.txt) 和 [X-ASR 模型卡](https://huggingface.co/GilgameshWind/X-ASR-zh-en)。
 
@@ -105,7 +109,7 @@
 
 ## 多任务和设置
 
-**Ctrl + N** 新建任务窗，**并行任务**也可打开任务列表或复制草稿。最多 6 个任务窗。同一实例中，针对不同窗口的任务可并行，同一目标的任务按顺序排队。每个任务独立选窗和确认。等待某个任务确认时，可以切到另一个任务窗口。常用任务用 **Ctrl + S** 保存，任务库最多 40 项，保存任务文字及本地或模型模式。载入会替换草稿并切回演练，请重新核对窗口、执行路线和编号。
+**Ctrl + N** 新建任务窗，**并行任务**也可打开任务列表或复制草稿。最多 6 个任务窗。同一实例中，不同目标的窗口可以并行。脚本、模型任务、实时建议与跟随操作共享同一目标的队列，等待核对和读回期间也会占用队列。轮到时会复查窗口，跟随操作还会检查时效。独立运行的 MCP 服务和其他进程不共享这条队列，请避免把同一窗口同时交给多个程序。每个任务独立选窗和确认。等待某个任务确认时，可以切到另一个任务窗口。常用任务用 **Ctrl + S** 保存，任务库最多 40 项，保存任务文字及本地或模型模式。载入会替换草稿并切回演练，请重新核对窗口、执行路线和编号。
 
 托盘图标可**打开面板**或**收起面板**，也有**麦克风静音**、**停止全部**、**设置**和**退出**。收起主面板会暂停正在运行的任务并关闭当前听写或实时协作。需要彻底结束时用**退出**。
 
@@ -199,7 +203,7 @@ Press **Ctrl + L** or drag the crosshair to a window. **Ctrl + R** reads it. **C
 
 ### Dictate and review
 
-Hold **F8** in the task panel, then release and review the draft. Press **F9** to open **协作**, then click **连续说话** or tap **F8** in the companion for up to 45 seconds of local dictation. Finish and choose **加入输入框** to edit the result. Try **指给我看** for guidance or **帮我做** to request actions and review them. Use **设置** to select a Windows desktop recognizer or [install enhanced local dictation](#安装增强语音). Ctrl + J arranges spoken text into local instructions.
+Hold **F8** in the task panel, then release and review the draft. Press **F9** to open **协作**, then click **连续说话** or tap **F8** in the companion for up to 45 seconds of local dictation. Finish and choose **加入输入框** to edit the result. Try **指给我看** for guidance. In the companion, **演练这份草稿** rehearses a local draft while **仅演练** is checked on the main panel. **帮我做** and Ctrl + Enter in the companion request real actions for review even when the main panel is set to rehearse. Use **设置** to select a Windows desktop recognizer or [install enhanced local dictation](#安装增强语音). Ctrl + J arranges spoken text into local instructions.
 
 With the local voice preview enabled, a recent manual read lets the panel outline an unambiguous control while you speak. A partial transcript never clicks. In local mode, use **指给我看** on a query or search button, then say “click it” in the same companion within two minutes and select **帮我做**. Recheck the named control and allow the action once. A changed position, window or ambiguous target requires a new guide. For the **只看直达** checkbox in the practice window, ask **只看直达在哪** then **打开它** or **关闭它**. A matching state needs no click. A different state requires approval for a single toggle and a matching readback. Eligible WinForms checkboxes support background control. For eligible WPF checkboxes use **自动** or **前台**, select the checkbox if its caption also appears, and follow the foreground prompt. Verify any indeterminate state yourself. Keep the target stable during the action. Check persistence in the target app separately.
 

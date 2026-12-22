@@ -15,6 +15,8 @@ namespace {
 constexpr int Width = 383;
 constexpr int Height = 241;
 constexpr UINT PreviewSide = 192;
+constexpr int CropLeft = Width / 2 - 41, CropTop = Height / 2 - 29;
+constexpr int CropWidth = 113, CropHeight = 73;
 constexpr UINT ChangePattern = WM_APP + 1;
 constexpr UINT Finish = WM_APP + 2;
 constexpr COLORREF Palette[2][4] = {
@@ -139,6 +141,12 @@ void CheckFixture(HWND window)
         "测试窗口的身份、显示保护状态或尺寸已变化。");
 }
 
+void CheckActive(HWND window, HANDLE cancelled)
+{
+    CheckFixture(window);
+    Require(!cancelled || WaitForSingleObject(cancelled, 0) == WAIT_TIMEOUT, "测试授权已撤销或取消事件无效。");
+}
+
 void CheckShape(const RcFrameResult& plane, UINT route, int width, int height)
 {
     Require(plane.bytes == sizeof(plane) && plane.route == route &&
@@ -163,6 +171,37 @@ void CheckPattern(const BYTE* bytes, int width, int height, unsigned generation)
     }
 }
 
+void CheckCrop(const BYTE* bytes, unsigned generation)
+{
+    Require(bytes != nullptr, "裁剪帧缺少像素。");
+    constexpr int splitX = Width / 2 - CropLeft, splitY = Height / 2 - CropTop;
+    const auto check = [&](int x, int y, unsigned color) {
+        CheckColor(bytes + (static_cast<size_t>(y) * CropWidth + x) * 4, Palette[generation][color]);
+    };
+    check(0, 0, 0);
+    check(CropWidth - 1, 0, 1);
+    check(0, CropHeight - 1, 2);
+    check(CropWidth - 1, CropHeight - 1, 3);
+    check(splitX - 1, splitY - 1, 0);
+    check(splitX, splitY - 1, 1);
+    check(splitX - 1, splitY, 2);
+    check(splitX, splitY, 3);
+}
+
+std::vector<BYTE> CopyPixels(const RcFrameResult& plane, size_t pitch)
+{
+    Require(plane.pixels && plane.width > 0 && plane.height > 0 &&
+        static_cast<size_t>(plane.width) <= SIZE_MAX / 4, "借用平面的像素或尺寸无效。");
+    const size_t rowBytes = static_cast<size_t>(plane.width) * 4;
+    const size_t rows = static_cast<size_t>(plane.height);
+    Require(pitch >= rowBytes && rows <= SIZE_MAX / rowBytes &&
+        rows - 1 <= (SIZE_MAX - rowBytes) / pitch, "借用平面的行距或跨度无效。");
+    std::vector<BYTE> copy(rowBytes * rows);
+    for (size_t row = 0; row < rows; ++row)
+        std::memcpy(copy.data() + row * rowBytes, plane.pixels + row * pitch, rowBytes);
+    return copy;
+}
+
 struct PairCopy {
     struct Image {
         UINT route = 0, pitch = 0;
@@ -173,6 +212,7 @@ struct PairCopy {
     HANDLE cancelled;
     bool changePattern = false;
     bool cancelFirst = false;
+    bool rejectSecond = false;
     unsigned count = 0;
     std::array<Image, 2> images{};
 };
@@ -182,8 +222,8 @@ HRESULT WINAPI CopyPair(const RcFrameResult* borrowed, UINT pitch, void* context
     auto& pair = *static_cast<PairCopy*>(context);
     const auto index = pair.count++;
     try {
-        CheckFixture(pair.fixture);
-        Require(borrowed && borrowed->pixels && index < pair.images.size(), "借用平面无效。");
+        CheckActive(pair.fixture, pair.cancelled);
+        Require(borrowed && index < pair.images.size(), "借用平面无效。");
         const auto& plane = *borrowed;
         const UINT route = index == 0 ? RcgFull : plane.route;
         Require(index == 0 || route == RcgScaled || route == RcgDirect, "缩图路线与预期不符。");
@@ -195,18 +235,13 @@ HRESULT WINAPI CopyPair(const RcFrameResult* borrowed, UINT pitch, void* context
                 std::abs(plane.height * Width - Height * static_cast<int>(PreviewSide)) < Width,
                 "缩图宽高比与预期不符。");
         }
-        const UINT rowBytes = static_cast<UINT>(plane.width) * 4;
-        Require(pitch >= rowBytes && pitch <= SIZE_MAX / static_cast<size_t>(plane.height),
-            "行距超出有效范围。");
         auto& image = pair.images[index];
         image.route = route;
         image.pitch = pitch;
         image.width = plane.width;
         image.height = plane.height;
-        image.bytes.resize(static_cast<size_t>(rowBytes) * plane.height);
-        for (int y = 0; y < plane.height; ++y)
-            std::memcpy(image.bytes.data() + static_cast<size_t>(y) * rowBytes,
-                plane.pixels + static_cast<size_t>(y) * pitch, rowBytes);
+        image.bytes = CopyPixels(plane, pitch);
+        if (index == 1 && pair.rejectSecond) return S_FALSE;
 
         if (index == 0 && pair.changePattern) {
             DWORD_PTR painted = 0;
@@ -221,7 +256,62 @@ HRESULT WINAPI CopyPair(const RcFrameResult* borrowed, UINT pitch, void* context
     } catch (const std::exception& error) {
         std::fprintf(stderr, "%s\n", error.what());
         return E_FAIL;
+    } catch (...) {
+        return E_FAIL;
     }
+}
+
+void CheckPairTiming(RcgPairV2Fn pair, const RcgRequest& request)
+{
+    const HWND fixture = request.frame.window;
+    const HANDLE cancelled = request.frame.cancelled;
+    RcFrameResult metadata{sizeof(RcFrameResult)};
+    if (cancelled) {
+        Require(SetEvent(cancelled), "无法预先置位取消事件。");
+        PairCopy preCancelled{fixture, cancelled};
+        Require(pair(&request, &metadata, CopyPair, &preCancelled) != S_OK &&
+            !metadata.pixels && preCancelled.count == 0, "预先取消的读取仍交付了平面。");
+        CheckFixture(fixture);
+        Require(ResetEvent(cancelled), "无法为下一项独立测试复位事件。");
+
+        PairCopy interrupted{fixture, cancelled};
+        interrupted.cancelFirst = true;
+        metadata = {sizeof(RcFrameResult)};
+        Require(pair(&request, &metadata, CopyPair, &interrupted) != S_OK &&
+            !metadata.pixels && interrupted.count == 1 && WaitForSingleObject(cancelled, 0) == WAIT_OBJECT_0,
+            "未能在两个平面之间取消。");
+        CheckFixture(fixture);
+        Require(ResetEvent(cancelled), "无法为下一项独立测试复位事件。");
+        std::puts("通过 调用前及两次回调之间取消");
+    }
+
+    {
+        PairCopy rejected{fixture, cancelled};
+        rejected.rejectSecond = true;
+        metadata = {sizeof(RcFrameResult)};
+        CheckActive(fixture, cancelled);
+        Require(pair(&request, &metadata, CopyPair, &rejected) != S_OK &&
+            !metadata.pixels && rejected.count == 2, "缩图拒绝后，同帧调用应失败。");
+        CheckActive(fixture, cancelled);
+        // Both staged images go out of scope without being published.
+    }
+    std::puts("通过 缩图回调返回 S_FALSE 后丢弃整组");
+
+    PairCopy sameFrame{fixture, cancelled};
+    sameFrame.changePattern = true;
+    metadata = {sizeof(RcFrameResult)};
+    CheckActive(fixture, cancelled);
+    CheckHr(pair(&request, &metadata, CopyPair, &sameFrame), "RcgPairV2");
+    CheckActive(fixture, cancelled);
+    CheckShape(metadata, RcgFull, Width, Height);
+    Require(!metadata.pixels && sameFrame.count == 2, "同帧平面的所有权或数量与预期不符。");
+    for (const auto& image : sameFrame.images)
+        CheckPattern(image.bytes.data(), image.width, image.height, 0);
+    const auto& exact = sameFrame.images[0];
+    const auto& preview = sameFrame.images[1];
+    std::printf("通过 同帧路线 %u/%u，%dx%d 行距 %u，%dx%d 行距 %u\n",
+        exact.route, preview.route, exact.width, exact.height, exact.pitch,
+        preview.width, preview.height, preview.pitch);
 }
 
 void Run(HWND fixture, HANDLE cancelled)
@@ -230,25 +320,24 @@ void Run(HWND fixture, HANDLE cancelled)
     Module module;
     const auto query = module.Find<RcgQueryV2Fn>("RcgQueryV2");
     const auto read = module.Find<RcgReadV2Fn>("RcgReadV2");
-    const auto pair = module.Find<RcgPairV2Fn>("RcgPairV2");
     const auto close = module.Find<RcgCloseV2Fn>("RcgCloseV2");
     Require(query && read && close, "缺少 RCG V2 入口。");
-    Session session{close, module.Find<RcgShutdownV2Fn>("RcgShutdownV2")};
     RcgInfo info{sizeof(RcgInfo)};
     CheckHr(query(&info), "RcgQueryV2");
-    constexpr UINT required = RcgScale | RcgCrop | RcgCancel | RcgPerWindow | RcgPair;
-    Require(info.bytes == sizeof(info) && info.abi == 2 && (info.features & required) == required &&
-        info.maxSide >= Width && info.maxPixels >= Width * Height && info.maxTargets >= 1 && pair,
-        "DLL 缺少示例需要的同帧或裁剪能力。");
+    Require(info.bytes == sizeof(info) && info.abi == 2, "DLL 返回的查询结构大小或 ABI 版本不符。");
+    Session session{close, module.Find<RcgShutdownV2Fn>("RcgShutdownV2")};
+    Require(info.maxSide >= Width && info.maxPixels >= Width * Height && info.maxTargets >= 1,
+        "DLL 的采集上限不足以读取测试窗口。");
     std::printf("通过 ABI V%u，能力位 0x%X\n", info.abi, info.features);
 
+    if (!(info.features & RcgCancel)) cancelled = nullptr;
     RcgRequest request{{sizeof(RcgRequest), RcFrameExact, fixture,
         GetCurrentProcessId(), PreviewSide, cancelled}};
-    CheckFixture(fixture);
+    CheckActive(fixture, cancelled);
     OwnedFrame initial;
     initial.status = read(&request, &initial.plane);
     CheckHr(initial.status, "RcgReadV2 原图");
-    CheckFixture(fixture);
+    CheckActive(fixture, cancelled);
     CheckShape(initial.plane, RcgFull, Width, Height);
     CheckPattern(initial.plane.pixels, Width, Height, 0);
     std::printf("通过 原图来源及紧密 BGRA8（各阶段 %u/%u/%u 微秒）\n",
@@ -259,93 +348,137 @@ void Run(HWND fixture, HANDLE cancelled)
     OwnedFrame denied;
     Require((denied.status = read(&wrongProcess, &denied.plane)) != S_OK && !denied.plane.pixels,
         "读取接受了不匹配的 PID。");
-    CheckFixture(fixture);
+    CheckActive(fixture, cancelled);
     std::puts("通过 拒绝不匹配的 PID");
 
-    Require(SetEvent(cancelled), "无法预先置位取消事件。");
-    RcFrameResult metadata{sizeof(RcFrameResult)};
-    PairCopy preCancelled{fixture, cancelled};
-    Require(pair(&request, &metadata, CopyPair, &preCancelled) != S_OK &&
-        !metadata.pixels && preCancelled.count == 0, "预先取消的读取仍交付了平面。");
-    CheckFixture(fixture);
-    Require(ResetEvent(cancelled), "无法复位取消事件。");
-
-    PairCopy interrupted{fixture, cancelled};
-    interrupted.cancelFirst = true;
-    metadata = {sizeof(RcFrameResult)};
-    Require(pair(&request, &metadata, CopyPair, &interrupted) != S_OK &&
-        !metadata.pixels && interrupted.count == 1 && WaitForSingleObject(cancelled, 0) == WAIT_OBJECT_0,
-        "未能在两个平面之间取消。");
-    CheckFixture(fixture);
-    Require(ResetEvent(cancelled), "无法复位取消事件。");
-    std::puts("通过 调用前及两次回调之间取消");
-
-    PairCopy sameFrame{fixture, cancelled};
-    sameFrame.changePattern = true;
-    metadata = {sizeof(RcFrameResult)};
-    CheckHr(pair(&request, &metadata, CopyPair, &sameFrame), "RcgPairV2");
-    CheckFixture(fixture);
-    Require(WaitForSingleObject(cancelled, 0) == WAIT_TIMEOUT, "测试授权已撤销。");
-    CheckShape(metadata, RcgFull, Width, Height);
-    Require(!metadata.pixels && sameFrame.count == 2, "同帧平面的所有权或数量与预期不符。");
-    for (const auto& image : sameFrame.images)
-        CheckPattern(image.bytes.data(), image.width, image.height, 0);
-    const auto& exact = sameFrame.images[0];
-    const auto& preview = sameFrame.images[1];
-    std::printf("通过 同帧路线 %u/%u，%dx%d 行距 %u，%dx%d 行距 %u\n",
-        exact.route, preview.route, exact.width, exact.height, exact.pitch,
-        preview.width, preview.height, preview.pitch);
-
-    session.close(fixture);
-    CheckPattern(initial.plane.pixels, Width, Height, 0);
-    constexpr int CropWidth = 113, CropHeight = 73;
-    request.expectedWidth = Width;
-    request.expectedHeight = Height;
-    request.left = 32;
-    request.top = 32;
-    request.width = CropWidth;
-    request.height = CropHeight;
-    OwnedFrame cropped;
-    CheckFixture(fixture);
-    cropped.status = read(&request, &cropped.plane);
-    CheckHr(cropped.status, "RcgReadV2 关闭后重新裁剪");
-    CheckFixture(fixture);
-    CheckShape(cropped.plane, RcgRegion, CropWidth, CropHeight);
-    CheckColor(cropped.plane.pixels, Palette[1][0]);
-    CheckColor(cropped.plane.pixels + (CropWidth * CropHeight - 1) * 4, Palette[1][0]);
-    --request.expectedWidth;
-    OwnedFrame resized;
-    Require((resized.status = read(&request, &resized.plane)) != S_OK && !resized.plane.pixels,
-        "读取接受了不匹配的预期源尺寸。");
-    CheckFixture(fixture);
-    std::puts("通过 单窗关闭与重读、独立缓冲区、裁剪、拒绝过期源尺寸");
+    if (info.features & RcgPerWindow) {
+        session.close(fixture);
+        CheckActive(fixture, cancelled);
+        CheckPattern(initial.plane.pixels, Width, Height, 0);
+        std::puts("通过 关闭单窗后，原图的自有缓冲区仍有效");
+    } else {
+        std::puts("跳过 单窗关闭测试：DLL 未声明按窗释放能力");
+    }
+    if (info.features & RcgCrop) {
+        RcgRequest region = request;
+        region.expectedWidth = Width;
+        region.expectedHeight = Height;
+        region.left = CropLeft;
+        region.top = CropTop;
+        region.width = CropWidth;
+        region.height = CropHeight;
+        OwnedFrame cropped;
+        CheckActive(fixture, cancelled);
+        cropped.status = read(&region, &cropped.plane);
+        CheckHr(cropped.status, "RcgReadV2 原图裁剪");
+        CheckActive(fixture, cancelled);
+        CheckShape(cropped.plane, RcgRegion, CropWidth, CropHeight);
+        CheckCrop(cropped.plane.pixels, 0);
+        --region.expectedWidth;
+        OwnedFrame resized;
+        Require((resized.status = read(&region, &resized.plane)) != S_OK && !resized.plane.pixels,
+            "读取接受了不匹配的预期源尺寸。");
+        CheckActive(fixture, cancelled);
+        std::puts("通过 跨四色块裁剪、拒绝过期源尺寸");
+    } else {
+        std::puts("跳过 裁剪测试：DLL 未声明裁剪能力");
+    }
 
     const auto readV1 = module.Find<RcFrameReadV1Fn>("RcFrameReadV1");
     const auto closeV1 = module.Find<RcFrameCloseV1Fn>("RcFrameCloseV1");
-    Require(readV1 && closeV1, "缺少 V1 兼容入口。");
-    request.frame.bytes = sizeof(RcFrameRequest);
-    OwnedFrame legacy;
-    legacy.status = readV1(&request.frame, &legacy.plane);
-    CheckHr(legacy.status, "RcFrameReadV1 原图");
-    CheckFixture(fixture);
-    CheckShape(legacy.plane, RcgFull, Width, Height);
-    CheckPattern(legacy.plane.pixels, Width, Height, 1);
-    closeV1(fixture);
-    std::puts("通过 V1 原图读取及关闭");
+    if (readV1 && closeV1) {
+        RcFrameRequest legacyRequest = request.frame;
+        legacyRequest.bytes = sizeof(RcFrameRequest);
+        OwnedFrame legacy;
+        CheckActive(fixture, cancelled);
+        legacy.status = readV1(&legacyRequest, &legacy.plane);
+        CheckHr(legacy.status, "RcFrameReadV1 原图");
+        CheckActive(fixture, cancelled);
+        CheckShape(legacy.plane, RcgFull, Width, Height);
+        CheckPattern(legacy.plane.pixels, Width, Height, 0);
+        closeV1(fixture);
+        std::puts("通过 V1 原图读取及关闭");
+    } else {
+        std::puts("跳过 V1 兼容测试：缺少入口");
+    }
+
+    // Run the redraw last, keeping the other checks independent of repaint timing.
+    const auto pair = module.Find<RcgPairV2Fn>("RcgPairV2");
+    if (pair && (info.features & RcgPair)) {
+        if (!cancelled) std::puts("跳过 同帧取消测试：DLL 未声明取消能力");
+        CheckPairTiming(pair, request);
+    } else {
+        std::puts("跳过 同帧测试：缺少能力位或入口");
+    }
+}
+
+template<class Check>
+void ExpectRejected(Check check, const char* message)
+{
+    try {
+        check();
+    } catch (const std::runtime_error&) {
+        return;
+    }
+    throw std::runtime_error(message);
+}
+
+void CheckOffline()
+{
+    // Deliberately pad rows and poison the padding to catch packed-stride reads.
+    BYTE padded[]{1, 2, 3, 4, 255, 255, 5, 6, 7, 8};
+    const std::vector<BYTE> expected{1, 2, 3, 4, 5, 6, 7, 8};
+    RcFrameResult plane{sizeof(RcFrameResult)};
+    plane.width = 1;
+    plane.height = 2;
+    plane.pixels = padded;
+    Require(CopyPixels(plane, 6) == expected, "离线检查未能按行跳过填充。");
+    ExpectRejected([&] { CopyPixels(plane, 3); }, "离线检查接受了过短的行距。");
+    ExpectRejected([&] { CopyPixels(plane, SIZE_MAX); }, "离线检查接受了溢出的跨度。");
+
+    std::vector<BYTE> crop(CropWidth * CropHeight * 4);
+    const auto fillCrop = [&](int left, int top) {
+        for (int y = 0; y < CropHeight; ++y) {
+            for (int x = 0; x < CropWidth; ++x) {
+                const int block = (x + left >= Width / 2) + 2 * (y + top >= Height / 2);
+                const auto color = Palette[1][block];
+                const size_t i = (static_cast<size_t>(y) * CropWidth + x) * 4;
+                crop[i] = GetBValue(color);
+                crop[i + 1] = GetGValue(color);
+                crop[i + 2] = GetRValue(color);
+                crop[i + 3] = 255;
+            }
+        }
+    };
+    fillCrop(CropLeft, CropTop);
+    CheckCrop(crop.data(), 1);
+    fillCrop(0, 0);
+    ExpectRejected([&] { CheckCrop(crop.data(), 1); }, "离线检查未发现裁剪原点被忽略。");
+    fillCrop(CropLeft + 1, CropTop);
+    ExpectRejected([&] { CheckCrop(crop.data(), 1); }, "离线检查未发现水平偏移一个像素。");
+    fillCrop(CropLeft, CropTop + 1);
+    ExpectRejected([&] { CheckCrop(crop.data(), 1); }, "离线检查未发现垂直偏移一个像素。");
+    std::puts("通过 离线行距与跨度检查、跨四色块裁剪及错误原点反例");
 }
 } // namespace
 
 int wmain(int argc, wchar_t** argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     try {
         static_assert(sizeof(void*) == 8 && sizeof(RcFrameRequest) == 32 &&
-            sizeof(RcgRequest) == 56 && sizeof(RcFrameResult) == 48 && sizeof(RcgInfo) == 24,
+            sizeof(RcgRequest) == 56 && sizeof(RcFrameResult) == 48 && sizeof(RcgInfo) == 24 &&
+            sizeof(RcgPreviewBox) == 36,
             "Build with the Windows x64 ABI.");
+        if (argc == 2 && std::wcscmp(argv[1], L"--offline") == 0) {
+            RequirePrivateDesktop();
+            CheckOffline();
+            return 0;
+        }
         const bool currentDesktop = argc == 2 && std::wcscmp(argv[1], L"--current-desktop") == 0;
-        Require(argc == 1 || currentDesktop, "示例参数仅支持 --current-desktop。");
+        Require(argc == 1 || currentDesktop, "示例参数仅支持 --offline 或 --current-desktop。");
         if (!currentDesktop) RequirePrivateDesktop();
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
         Require(SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2),
             "无法为测试进程启用物理像素坐标。");
         const HINSTANCE instance = GetModuleHandleW(nullptr);

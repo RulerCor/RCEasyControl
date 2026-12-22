@@ -1,75 +1,185 @@
-# RCG API (RC Graphics API)
+# RCG API（RC Graphics API）
 
-RCG API 是 RCEasyControl 的可选 Windows x64 单窗口采集 ABI。SDK 可随主程序源码单独提供。RCEasyControl 的标准采集可独立构建和运行，通过公开的 Windows Graphics Capture 与 Direct3D 11 获取画面。省略 `RCEasyControl.Graphics.dll` 或启动前设置 `RCEASYCONTROL_CAPTURE=standard` 即可使用标准路径。[接口头文件](../FrameApi.h) · [构建标准版](build.md)
+RCG API 是 RCEasyControl 的可选 Windows x64 单窗口采集 ABI，由另行提供的 `RCEasyControl.Graphics.dll` 实现。RCEasyControl 标准版及其 `RCEasyControl.Capture.dll` 可独立构建和运行，通过 Windows Graphics Capture 和 Direct3D 11 采集。[构建标准版](build.md)
 
-## 构建和运行示例
+## 独立 SDK 快速开始
 
-需要 Windows 10 2004 或更新版本的 x64 系统、.NET Framework 4.8、PowerShell 7，以及 Visual Studio 2022 或 Build Tools 2022 的 x64 MSVC、Windows SDK 和 Roslyn。示例只创建一个非激活、置底的测试窗口，使用程序绘制的色块校验像素。脚本默认在隔离桌面运行，构建产物写入 `bin/rcg-sdk/`。[RcgWindow.cpp](../examples/RcgWindow.cpp) · [test-rcg.ps1](../examples/test-rcg.ps1)
+保留源码根目录下的文件结构。`FrameApi.h` 定义 ABI，`examples/RcgWindow.cpp` 和 `examples/test-rcg.ps1` 是原生验证示例，`tests/PrivateRun.cs` 用于默认的隔离桌面和离线测试。示例还需要 Windows 10 2004 或更新版本的 x64 系统、PowerShell 7、VS 2022 或 Build Tools 2022 的 x64 MSVC 与 Windows SDK。隔离桌面启动器另需 Roslyn 和 .NET Framework 4.8。取用或分发 SDK 文件和图形 DLL 时，分别向各自的提供方确认适用条款。[接口头文件](../FrameApi.h) · [C++ 示例](../examples/RcgWindow.cpp) · [脚本](../examples/test-rcg.ps1)
 
-将与当前源码匹配的 `RCEasyControl.Graphics.dll` 放在源码根目录的 `bin` 中，从根目录运行。
-
-```powershell
-.\examples\test-rcg.ps1
-```
-
-脚本默认读取 `GraphicsBridge.cs` 固定的 SHA-256，也可传入由 DLL 提供方通过可信渠道给出的摘要。校验通过后，脚本以只读共享方式保持文件句柄，直到子进程退出。确认文件来源后再决定信任哪个摘要。
+从可信发行渠道分别获取图形 DLL 和对应的 SHA-256 清单。在 SDK 根目录运行以下命令。省略 `-GraphicsDll` 时使用 `bin/RCEasyControl.Graphics.dll`。脚本校验摘要后以只读共享方式持有文件句柄，直到子进程退出。在已校验来源的主程序源码包中，默认摘要来自 `GraphicsBridge.cs`。独立 SDK 的默认摘要来自随包的 `graphics.sha256`。你也可通过 `-ExpectedSha256` 指定单独核实的摘要。
 
 ```powershell
-$trustedSha256 = Read-Host '输入随 DLL 提供的可信 SHA-256'
+$trustedSha256 = Read-Host '输入可信发行清单上的 SHA-256'
 .\examples\test-rcg.ps1 -GraphicsDll .\bin\RCEasyControl.Graphics.dll -ExpectedSha256 $trustedSha256
 ```
 
-Windows 图形采集可能无法为非活动的隔离桌面提供有效帧尺寸，原图读取可能返回 `0x8000000B`。在允许创建测试窗口的交互会话中，可以显式追加 `-CurrentDesktop` 重试。两种模式都只读取本进程自建的窗口，无需提供 HWND，也不发送用户输入。
+实际采集示例只读取自己创建的非激活、置底测试窗口。基础检查需要 V2 查询、拥有型读取和关闭入口。裁切、单窗关闭、Pair、取消和 V1 兼容检查按各自的能力位及导出启用，跳过项会打印说明。系统可能无法为隔离桌面提供正确尺寸，读取可能返回 `0x8000000B`。允许在交互会话创建测试窗口时，可显式加 `-CurrentDesktop`。该模式只需 C++ 工具链；两种模式均使用程序绘制的测试图案。
 
-## ABI V2
+```powershell
+.\examples\test-rcg.ps1 -BuildOnly
+.\examples\test-rcg.ps1 -Offline
+```
 
-按绝对路径加载已校验的 x64 DLL，限制依赖项搜索范围。在调用线程初始化 WinRT，并保留该初始化直到采集资源清理完毕。解析 `RcgQueryV2`、`RcgReadV2` 和 `RcgCloseV2`，查询时设置 `RcgInfo.bytes` 并检查 `S_OK` 与 `abi == 2`。用 `features` 和相应导出共同判断可选功能。依据 `maxPixels`、`maxSide` 和 `maxTargets` 限制请求和资源用量，具体窗口和路线仍可能受系统限制。
+`-BuildOnly` 仅编译 C++ 示例。`-Offline` 通过隔离桌面启动器运行纯内存检查，验证行距、跨度和裁切原点。两种模式均无需图形 DLL。产物位于 `bin/rcg-sdk/`。
 
-V2 请求的 `frame.bytes` 为 `sizeof(RcgRequest)`。结果与元数据结构先清零，再将 `bytes` 设置为 `sizeof(RcFrameResult)`。Windows x64 的原生布局中，`RcFrameRequest`、`RcgRequest`、`RcFrameResult` 和 `RcgInfo` 分别为 32、56、48 和 24 字节。填写授权目标的 HWND 和 PID。整窗读取将六个几何字段置零。区域读取填写预期源宽高及 `left, top, width, height`，坐标是以未缩放源图左上角为原点的物理像素。预期尺寸变化后应重新采集源图和选取区域。需要原像素时设置 `RcFrameExact`。只有宿主确认经典原生表单及其子控件适用时才设置 `RcFrameClassic`。`RcFrameBurst` 用于同一有效授权内的短时重复读取。
+### RCEasyControl 1.1.0 加装
 
-| 能力位 | 入口与用途 |
+应用从应用目录查找 `RCEasyControl.Graphics.dll`，使用应用构建固定的摘要及其加载门槛，包括文件大小、导出、能力和采集尺寸。应用的可用路线还受内部适配策略约束。省略图形 DLL 或启动前设置 `RCEASYCONTROL_CAPTURE=standard` 可使用标准路径。装入 DLL 后应检查应用实际采用的路线，应用加载失败时可回落到标准采集。
+
+独立宿主按下文协商 ABI 和功能，记录加载错误、缺失导出、能力和实际路线，并自行决定降级路径。标准采集 DLL 对外提供 `Take`、`RcReleaseCapture` 和 `RcShutdownCapture`。
+
+## 协商能力与准备调用
+
+按绝对路径加载已确认来源且摘要匹配的 x64 DLL，限制依赖项搜索范围。解析 `RcgQueryV2`、`RcgReadV2` 和 `RcgCloseV2`。查询前将 `RcgInfo` 清零并填 `bytes = sizeof(RcgInfo)`。入口返回 `S_OK` 后核对返回的 `bytes` 和 `abi == 2`。每项可选功能都按自己的能力位和所需导出判断。记录实际能力值，交付构建的能力集合和上限可因版本而异。
+
+| 能力位 | 对应功能 |
 | --- | --- |
-| `RcgScale` (1)、`RcgCrop` (2) | `RcgReadV2` 返回整窗原图、缩放图或指定区域。缩放请求用 `maxSide` 限制输出长边。 |
-| `RcgNativeForms` (4) | 已验证的原生表单可请求原生窗口路线。 |
-| `RcgCancel` (8)、`RcgPerWindow` (16) | 通过事件撤销读取，按目标关闭采集资源。 |
-| `RcgWatch` (32) | `RcgWatchV2` 在调用线程上进行限时、可撤销的预览观察。提供取消事件、最小间隔与持续时长。使用整窗预览请求。 |
-| `RcgVisit` (64) | `RcgVisitV2` 将一个平面同步借给回调，便于立即复制为宿主拥有的图像。 |
-| `RcgPair` (128) | `RcgPairV2` 接收精确整窗请求，先交付原图。源图长边超过 `maxSide` 时，随后交付同一帧的缩图。 |
-| `RcgWatchBox` (256) | `RcgWatchBoxV2` 只回传完整预览中框选的区域。保留原来的像素中心与缩放比例。 |
+| `RcgScale` (1) | 按请求缩放输出 |
+| `RcgCrop` (2) | 按未缩放源图的物理像素选区 |
+| `RcgNativeForms` (4) | 宿主已确认适用的经典原生表单 |
+| `RcgCancel` (8) | 通过事件撤销采集 |
+| `RcgPerWindow` (16) | `RcgCloseV2(hwnd)` 按窗释放 |
+| `RcgWatch` (32) | `RcgWatchV2` 整窗预览观察 |
+| `RcgVisit` (64) | `RcgVisitV2` 同步借用一个平面 |
+| `RcgPair` (128) | `RcgPairV2` 同帧原图和按需缩图 |
+| `RcgWatchBox` (256) | `RcgWatchBoxV2` 框选预览观察 |
+| `RcgWatchPlane` (512) | `RcgWatchPlaneV2` 整窗或选区观察，附实际字节行距 |
 
-每个平面的 `width/height` 表示输出尺寸，`sourceWidth/sourceHeight` 表示完整源尺寸。路线号由结果给出。1 是整窗原图，2 是整窗缩放，3 是原生表单，4 是直接采样，5 是区域原图，6 是区域缩放，7 是观察中的预览选区。同帧读取原图为路线 1，缩图为路线 2 或 4。仅靠路线号无法判断授权、时效或内容正确性，宿主仍需检查尺寸、来源和当前状态。
+`RcgInfo.maxSide` 和 `maxPixels` 是查询到的采集尺寸上限，`maxTargets` 是可保留采集资源的目标窗口数上限。宿主应据此限制尺寸和目标数，自行控制并行工作量。`RcgRequest.frame.maxSide` 是本次请求的预览长边参数，按入口的请求范围填写。实际源宽高从帧元数据取得，原图可大于请求中的预览长边。例如示例设置 `maxSide = 192`，仍要求精确读取 383 × 241 的原图。
 
-### 框选观察
+各结构先清零，再填 `bytes`。V2 请求的大小写入 `frame.bytes = sizeof(RcgRequest)`。结果及输出元数据填 `sizeof(RcFrameResult)`，框选结构填 `sizeof(RcgPreviewBox)`。x64 下 `RcFrameRequest`、`RcgRequest`、`RcFrameResult`、`RcgInfo` 和 `RcgPreviewBox` 依次为 32、56、48、24 和 36 字节。使用授权窗口的 HWND 及其 PID。
 
-`RcgWatchBoxV2` 与 `RcgWatchV2` 的回调约定相同。使用初始化了 WinRT 的 MTA 工作线程。传入整窗预览请求，标记仅为 `RcFrameBurst`，请求中的六个区域字段置零，长边 128 到 1440。必须有有效的取消事件。最小交付间隔 33 到 2000 毫秒，持续时长 1 到 600000 毫秒。实际帧率由应用重绘、系统、回调耗时和时间上限共同决定。没有新帧时仍需响应隐私检查。
+| 入口 | 几何与标记 | 长边、能力和取消 |
+| --- | --- | --- |
+| `RcgReadV2` | 整窗的六个几何字段全部置零。选区填写源图预期宽高和矩形。要求原像素时设 `RcFrameExact`。 | 选区需 `RcgCrop`，缩放需 `RcgScale`。预览按入口支持的长边设置 `maxSide`。支持取消时提供事件。 |
+| `RcgVisitV2` | 同样用 `RcgRequest` 选择整窗或源像素区域。 | 需要 `RcgVisit` 和对应导出，区域或缩放同样检查相应能力。支持取消时提供事件。 |
+| `RcgPairV2` | 六个几何字段全部置零，使用 `RcFrameExact`。 | 需要 `RcgPair` 和对应导出。长边 128–1440。支持取消时提供事件。始终先交付原图，源图长边超过阈值时再交付同一帧的缩图。 |
+| `RcgWatchV2` | 六个几何字段全部置零，标记仅设 `RcFrameBurst`。 | 需要 `RcgWatch` 和对应导出。长边 128–1440，必须传入有效取消事件。 |
+| `RcgWatchBoxV2` | 同样是整窗预览请求，另传 `RcgPreviewBox`。 | 需要 `RcgWatchBox` 和对应导出。长边 128–1440，必须传入有效取消事件。 |
+| `RcgWatchPlaneV2` | 同样填整窗请求。第二个参数为 `nullptr` 时观察整幅预览，传入框选结构时观察该选区。框选沿用 WatchBox 的尺寸和边界规则。 | 需要 `RcgWatchPlane`（512）和对应导出。长边 128–1440，必须传入有效取消事件。 |
 
-另传 `RcgPreviewBox`。x64 下 36 字节。填写 `bytes`、之前确认过的源图宽高、完整预览宽高和预览上的选区。这里的 `left, top, width, height` 以**完整预览像素**计，和 `RcgReadV2` 的原图局部请求使用不同坐标系。宽高必须为正，边界超出、预览比例不匹配或源尺寸变化均拒绝。只有返回的矩形数据能交给上层。发现变化后，重新读取窗口和检查控件，再决定下一步。
+单帧读取时，即使取原图也应提供有效的 `maxSide`（128 至 16384）。需要缩小的平面以最长边 L 为分母，每轴长度 d 的输出为 `max(1, (d * maxSide + L / 2) / L)`，全部为正整数除法。2112×187 在长边 1440 时得到 1440×128。构造后续框选时，以接口实际返回的尺寸为准。
 
-例如，3840 × 2160 窗口的 1440 × 810 预览共有 4,665,600 字节 BGRA。观察中间 80 × 80 像素，交付给调用方的是 25,600 字节。Windows 仍需完成窗口采集，显存、CPU 时间和耗时都不会按字节数等比例减少。
+单帧读取中，只有宿主确认经典原生表单及其子控件适用，并确认 `RcgNativeForms` 可用时才使用 `RcFrameClassic`。`RcFrameBurst` 用于同一有效授权的短时重复读取。上表给出示例使用的请求写法。对额外标记组合和读取入口的其他长边值，应核对 DLL 提供方公布的该入口约束。
 
-### 像素所有权与结束顺序
+### 坐标与结果
 
-- `RcgReadV2` 返回 `S_OK` 后，调用者拥有自上而下、sRGB 兼容的紧密 BGRA8 像素，行距为 `width * 4`。即使宿主事后检查拒绝使用，也要调用一次 `CoTaskMemFree`。
-- `RcgVisitV2` 与 `RcgPairV2` 的平面仅在回调期间有效。验证尺寸与乘法溢出后按 `pitch` 逐行读取，每行只复制 `width * 4` 个字节。保留自己的副本。回调中不要重新进入 RCG。元数据项不携带像素所有权。同帧读取的返回元数据只描述原图，任一平面被拒绝时应丢弃整组结果。
-- `RcgWatchV2` 的空平面回调要求宿主重新检查授权及隐私。非空平面也只在回调期间有效。返回 `S_OK` 继续，`S_FALSE` 停止，错误值终止观察。预览画面不能充当后续操作的授权或新鲜度证明。
-- 取消事件的有效期覆盖整个调用。撤销时置位事件，丢弃当时尚未交付的结果，等待读取和回调退出，再关闭事件与相应目标资源。`RcgCloseV2(hwnd)` 关闭一个目标，传 `NULL` 关闭所有目标。若 DLL 提供 `RcgShutdownV2`，仅在最后一次清理时调用，之后结束该模块的使用。不要在 `DllMain` 中调用。
+Read 和 Visit 的区域以未缩放源图左上角为原点，使用物理像素。填写正的预期源宽高及区域宽高。用减法或更宽整数检查 `left + width` 和 `top + height` 的边界，避免溢出。源图大小变化后重新取得坐标基准。控件逻辑坐标、屏幕坐标和图像显示坐标都要先转换到请求所需的像素网格。
+
+WatchBox 的矩形使用完整预览的像素坐标。先用同一 HWND、授权会话、预览长边和预览采样路线取得完整 Watch 预览，保存实际源宽高、实际预览宽高和路线。将其宽高分别填入 `RcgPreviewBox.sourceWidth/sourceHeight` 和 `previewWidth/previewHeight`，再设置该预览上的框选矩形。框选沿用完整预览的采样网格，回传路线 7、矩形大小和完整源图尺寸。源图、预览尺寸或路线基准变化后，重新取得完整预览，再生成选区。
+
+每个平面的 `width/height` 是交付尺寸，`sourceWidth/sourceHeight` 是完整源尺寸。路由 1 为整窗原图，2 为整窗缩放，3 为原生表单，4 为直接采样，5 为区域原图，6 为区域缩放，7 为框选预览。按所选入口校验路线与尺寸。Pair 第一个平面是路线 1，缩图是路线 2 或 4。WatchBox 必须是路线 7，输出宽高与选区一致。
+
+3840 × 2160 源图的 1440 × 810 完整预览含 4,665,600 字节 BGRA8。80 × 80 框选交付 25,600 字节像素。系统仍采集整窗，读回字节数、实际显存、CPU 和延迟要分别测量。
+
+## 所有权、回调与提交
+
+| 入口 | 格式与行距 | 所有权和有效期 |
+| --- | --- | --- |
+| Read V1 / V2 | 自上而下、sRGB 兼容的紧密 BGRA8，`width * 4` 字节每行 | 只有入口返回 `S_OK` 时转移像素所有权。无论宿主最终是否接受，均调用一次 `CoTaskMemFree`。输出结构大小有效时，失败结果保留 `bytes`，其余字段清零。 |
+| Visit / Pair | 自上而下 BGRA8，回调 `(plane, pitch, context)`。每行读 `width * 4` 字节，下一行按字节 `pitch` 前进。 | 结构及像素均借用到本次同步回调返回。逐行复制到宿主缓冲区。输出元数据的 `pixels` 应为空。 |
+| Watch / WatchBox | 自上而下、sRGB 兼容的紧密 BGRA8，回调 `(plane, context)`。非空平面的行距为 `width * 4`。 | 结构及像素均借用到本次回调返回。空平面要求重新检查授权与隐私。非空平面须在回调内完成校验与复制。 |
+| WatchPlane | 回调 `(plane, pitch, context)`。非空平面为自上而下的 BGRA8。每行仅前 `width * 4` 字节有效。 | 结构与像素仅在回调中有效。收到 `(nullptr, 0, context)` 要复核授权与隐私。 |
+
+先核对返回结构大小，再验证指针、输出尺寸、完整源尺寸及路线。为声明为紧密的数据检查 `rowBytes = width * 4` 和 `rowBytes * height`。显式行距须至少为 `rowBytes`，同时检查 `(height - 1) * pitch + rowBytes` 的源跨度与目标分配大小。使用受检算术及宿主尺寸上限。Read 应单独记录入口是否转移了所有权，然后进行宿主校验。遇到失败结果带非空指针时记录模块违约，按失败处理，保持按成功返回取得所有权的规则。
+
+| 回调 | 回调返回值 | 对入口结果的处理 |
+| --- | --- | --- |
+| Visit / Pair | 仅 `S_OK` 表示接受当前平面。`S_FALSE` 或负 HRESULT 拒绝。 | 等入口返回 `S_OK`，确认回调数、各平面路线和尺寸与请求相符，以及输出元数据与已暂存平面一致，才有资格提交。Pair 输出元数据只描述原图。 |
+| Watch / WatchBox / WatchPlane | `S_OK` 继续，`S_FALSE` 正常停止，负 HRESULT 终止并报告错误。 | 每帧在授权有效时发布。入口返回后记录实际 HRESULT，结合取消事件和宿主记录的停止原因判断结局。 |
+
+Visit 暂存一个副本。Pair 暂存一组副本，按原图尺寸决定期望有一个还是两个平面。任一回调拒绝、两次回调之间发生撤销、元数据不符或最终检查失败，均丢弃整组。入口成功后在提交点复核授权代次、窗口身份、隐私和取消，以一组为单位发布。示例在原图回调中驱动测试窗口重绘，再核对缩图仍来自原图那一帧。正式宿主应让借用回调尽快返回。
+
+Watch 在调用线程上阻塞执行。每次发布与下游消费均检查当前授权代次。撤销时先封住该代次发布并清除仍在队列里的帧，再置位取消事件。把“代次仍有效”和“提交到队列”放在同一同步边界内，防止撤销与发布交错。观察帧只适用于授权内的预览。需要依据像素采取操作时，另行检查当前有效授权并复核当下的目标画面。
+
+回调避免重入 RCG。异常应在回调内转成负 HRESULT，例如 `E_FAIL`。托管代码使用与头文件匹配的两种委托签名，保持委托、上下文及其 `GCHandle`、取消事件和原生句柄有效到入口返回。若通过 `SafeHandle` 传裸句柄，覆盖整个调用持有安全引用。复制后仅将宿主自有数据交给其他线程。
+
+### 带行距的持续观察
+
+`RcgWatchPlaneV2` 直接交付本次映射的指针和行距。宿主逐行读入自己的缓冲区，省去中间的紧密排布。核对尺寸和行距后，使用 `(height - 1) * pitch + width * 4` 作为可读跨度。不要读取每行末尾的填充，也不要把指针带出回调。最后一行之后没有可用字节的保证。长时间识别、编码或网络发送请交给单独的工作线程，限制待处理帧数并丢弃过期帧。
+
+RCEasyControl 会同时检查能力位和入口。旧的两参数观察回调与新的三参数回调不能互换。即使采用三参数签名，观察仍按 `S_FALSE` 结束。Visit 和 Pair 遇到同一返回值时会拒绝结果。驱动可能为同一尺寸返回不同的行距，每次都要核对。
+
+### Watch / WatchBox 调用时序示例
+
+两种入口均接收 33–2000 毫秒的最小间隔和 1–600000 毫秒的持续时长。实际帧率受应用重绘、系统调度、回调耗时和时间上限影响。即使没有新帧，空平面回调也要执行授权和隐私检查。以下伪代码中的发布、撤销和队列属于宿主逻辑。先在 WinRT MTA 工作线程上为这个目标执行整窗 Watch，取得框选所需的完整预览基准，再开始下一次观察。
+
+```text
+request = { frame: { bytes: sizeof(RcgRequest), flags: RcFrameBurst,
+                    window: hwnd, process: pid, maxSide: 720, cancelled: event },
+            expectedWidth: 0, expectedHeight: 0, left: 0, top: 0, width: 0, height: 0 }
+
+previewCallback(plane, context):
+    try:
+        if event is signaled or authorization/privacy check fails:
+            invalidate grant, purge its queued frames and signal event
+            return S_FALSE
+        if plane is null:
+            return S_OK
+        validate plane and copy width * 4 bytes per row
+        if publish under current grant fails:
+            return S_FALSE
+        return S_OK
+    catch:
+        return E_FAIL
+
+hr = RcgWatchV2(&request, 100, 2000, previewCallback, context)
+# Next call, after validating an accepted full-preview baseline and the box:
+box = { sizeof(RcgPreviewBox), sourceWidth, sourceHeight, previewWidth, previewHeight,
+        left, top, width, height }
+hr = RcgWatchBoxV2(&request, &box, 100, 2000, previewCallback, context)
+```
+
+框选调用开始前再次检查同一授权和坐标基准有效，回调按当前入口检查相应路线和尺寸。每次入口返回后，先处理该次结果和授权状态，再决定是否启动下一次调用。
+
+### 兼容诊断
+
+下表列出宿主可以记录和归类的返回值。保留原始 HRESULT、入口、请求尺寸和取消状态，便于排查实际构建的行为。
+
+| HRESULT | 排查方向 |
+| --- | --- |
+| `0x80070005` | 访问受限或目标已失效。核对 HWND、PID、授权及保护状态。 |
+| `0x8000000B` | 区域或观察的尺寸基准失效，或当前桌面无法提供有效尺寸。重新确认源图和预览尺寸。 |
+| `0x800700AA` | 同窗观察忙。等待已有观察退出后再发起。 |
+| `E_INVALIDARG` (`0x80070057`) | 核对结构大小、标记、几何、长边、间隔、时长和必填参数。 |
+
+对其余参数有效的调用，调用前已置位的取消事件使 Read V1/V2、Visit、Pair、Watch、WatchBox 和 WatchPlane 返回失败，无平面或回调交付，观察入口的空平面隐私回调也为零。自动重置事件的一次信号只供一次等待消费。需要同时取消多个调用时，使用手动重置事件或分别设置各调用的事件。
+
+宿主已置位取消事件或撤销授权时，走取消分支并丢弃待提交结果，即使入口刚返回成功。取消归类依据事件与当前授权状态，公开 ABI 未为所有取消路径规定单一 HRESULT。若宿主在关闭流程中检测到状态异常且无法确认授权，保持该窗口入口关闭。`RcgCloseV2` 和 `RcgShutdownV2` 均为 `void`。
+
+## WinRT 线程与卸载
+
+每个执行采集或清理的工作线程都初始化 WinRT。示例用 `RoInitialize(RO_INIT_MULTITHREADED)`。返回 `S_OK` 或 `S_FALSE` 均需在同一线程配对调用 `RoUninitialize`，并等该线程的调用与资源清理完成。遇到 `RPC_E_CHANGED_MODE` 等失败时，在已按要求初始化的工作线程上运行。`DllMain` 之外完成初始化、采集、清理和卸载。
+
+对同一 HWND，宿主可串行调度读取和观察，先等当前调用退出，再开始下一次采集。这样宿主无需依赖两类调用重叠时的行为。等待回调或调用返回时，释放回调需要的宿主锁。同窗关闭与该窗采集之间要有同步屏障。多个目标可分别调度，统一计入目标资源上限，并共享模块卸载屏障。
+
+```text
+撤销单窗
+  关闭该授权的新调用入口 → 撤销代次并清空队列 → 置位事件
+  → 等该窗的采集与回调返回 → 释放该授权的事件
+  → 有按窗能力时 RcgCloseV2(hwnd) → 完成关闭后才接受新授权
+
+卸载模块
+  关闭模块所有入口 → 撤销各目标并置位事件
+  → 等 Read、Visit、Pair、Watch、WatchBox 和已开始的按窗 Close 返回
+  → 释放调用用完的事件 → RcgCloseV2(NULL)
+  → 若有 RcgShutdownV2 则调用并等待返回 → FreeLibrary
+```
+
+事件有效期覆盖所有使用它的调用。宿主没有按窗关闭能力时，将资源回收交给最终的全局关闭。执行最终清理的线程也保留 WinRT 初始化，直到清理和卸载完成。宿主可以为界面等待设置时间上限，后台仍须保有模块、函数入口和相关资源，直至清理完成。
 
 ### 兼容 V1
 
-已有 V1 客户端可继续解析 `RcFrameReadV1` 和 `RcFrameCloseV1`。V1 传入 `RcFrameRequest`，其 `bytes` 为 `sizeof(RcFrameRequest)`。结果使用相同的 `RcFrameResult` 布局，成功返回的紧密 BGRA8 像素同样由调用者使用 `CoTaskMemFree` 释放。区域、观察、借用与同帧双平面使用 V2 接口。依赖这些语义的功能应依据 V2 能力决定是否启用。
+V1 使用 `RcFrameReadV1` 和 `RcFrameCloseV1`。请求为 `RcFrameRequest`，`bytes = sizeof(RcFrameRequest)`，结果仍是 `RcFrameResult`。成功读取的像素照常用 `CoTaskMemFree` 释放。区域、观察、借用与同帧双平面通过 V2 协商。
 
-## 授权与适用边界
+## 授权与计时
 
-应用需单独获得用户对特定窗口、用途与时长的授权。调用前、回调期间及发布任何图像前，重新核对窗口与授权对象、进程身份和生命周期、窗口的可见与保护状态，以及可见内容中的敏感控件和嵌入视图。发现状态变化、无法完成检查或收到撤销时，停止观察并丢弃有关像素。保存、上传或把画面交给其他应用时，也应遵守该用途的授权范围。
+宿主需获得用户对特定窗口、用途和时长的授权。调用前、回调期间和提交前核对窗口身份、进程生命周期、可见性、内容保护、敏感控件及嵌入视图。在无法确认状态或收到撤销时停止交付。保存、上传或交给其他程序时仍遵循该用途的授权。示例只校验已知的本进程测试窗口，生产宿主需要自己的授权与隐私判断。
 
-RCG API 使用公开 Windows 接口，遵循操作系统的会话、权限和受保护内容限制，没有绕过操作系统的机制。最小化、隐藏、受保护及跨桌面窗口可能无法提供帧。窗口被遮挡时的可采集性还取决于目标、图形驱动和系统合成。建议在相应的 Windows 配置和目标窗口上验证。采集接口不提供输入或窗口控制。示例中的本进程检查由固定图案测试支撑，实际宿主必须单独实现授权和隐私判断。
+RCG 遵循 Windows 的会话、权限和受保护内容限制。最小化、隐藏、受保护或跨桌面窗口可能无法提供帧。遮挡场景取决于目标窗口和系统合成。接口用于采集。
 
-## 计时口径
-
-`setupUs`、`frameUs` 和 `copyUs` 分别报告准备、取帧和读回的阶段用时，单位为微秒。首次建立资源与后续读取应分别计量。同帧接口的返回元数据描述原图，评估整次双平面调用时应另外记录调用墙钟时间。
-
-应用端延迟可从收到读取请求计到经授权的结果可供使用，包含队列等待、前后隐私检查、采集、宿主复制或转换、按需编码与结果交付。跨进程或远程交付时单独记录相应成本。报告应说明起止点、原图与输出尺寸、路线、样本数和冷暖状态。三个 ABI 计时字段无法代替应用端延迟。
+`setupUs`、`frameUs` 和 `copyUs` 分别报告 ABI 准备、取帧和像素读回的微秒数。Read 的 `copyUs` 包含把像素拷入返回缓冲区的时间。Visit 和 Pair 还包含同步宿主回调时间。Watch 与 WatchBox 包含紧密排布，WatchPlane 计至映射就绪，三种观察均不计入后续的宿主回调。Pair 入口返回的是原图元数据，测整次调用或第二平面时另行记录相应观测值。测量首个样本时交代进程和模块何时就绪，以及区间是否包括采集资源建立。读窗到内存中预览 JPEG 的墙钟时间应注明起止点，按需要另计队列、隐私检查、宿主复制、编码、进程通信与交付。观察数据可分别报告接受帧的 ABI `copyUs`、重绘消息返回到宿主回调入口以及到独立复核完成的墙钟时间。记录构建、DLL 摘要、实际路线、输出尺寸和样本数，双平面验收则分别核对两张图。
 
 ## English quick start
 
-From the source root, run `./examples/test-rcg.ps1` with the matching Windows x64 RCG DLL under `bin/`. A DLL supplied separately requires a trusted `-ExpectedSha256` if its digest differs from the application pin. If capture is unavailable on the private desktop, use `-CurrentDesktop` for the same non-activating, self-owned fixture. Initialize WinRT for capture and cleanup, copy borrowed rows using their pitch, and free successful owned reads with `CoTaskMemFree`.
+Build with `./examples/test-rcg.ps1 -BuildOnly` or run the isolated in-memory checks with `-Offline`. For capture, supply the x64 graphics DLL and its independently trusted `-ExpectedSha256`. Enable features using both the V2 capability bits and the required exports. Read V1/V2 transfers tightly packed BGRA8 pixels only on `S_OK`. Release those pixels once with `CoTaskMemFree`. Visit/Pair borrow rows with an explicit pitch and accept a plane only on callback `S_OK`. Commit Pair as a group after successful return and final host checks. Watch/WatchBox borrow tightly packed rows for the callback, use null planes for privacy checks, and use callback `S_FALSE` for a normal stop. WatchPlane uses the observation contract with an explicit byte pitch. A null box requests a full preview. Validate non-null rows on every callback. Initialize WinRT on capture and cleanup threads, cancel and drain all work including per-window closes, and wait for final cleanup before unloading.

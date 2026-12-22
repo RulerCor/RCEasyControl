@@ -31,6 +31,7 @@ using namespace std::chrono_literals;
 static_assert(sizeof(void*) == 8);
 static_assert(sizeof(RcFrameRequest) == 32 && sizeof(RcFrameResult) == 48);
 static_assert(sizeof(RcgRequest) == 56 && sizeof(RcgInfo) == 24);
+static_assert(RcgWatchPlane == 512);
 
 void Require(bool condition, const std::string& message) {
     if (!condition) throw std::runtime_error(message);
@@ -52,7 +53,8 @@ long long ElapsedUs(Clock::time_point start, Clock::time_point end = Clock::now(
 
 class Event {
 public:
-    Event() : handle(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
+    explicit Event(BOOL manualReset = TRUE, BOOL initiallySignaled = FALSE)
+        : handle(CreateEventW(nullptr, manualReset, initiallySignaled, nullptr)) {
         Require(handle != nullptr, "创建测试事件失败");
     }
     ~Event() { CloseHandle(handle); }
@@ -92,6 +94,7 @@ public:
             pair = Export<RcgPairV2Fn>(module_, "RcgPairV2");
             watch = Export<RcgWatchV2Fn>(module_, "RcgWatchV2");
             watchBox = Export<RcgWatchBoxV2Fn>(module_, "RcgWatchBoxV2");
+            watchPlane = Export<RcgWatchPlaneV2Fn>(module_, "RcgWatchPlaneV2");
             close = Export<RcgCloseV2Fn>(module_, "RcgCloseV2");
             shutdown = Export<RcgShutdownV2Fn>(module_, "RcgShutdownV2");
         } catch (...) {
@@ -114,6 +117,7 @@ public:
     RcgPairV2Fn pair{};
     RcgWatchV2Fn watch{};
     RcgWatchBoxV2Fn watchBox{};
+    RcgWatchPlaneV2Fn watchPlane{};
     RcgCloseV2Fn close{};
     RcgShutdownV2Fn shutdown{};
 
@@ -702,6 +706,84 @@ void RejectRead(const Api& api, const View& view, const RcgRequest& request, con
     Require(FAILED(frame.hr), std::string(name) + "仍然成功");
 }
 
+RcFrameResult SentinelResult(BYTE& pixel) {
+    return {sizeof(RcFrameResult), 7, 13, 17, 19, 23, &pixel, 29, 31, 37, 41};
+}
+
+void RequireClearedResult(const RcFrameResult& result, const std::string& operation) {
+    Require(result.bytes == sizeof(RcFrameResult), operation + "：输出结构大小变化");
+    Require(!result.pixels && !result.route && !result.width && !result.height &&
+        !result.sourceWidth && !result.sourceHeight, operation + "：仍有像素、路径或尺寸");
+    Require(!result.setupUs && !result.frameUs && !result.copyUs && !result.reserved,
+        operation + "：仍有计时或保留字段");
+}
+
+template <class ReadFn, class RequestType>
+void RejectReadWithSentinel(ReadFn read, const RequestType* request, const std::string& operation) {
+    BYTE sentinel = 0xA5;
+    Frame frame;
+    frame.result = SentinelResult(sentinel);
+    const HRESULT hr = read(request, &frame.result);
+    // Free an unexpectedly successful allocation without freeing the caller's sentinel.
+    if (hr == S_OK && frame.result.pixels != &sentinel) frame.hr = hr;
+    Require(FAILED(hr), operation + "：预期失败，实际返回 " + Hr(hr));
+    RequireClearedResult(frame.result, operation);
+}
+
+void RejectInvalidReads(const Api& api, const View& view) {
+    CheckOwner(view);
+    auto request = Request(view, RcFrameExact);
+    auto legacy = request.frame;
+    legacy.bytes = sizeof(RcFrameRequest) - 1;
+    RejectReadWithSentinel(api.readV1, static_cast<const RcFrameRequest*>(nullptr), "V1 空请求");
+    RejectReadWithSentinel(api.readV1, &legacy, "V1 请求结构过短");
+    RejectReadWithSentinel(api.read, static_cast<const RcgRequest*>(nullptr), "V2 空请求");
+    --request.frame.bytes;
+    RejectReadWithSentinel(api.read, &request, "V2 请求结构过短");
+    request.frame.bytes = sizeof(RcgRequest);
+    request.left = 1;
+    RejectReadWithSentinel(api.read, &request, "V2 不完整的源像素区域");
+}
+
+HRESULT WINAPI UnexpectedPlane(const RcFrameResult*, UINT, void* context) noexcept {
+    ++*static_cast<std::atomic<unsigned>*>(context);
+    return E_UNEXPECTED;
+}
+
+HRESULT WINAPI UnexpectedPreview(const RcFrameResult* plane, void* context) noexcept {
+    return UnexpectedPlane(plane, 0, context);
+}
+
+void RequireCancelledBorrow(RcgVisitV2Fn borrow, const View& view, UINT flags,
+    const std::string& operation) {
+    Event cancel(FALSE, TRUE);
+    const auto request = Request(view, flags, 160, cancel.handle);
+    BYTE sentinel = 0xA5;
+    auto metadata = SentinelResult(sentinel);
+    std::atomic<unsigned> callbacks{0};
+    const HRESULT hr = borrow(&request, &metadata, UnexpectedPlane, &callbacks);
+    Require(FAILED(hr) && callbacks == 0, operation + "：取消后未失败或仍有回调，返回 " + Hr(hr));
+    RequireClearedResult(metadata, operation);
+}
+
+void CancelReadsAndBorrows(const Api& api, const View& view, UINT features) {
+    CheckOwner(view);
+    for (const UINT flags : {UINT{RcFrameExact}, UINT{RcFrameExact | RcFrameClassic}}) {
+        if ((flags & RcFrameClassic) && !(features & RcgNativeForms)) continue;
+        const std::string mode = (flags & RcFrameClassic) ? "，RcFrameClassic" : "";
+        Event cancelV1(FALSE, TRUE);
+        auto legacy = Request(view, flags, 160, cancelV1.handle).frame;
+        legacy.bytes = sizeof(RcFrameRequest);
+        RejectReadWithSentinel(api.readV1, &legacy, "V1 预置自动重置取消事件" + mode);
+
+        Event cancelV2(FALSE, TRUE);
+        const auto request = Request(view, flags, 160, cancelV2.handle);
+        RejectReadWithSentinel(api.read, &request, "V2 预置自动重置取消事件" + mode);
+        RequireCancelledBorrow(api.visit, view, flags, "Visit 预置自动重置取消事件" + mode);
+    }
+    RequireCancelledBorrow(api.pair, view, RcFrameExact, "Pair 预置自动重置取消事件");
+}
+
 void ReadConcurrently(const Api& api, const Fixtures& fixtures, int count) {
     constexpr int rounds = 12;
     std::array<std::array<Timing, rounds>, kTargetCount> timings{};
@@ -828,6 +910,138 @@ void BoxContract(const Api& api, Fixtures& fixtures) {
     SetEvent(cancel.handle);
     Require(api.watchBox(&request,&box,33,1000,Preview,&watch)==E_ABORT &&
         watch.checks==1 && !watch.planes,"预先撤回后仍进入检查");
+}
+
+template <class WatchCall>
+void RequireCancelledWatch(const View& view, const char* operation, WatchCall call) {
+    Event cancel(FALSE, TRUE);
+    const auto request = Request(view, RcFrameBurst, 1440, cancel.handle);
+    std::atomic<unsigned> callbacks{0};
+    const HRESULT hr = call(&request, &callbacks);
+    Require(FAILED(hr) && callbacks == 0,
+        std::string(operation) + "：取消后未失败或仍有回调，返回 " + Hr(hr));
+}
+
+void CancelWatches(const Api& api, const View& view) {
+    CheckOwner(view);
+    const UINT width = static_cast<UINT>(view.width);
+    const UINT height = static_cast<UINT>(view.height);
+    const RcgPreviewBox box{sizeof(RcgPreviewBox), width, height, width, height,
+        width - 1, height - 1, 1, 1};
+    RequireCancelledWatch(view, "Watch", [&](const RcgRequest* request, void* context) {
+        return api.watch(request, 33, 1000, UnexpectedPreview, context);
+    });
+    RequireCancelledWatch(view, "WatchBox", [&](const RcgRequest* request, void* context) {
+        return api.watchBox(request, &box, 33, 1000, UnexpectedPreview, context);
+    });
+    RequireCancelledWatch(view, "WatchPlane 整窗", [&](const RcgRequest* request, void* context) {
+        return api.watchPlane(request, nullptr, 33, 1000, UnexpectedPlane, context);
+    });
+    RequireCancelledWatch(view, "WatchPlane 框选", [&](const RcgRequest* request, void* context) {
+        return api.watchPlane(request, &box, 33, 1000, UnexpectedPlane, context);
+    });
+}
+
+struct WatchPlaneState {
+    VisitData plane;
+    unsigned checks{};
+    HRESULT callbackError{S_OK};
+    HRESULT privacyResponse{S_OK};
+};
+
+HRESULT WINAPI CopyWatchPlane(const RcFrameResult* borrowed, UINT pitch, void* context) noexcept {
+    auto& state = *static_cast<WatchPlaneState*>(context);
+    if (GetCurrentThreadId() != state.plane.thread) return state.callbackError = E_UNEXPECTED;
+    if (!borrowed) {
+        ++state.checks;
+        if (pitch != 0) return state.callbackError = E_INVALIDARG;
+        return state.privacyResponse;
+    }
+    if (!state.checks) return state.callbackError = E_UNEXPECTED;
+    const HRESULT hr = CopyPlane(borrowed, pitch, &state.plane);
+    if (hr != S_OK) return state.callbackError = hr;
+    return S_FALSE;
+}
+
+VisitData ObserveOnePlane(const Api& api, const View& view, const RcgRequest& request,
+    const RcgPreviewBox* box, const char* operation) {
+    WatchPlaneState state;
+    CheckOwner(view);
+    const HRESULT hr = api.watchPlane(&request, box, 33, 1000, CopyWatchPlane, &state);
+    CheckOwner(view);
+    RequireSuccess(hr, operation);
+    Require(state.callbackError == S_OK && state.checks > 0 && state.plane.calls == 1,
+        std::string(operation) + "：隐私检查、回调线程、平面数量或行距无效");
+    return std::move(state.plane);
+}
+
+void WatchPlanePixels(const Api& api, const View& view) {
+    Event fullCancel;
+    const auto fullRequest = Request(view, RcFrameBurst, kWatchSide, fullCancel.handle);
+    auto full = ObserveOnePlane(api, view, fullRequest, nullptr, "WatchPlane 整窗");
+    Require(full.seen.route == RcgScaled || full.seen.route == RcgDirect,
+        "WatchPlane 整窗缩放路径不符");
+    full.seen.pixels = full.copy.data();
+    VerifyPixels(full.seen, view, Whole(view), kWatchSide);
+
+    const UINT previewWidth = static_cast<UINT>(full.seen.width);
+    const UINT previewHeight = static_cast<UINT>(full.seen.height);
+    const RcgPreviewBox box{sizeof(RcgPreviewBox),
+        static_cast<UINT>(full.seen.sourceWidth), static_cast<UINT>(full.seen.sourceHeight),
+        previewWidth, previewHeight, 7, 11, previewWidth - 7, previewHeight - 11};
+    Event boxCancel;
+    const auto boxRequest = Request(view, RcFrameBurst, kWatchSide, boxCancel.handle);
+    const auto tile = ObserveOnePlane(api, view, boxRequest, &box, "WatchPlane 框选");
+    Require(tile.seen.route == RcgPreviewTile && tile.seen.width == static_cast<INT>(box.width) &&
+        tile.seen.height == static_cast<INT>(box.height) &&
+        tile.seen.sourceWidth == full.seen.sourceWidth && tile.seen.sourceHeight == full.seen.sourceHeight,
+        "WatchPlane 框选的路线、输出尺寸或完整源尺寸不符");
+    const size_t rowBytes = static_cast<size_t>(box.width) * 4;
+    for (UINT y = 0; y < box.height; ++y) {
+        const BYTE* expected = full.copy.data() + (static_cast<size_t>(box.top + y) * previewWidth + box.left) * 4;
+        const BYTE* actual = tile.copy.data() + y * rowBytes;
+        Require(std::equal(actual, actual + rowBytes, expected),
+            "WatchPlane 框选与整窗预览像素不符，框内行 " + std::to_string(y));
+    }
+}
+
+void WatchPlaneRejects(const Api& api, const View& view) {
+    Event cancel;
+    const auto request = Request(view, RcFrameBurst, 1440, cancel.handle);
+    const UINT width = static_cast<UINT>(view.width);
+    const UINT height = static_cast<UINT>(view.height);
+    const RcgPreviewBox box{sizeof(RcgPreviewBox), width, height, width, height, 7, 11, width - 7, height - 11};
+    std::atomic<unsigned> callbacks{0};
+    const auto reject = [&](const RcgPreviewBox& invalid, const char* description) {
+        const HRESULT hr = api.watchPlane(&request, &invalid, 33, 1000, UnexpectedPlane, &callbacks);
+        Require(hr == E_INVALIDARG && callbacks == 0,
+            std::string("WatchPlane 非法框选：") + description + "，返回 " + Hr(hr));
+    };
+    auto invalid = box;
+    --invalid.bytes;
+    reject(invalid, "结构过短");
+    invalid = box;
+    invalid.width = 0;
+    reject(invalid, "零宽");
+    invalid = box;
+    ++invalid.left;
+    reject(invalid, "越过右边界");
+    invalid = box;
+    invalid.top = 0xFFFFFFFF;
+    reject(invalid, "起点越界");
+    invalid = box;
+    invalid.height = 0xFFFFFFFF;
+    reject(invalid, "终点溢出");
+    invalid = box;
+    --invalid.previewHeight;
+    --invalid.height;
+    reject(invalid, "预览网格尺寸不符");
+
+    WatchPlaneState state;
+    state.privacyResponse = E_ACCESSDENIED;
+    const HRESULT hr = api.watchPlane(&request, &box, 33, 1000, CopyWatchPlane, &state);
+    Require(hr == E_ACCESSDENIED && state.callbackError == S_OK && state.checks == 1 &&
+        state.plane.calls == 0, "WatchPlane 初次隐私检查拒绝后仍回调或未报告错误，返回 " + Hr(hr));
 }
 
 void Observe(const Api& api, Fixtures& fixtures, WatchMode mode) {
@@ -980,7 +1194,8 @@ int Run(unsigned idleMs, bool inputDesktop) {
         RequireSuccess(api.query(&info), "RcgQueryV2");
         std::printf("  ABI %u，能力 0x%02X，像素上限 %u，长边上限 %u，目标上限 %u\n",
             info.abi, info.features, info.maxPixels, info.maxSide, info.maxTargets);
-        constexpr UINT expected = RcgScale | RcgCrop | RcgCancel | RcgPerWindow | RcgWatch | RcgVisit | RcgPair | RcgWatchBox;
+        constexpr UINT expected = RcgScale | RcgCrop | RcgCancel | RcgPerWindow |
+            RcgWatch | RcgVisit | RcgPair | RcgWatchBox | RcgWatchPlane;
         Require(info.abi == 2 && (info.features & expected) == expected, "ABI 或所需能力不符");
         Require(info.maxSide >= 352 && info.maxPixels >= 352 * 264 && info.maxTargets >= 2,
             "报告的上限无法覆盖本套测试");
@@ -990,6 +1205,11 @@ int Run(unsigned idleMs, bool inputDesktop) {
     int failures = 0;
     const auto& view = fixtures.views[0];
     int targetCount = static_cast<int>(std::min(info.maxTargets, static_cast<UINT>(kTargetCount)));
+    failures += RunCase("Read V1/V2 无效请求清空已填充的输出", [&] { RejectInvalidReads(api, view); });
+    failures += RunCase("Read V1/V2、Visit、Pair 预置自动重置取消事件", [&] {
+        CancelReadsAndBorrows(api, view, info.features);
+    });
+    failures += RunCase("Watch、WatchBox、WatchPlane 预置自动重置取消事件", [&] { CancelWatches(api, view); });
     failures += RunCase("RcFrameReadV1 逐像素精确读", [&] {
         PrintTiming("V1 全帧", Read(api, view, Request(view, RcFrameExact), Whole(view), true));
     });
@@ -1074,6 +1294,8 @@ int Run(unsigned idleMs, bool inputDesktop) {
     });
     failures += RunCase("多目标并发交错读", [&] { ReadConcurrently(api, fixtures, targetCount); });
     failures += RunCase("RcgWatchBoxV2 边界和拒绝", [&] { BoxContract(api, fixtures); });
+    failures += RunCase("RcgWatchPlaneV2 整窗行距与框选逐字节一致", [&] { WatchPlanePixels(api, view); });
+    failures += RunCase("RcgWatchPlaneV2 拒绝非法框选和宿主隐私拒绝", [&] { WatchPlaneRejects(api, view); });
     failures += RunCase("RcgWatchV2 S_FALSE 停止", [&] { Observe(api, fixtures, WatchMode::Stop); });
     failures += RunCase("RcgWatchV2 事件撤销", [&] { Observe(api, fixtures, WatchMode::Revoke); });
     failures += RunCase("RcgWatchV2 宿主返回错误", [&] { Observe(api, fixtures, WatchMode::Reject); });
@@ -1081,7 +1303,7 @@ int Run(unsigned idleMs, bool inputDesktop) {
     failures += RunCase("RcgCloseV2 单目标和全关闭后重开与资源界限", [&] {
         CloseAndMeasure(api, fixtures, targetCount);
     });
-    std::printf("共 19 项，%d 项通过，%d 项失败\n", 19 - failures, failures);
+    std::printf("共 24 项，%d 项通过，%d 项失败\n", 24 - failures, failures);
     return failures ? 1 : 0;
 }
 

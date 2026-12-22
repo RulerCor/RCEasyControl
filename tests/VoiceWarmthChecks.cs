@@ -353,7 +353,7 @@ internal static class VoiceWarmthChecks
             using var warming = await LaunchedAfter(count + 1);
             second.FixtureSaveVoice("en-US", 0);
             await Exited(warming);
-            Require(first.FixtureLanguage == "en-US" && second.FixtureVoiceCaption == "听写  F8",
+            Require(first.FixtureLanguage == "en-US" && second.FixtureLanguage == "en-US" && second.FixtureVoiceCaption == "说话  F8",
                 "跨窗口热切换未同步或显示旧状态。");
             second.FixtureSaveVoice(StreamingVoice.Language, 0);
             second.CheckFixtureVoiceOptions();

@@ -205,7 +205,10 @@ sealed class Integration
         await Case("invalid Chat Completions output stops safely", RejectModelOutput);
         await Case("Stop cancels an in-flight model response", StopModel);
         if (watch)
+        {
             await Case("continuous observation detects a change and stops", Observe);
+            if (requireCapture) await Case("consumer menu follows the practice app and stops local preview", ObserveFromMenu);
+        }
         await Case("close during approval and reap practice process", CloseDuringReview);
     }
 
@@ -382,7 +385,9 @@ sealed class Integration
     async Task Observe()
     {
         Toggle("Picture", false);
-        Click("Watch");
+        // The control-only harness has no user-facing toolbar. The capture
+        // pass below also opens the actual + menu on the consumer surface.
+        var monitor = panel.StartControlMonitorForTest();
         await Until(() => State.Contains("次读取") && State.Contains("0 次变化"), "initial observation");
         var children = PracticeChildren();
         var edit = children.Single(x => WindowClass(x).Contains(".EDIT."));
@@ -398,8 +403,63 @@ sealed class Integration
             "the changed practice result in the inspector");
         Click("Stop");
         await Finished("已停止");
+        await monitor;
         await Task.Delay(550);
         Check(!Busy && State.StartsWith("已停止", StringComparison.Ordinal), "Observation updated after Stop.");
+    }
+
+    async Task ObserveFromMenu()
+    {
+        // Only enumerate this run's own identity-checked practice child.
+        target.Check();
+        var settings = Path.Combine(Environment.CurrentDirectory, "monitor-" + Guid.NewGuid().ToString("N"));
+        var ui = new PanelUI(false, new LocalStore(settings), true, () => new System.Collections.Generic.List<Target> { target }, true);
+        ui.W.WindowStartupLocation = WindowStartupLocation.Manual;
+        ui.W.Left = ui.W.Top = -12000;
+        ui.W.ShowActivated = ui.W.ShowInTaskbar = false;
+        void Press(Button b)
+        {
+            Check(b.IsVisible && b.IsEnabled, "Unavailable observation button: " + b.Name);
+            b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+        string Progress() => ui.Get<TextBlock>("State").Text;
+        try
+        {
+            ui.W.Show();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (ui.Get<Grid>("Shade").IsVisible) Press(ui.Get<Button>("Decline"));
+            Check(ui.Get<ComboBox>("Picker").SelectedItem == null && !ui.Get<StackPanel>("Access").IsVisible,
+                "Observation must start without picking a window or configuring permissions.");
+            Press(ui.Get<Button>("More"));
+            Press(ui.Get<Button>("AllTools"));
+            var body = ui.Get<StackPanel>("SheetBody");
+            var menu = body.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>().Single();
+            var watchItem = menu.Children.OfType<Button>().Single(b => AutomationProperties.GetAutomationId(b) == "Observe");
+            Press(watchItem);
+            var stop = ui.Get<Button>("StopWatch");
+            await Until(() => stop.IsVisible && ui.Get<Image>("Preview").Source != null, "visible watch preview");
+            Check(PanelUI.SameAppWindow(ui.Get<ComboBox>("Picker").SelectedItem as Target, target), "Wrong preview owner.");
+            var initial = (System.Windows.Media.Imaging.BitmapSource)ui.Get<Image>("Preview").Source;
+            var edit = PracticeChildren().Single(x => WindowClass(x).Contains(".EDIT."));
+            Check(SendMessageTimeout(edit, 0x000C, IntPtr.Zero, "太湖", 0x22, 1000, out var result) != IntPtr.Zero &&
+                  result != IntPtr.Zero, "Could not update the menu observation fixture.");
+            // A live visual stream does not expose input values as control labels.
+            // Compare the actual local pixels, and separately check the practice input.
+            await Until(() => ui.Get<Image>("Preview").Source is System.Windows.Media.Imaging.BitmapSource next &&
+                next != initial && VisualDelta.Compare(initial, next, cancel: default).Changed, "fresh visual observation");
+            AssertPractice(("太湖","已查询 无锡"));
+            Press(stop);
+            await Until(() => !stop.IsVisible && Progress().StartsWith("已停止观察", StringComparison.Ordinal), "stop in preview");
+            await Task.Delay(550);
+            Check(!stop.IsVisible && Progress().StartsWith("已停止观察", StringComparison.Ordinal), "Observation resumed after stop.");
+            AssertPractice(("太湖","已查询 无锡"));
+        }
+        catch
+        {
+            Console.Error.WriteLine("Watch menu status: " + Progress());
+            throw;
+        }
+        finally { ui.W.Close(); }
     }
 
     async Task CloseDuringReview()
@@ -611,4 +671,9 @@ sealed class Integration
     [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr process, uint exit);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint ms);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr process, out int exit);
+}
+
+sealed partial class PanelUI
+{
+    internal Task StartControlMonitorForTest() => Watch();
 }

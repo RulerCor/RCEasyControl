@@ -394,7 +394,7 @@ scenario('strict mode rejects an accessibility-only control before confirmation'
     const item = control(view, 'Indirect first');
     assert.equal(item.op, 'press');
     assert.equal(item.route, 'unavailable');
-    tool(await h.call('window_act', act(view, 'Indirect first')), true, /后台模式/);
+    tool(await h.call('window_act', act(view, 'Indirect first')), true, /已按仅后台要求暂停/);
     await h.close();
     assert.equal(h.count('review') + h.count('mutation'), 0);
 });

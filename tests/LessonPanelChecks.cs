@@ -794,9 +794,17 @@ internal static class LessonPanelChecks
 
             var title = Panel.Get<TextBlock>("SheetTitle");
             Need(title.IsVisible && title.Text == "更多操作", "未打开更多操作");
-            var row = Panel.Get<StackPanel>("SheetBody").Children.OfType<Button>()
+            IEnumerable<Button> Entries(DependencyObject root)
+            {
+                foreach (var node in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+                {
+                    if (node is Button item) yield return item;
+                    else foreach (var nested in Entries(node)) yield return nested;
+                }
+            }
+            var row = Entries(Panel.Get<StackPanel>("SheetBody"))
                 .SingleOrDefault(button => AutomationProperties.GetAutomationId(button) == id);
-            Need(row != null && AutomationProperties.GetName(row) == label, "更多操作缺少入口 · " + label);
+            Need(row != null && row.IsVisible && row.IsEnabled && AutomationProperties.GetName(row) == label, "更多操作缺少入口 · " + label);
             row.BringIntoView();
             return row;
         }

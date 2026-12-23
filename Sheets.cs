@@ -205,7 +205,7 @@ sealed partial class PanelUI
         Visible("Shade", false);
         Get<DockPanel>("BottomLine").IsEnabled = true;
         B("MiniQuick").IsEnabled = !working && room == null;
-        if (ConsumerMode) pulse?.Set(moment, !motion || W.WindowState == WindowState.Minimized);
+        if (ConsumerMode) RefreshPulseMotion();
         Body.Children.Clear();
         Get<Grid>("Workspace").IsEnabled = true;
         Get<StackPanel>("Tools").IsEnabled = true;
@@ -234,7 +234,7 @@ sealed partial class PanelUI
             Dismiss();
         }, () => tcs.TrySetResult(false));
         reviewId = sheetGeneration;
-        B("Decline").Content = mcp ? "拒绝本次操作" : "拒绝并停止";
+        B("Decline").Content = mcp ? UiText.Text("拒绝本次操作") : UiText.Text("拒绝并停止");
         if (review.Snapshot?.View.image != null)
             AddReviewPreview(review);
         if (review.LocalRows != null && !mcp)
@@ -260,7 +260,7 @@ sealed partial class PanelUI
             }
         }
         Line(review.Warning);
-        if (review.ModelAccess) B("Decline").ToolTip = "45 秒内未确认会自动取消。";
+        if (review.ModelAccess) B("Decline").ToolTip = UiText.Text("45 秒内未确认会自动取消。");
         else Line("45 秒内未确认会自动取消。");
         activity = stopwatch.ElapsedMilliseconds;
         reviewPending = true;
@@ -287,7 +287,8 @@ sealed partial class PanelUI
                 if (InSheet)
                     Dismiss();
                 bool accepted = ok && stopwatch.ElapsedMilliseconds < endsAt && scope.Active && !ct.IsCancellationRequested;
-                if (ConsumerMode) ProgressIndicator(accepted ? "正在核对" : "已取消", accepted ? "正在核对目标位置。" : "未执行刚才的操作。");
+                if (ConsumerMode) ProgressIndicator(accepted ? "正在核对" : "已取消", accepted ? "正在核对目标位置。" : "未执行刚才的操作。",
+                    activity: accepted ? Pulse.Stage.Checking : Pulse.Stage.Paused);
                 if (mcp)
                     Status(accepted ? "正在执行已确认的操作。" : "本次操作已取消，仍在共享选定窗口。");
                 return accepted;
@@ -458,7 +459,7 @@ sealed partial class PanelUI
             }
             catch (Exception e)
             {
-                error.Text = e is InvalidOperationException ? e.Message : "保存失败。" + ModelSaveIssue.Describe(e);
+                error.Text = e is InvalidOperationException ? e.Message : UiText.Text("保存失败。") + ModelSaveIssue.Describe(e);
                 error.BringIntoView();
             }
         });
@@ -528,7 +529,7 @@ sealed partial class PanelUI
         remove = new Button { Content = "移除所选任务", Style = (Style)W.FindResource("Ghost"), HorizontalAlignment = HorizontalAlignment.Left };
         remove.SetResourceReference(Control.ForegroundProperty,"Error");
         Body.Children.Add(remove);
-        items.SelectionChanged += (s, e) => { var entry = items.SelectedItem as Recipe; view.Text = entry?.Script ?? ""; confirmDelete = false; remove.Content = "移除所选任务"; };
+        items.SelectionChanged += (s, e) => { var entry = items.SelectedItem as Recipe; view.Text = entry?.Script ?? ""; confirmDelete = false; remove.Content = UiText.Text("移除所选任务"); };
         int index = selected == null ? 0 : available.FindIndex(r => r.Name == selected.Name && r.Script == selected.Script && r.Model == selected.Model);
         items.SelectedIndex = index;
         if (index < 0)
@@ -544,7 +545,7 @@ sealed partial class PanelUI
             if (!confirmDelete)
             {
                 confirmDelete = true;
-                remove.Content = "再次点击确认移除";
+                remove.Content = UiText.Text("再次点击确认移除");
                 return;
             }
             var item = items.SelectedItem as Recipe;
@@ -560,14 +561,14 @@ sealed partial class PanelUI
             }
             catch (Exception issue)
             {
-                removalError.Text = "任务未移除。" + ModelSaveIssue.Describe(issue);
+                removalError.Text = UiText.Text("任务未移除。") + ModelSaveIssue.Describe(issue);
                 removalError.BringIntoView();
             }
         };
     }
     void Syntax()
     {
-        BeginSheet("本地指令", "插入示例", () => { input.Text = Demo.Script; C("Dry").IsChecked = true; Dismiss(); PolicyChanged(); });
+        BeginSheet(UiText.Text("本地指令"), UiText.Text("插入示例"), () => { input.Text = Demo.Script; C("Dry").IsChecked = true; Dismiss(); PolicyChanged(); });
         Line("每行一条，按顺序执行。先读取窗口，可在控件列表双击插入指令。演练按当前页面检查，不会等待新页面。");
         Line("填写与点击", true);
         Line("输入 上海\n在「目的地」输入 上海\n在 #2 输入 上海\n点击 查询\n切换 只看直达\n选择 #4");

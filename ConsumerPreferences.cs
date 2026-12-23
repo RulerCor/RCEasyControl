@@ -146,6 +146,10 @@ sealed partial class PanelUI
             updated.Speaker = names.SelectedIndex > 0 ? (string)names.SelectedItem : "";
             updated.SpeechRate = (int)rate.Value;
             updated.SpeechVolume = (int)volume.Value;
+        }, afterClose: () =>
+        {
+            RefreshPulseMotion();
+            room?.Bar?.SetReducedMotion(prefs.ReduceMotion);
         }))
             return;
 
@@ -275,9 +279,9 @@ sealed partial class PanelUI
         {
             bool enabled = choose.SelectedIndex > 0;
             routeLabel.Visibility = route.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
-            hint.Text = enabled && route.SelectedIndex == 1
+            hint.Text = UiText.Text(enabled && route.SelectedIndex == 1
                 ? "快捷键只预选当前窗口。麦克风和画面须另行开启。再按一次会停止当前任务并收起浮窗。"
-                : "在主窗口按 F9 可打开或收起协作浮窗。";
+                : "在主窗口按 F9 可打开或收起协作浮窗。");
         }
 
         bool recordingKey = false;

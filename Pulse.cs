@@ -3,111 +3,218 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Shapes;
 
-// The three facets represent a pending operation. Only the microphone's
-// measured envelope moves the bars. A stopped window needs no frame timer.
-sealed class Pulse
+// A fixed-size status mark. Each stage has a readable resting shape and owns its animation.
+sealed class Pulse : FrameworkElement
 {
-    internal enum Stage { Idle, Listening, Composing, Reading, Thinking, Acting, Waiting, Success, Paused, Fault }
-    readonly Grid host;
-    readonly Canvas field = new Canvas { Width = 40, Height = 40, IsHitTestVisible = false };
-    readonly Path[] facets = new Path[3];
-    readonly ScaleTransform[] bars = new ScaleTransform[5];
-    readonly Path symbol;
-    readonly Canvas levels = new Canvas { Width = 40, Height = 40, IsHitTestVisible = false };
-    Stage? state;
-    bool reduced, lit;
-    public Pulse(Grid parent)
+    internal enum Stage
     {
-        host = parent;
-        host.Children.Add(new Viewbox { Stretch = Stretch.Uniform, Child = field, IsHitTestVisible = false });
-        Path Gem(string data, string color)
-        {
-            var shape = new Path { Data = Geometry.Parse(data), Stretch = Stretch.None };
-            shape.SetResourceReference(Shape.FillProperty,color);
-            field.Children.Add(shape);
-            return shape;
-        }
-        facets[0] = Gem("M2 10 L15 15 L19 33 L10 25 Z", "Link");
-        facets[1] = Gem("M12 7 L26 14 L21 37 L17 21 Z", "Hot");
-        facets[2] = Gem("M24 12 L38 3 L32 24 L23 34 L28 15 Z", "Signal");
-        symbol = Gem("M0 0","Link");
-        field.Children.Add(levels);
-        for (int i=0;i<bars.Length;i++)
-        {
-            var column = new Rectangle { Width = 4, Height = 30, RenderTransformOrigin = new Point(.5,.5),
-                RenderTransform = bars[i] = new ScaleTransform(1,.1), IsHitTestVisible = false };
-            column.SetResourceReference(Shape.FillProperty,i == 2 ? "Hot" : "Link");
-            Canvas.SetLeft(column,4 + i*7);
-            Canvas.SetTop(column,5);
-            levels.Children.Add(column);
-        }
-        host.IsVisibleChanged += (s,e) =>
-        {
-            if (state != null) Set(state.Value,reduced,true);
-        };
-        Set(Stage.Idle,true);
+        Idle, Connecting, Listening, Composing, Thinking, Reading, Acting, Sent,
+        Checking, Queued, Waiting, Reply, Success, Paused, Muted, Fault
     }
 
-    public void Level(double peak)
+    internal static readonly DependencyProperty AccentProperty = DependencyProperty.Register(
+        "Accent", typeof(Brush), typeof(Pulse), new FrameworkPropertyMetadata(Brushes.White, FrameworkPropertyMetadataOptions.AffectsRender));
+    static readonly DependencyProperty PhaseProperty = DependencyProperty.Register(
+        "Phase", typeof(double), typeof(Pulse), new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+    static readonly DependencyProperty AmplitudeProperty = DependencyProperty.Register(
+        "Amplitude", typeof(double), typeof(Pulse), new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    static readonly Point Center = new Point(16, 16);
+    static readonly Geometry Facets = Shape("M9,12 L14,14 L15,22 Z M14,10 L20,13 L16,23 Z M20,12 L24,9 L22,18 L18,22 Z");
+    static readonly Geometry PointerGlyph = Shape("M11,8 L23,16 L17,17 L14,23 Z");
+    static readonly Geometry Frame = Shape("M13,9 H9 V13 M19,9 H23 V13 M9,19 V23 H13 M23,19 V23 H19");
+    static readonly Geometry Reply = Shape("M10,10 H22 Q24,10 24,12 V19 Q24,21 22,21 H15 L11,24 V21 H10 Q8,21 8,19 V12 Q8,10 10,10 Z");
+    static readonly Geometry Check = Shape("M9,16 L14,21 L23,11");
+    static readonly Geometry Pause = Shape("M13,10 V22 M19,10 V22");
+    static readonly Geometry Muted = Shape("M13,13 V11 A3,3 0 0 1 19,11 V16 M10,15 Q10,21 16,21 M22,16 L21,19 M16,21 V24 M8,8 L24,24");
+    static readonly Geometry Fault = Shape("M16,9 V17 M16,22 V22.2");
+    static readonly Geometry Review = Shape("M13,12 A3.4,3.4 0 1 1 18,15 Q16,16 16,18 M16,22 V22.2");
+    static readonly Geometry Orbit = Shape("M16,2 A14,14 0 0 1 28.7,10.1");
+
+    double amplitude;
+    bool reduced;
+    internal Stage Current { get; private set; }
+    internal double LevelValue => (double)GetValue(AmplitudeProperty);
+
+    internal Pulse(Grid host = null)
     {
-        if (state != Stage.Listening || reduced || !host.IsVisible || double.IsNaN(peak)) return;
-        double level = Math.Sqrt(Math.Max(0,Math.Min(100,peak))*.01);
-        for (int i=0;i<bars.Length;i++)
+        IsHitTestVisible = false;
+        Focusable = false;
+        if (host != null)
         {
-            var z = bars[i];
-            double next = .12 + level * (.92 - Math.Abs(i-2)*.3);
-            double previous = z.ScaleY;
-            if (Math.Abs(previous - next) < .018) continue;
-            z.ScaleY = next;
-            z.BeginAnimation(ScaleTransform.ScaleYProperty,
-                new DoubleAnimation(previous,next,TimeSpan.FromMilliseconds(next > previous ? 68 : 146))
-                { FillBehavior = FillBehavior.Stop });
+            SetResourceReference(AccentProperty, "Link");
+            host.Children.Add(this);
         }
+        IsVisibleChanged += (s, e) => RefreshAnimation(IsVisible);
     }
 
-    public void Set(Stage next,bool noMotion,bool reset=false)
+    internal static Stage VoiceStage(VoiceProgress progress) => progress switch
     {
-        bool flicker = !noMotion && host.IsVisible && next == Stage.Thinking;
-        if (!reset && state == next && reduced == noMotion && flicker == lit) return;
-        state = next;
+        VoiceProgress.Transcribing => Stage.Composing,
+        VoiceProgress.Interpreting => Stage.Thinking,
+        _ => Stage.Listening
+    };
+
+    internal void Set(Stage next, bool noMotion, bool replay = false)
+    {
+        if (Current == next && reduced == noMotion && !replay) return;
+        if (next != Stage.Listening || Current != Stage.Listening) Level(0);
+        Current = next;
         reduced = noMotion;
-        lit = flicker;
-        levels.Visibility = next == Stage.Listening ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var bar in bars)
+        RefreshAnimation(true);
+        InvalidateVisual();
+    }
+
+    void RefreshAnimation(bool play)
+    {
+        BeginAnimation(PhaseProperty, null);
+        BeginAnimation(AmplitudeProperty, null);
+        if (!play || reduced || !IsVisible) return;
+        var loop = Current is Stage.Connecting or Stage.Composing or Stage.Thinking or Stage.Reading or Stage.Checking;
+        if (!loop && Current is not (Stage.Acting or Stage.Sent or Stage.Success or Stage.Waiting or Stage.Reply or Stage.Fault)) return;
+        BeginAnimation(PhaseProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(loop ? 1350 : 320))
         {
-            bar.BeginAnimation(ScaleTransform.ScaleYProperty,null);
-            bar.ScaleY = noMotion ? .6 : .13;
+            RepeatBehavior = loop ? RepeatBehavior.Forever : new RepeatBehavior(1),
+            FillBehavior = FillBehavior.Stop
+        });
+    }
+
+    internal void Level(double percentage)
+    {
+        if (double.IsNaN(percentage) || (percentage > 0 && Current != Stage.Listening)) return;
+        var value = Math.Sqrt(Math.Max(0, Math.Min(100, percentage)) / 100);
+        if (value == amplitude && value != 0) return;
+        var from = LevelValue;
+        amplitude = value;
+        SetValue(AmplitudeProperty, value);
+        var duration = value > from ? 80 : 135;
+        if (!reduced && IsVisible && Math.Abs(from - value) > .015)
+            BeginAnimation(AmplitudeProperty, new DoubleAnimation(from, value, TimeSpan.FromMilliseconds(duration))
+            { FillBehavior = FillBehavior.Stop });
+        else BeginAnimation(AmplitudeProperty, null);
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        var side = Math.Min(RenderSize.Width, RenderSize.Height);
+        if (side <= 0) return;
+        var brush = (Brush)GetValue(AccentProperty);
+        if (brush == null) return;
+        var phase = (double)GetValue(PhaseProperty);
+        var scale = side / 32;
+        var outline = new Pen(brush, 1.2);
+        var glyph = new Pen(brush, 1.8)
+        { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+        dc.PushTransform(new MatrixTransform(scale, 0, 0, scale,
+            (RenderSize.Width - side) / 2, (RenderSize.Height - side) / 2));
+
+        dc.PushOpacity(.09);
+        dc.DrawEllipse(brush, null, Center, 14, 14);
+        dc.Pop();
+        dc.PushOpacity(.42);
+        dc.DrawEllipse(null, outline, Center, 14, 14);
+        dc.Pop();
+
+        switch (Current)
+        {
+            case Stage.Listening:
+                for (int i = -2; i <= 2; i++)
+                {
+                    var half = 1.15 + (2 - Math.Abs(i)) * .65 + LevelValue * (6 - 1.65 * Math.Abs(i));
+                    var x = 16 + i * 3.4;
+                    dc.DrawLine(glyph, new Point(x, 16 - half), new Point(x, 16 + half));
+                }
+                break;
+            case Stage.Connecting:
+                DrawOrbit(dc, glyph, phase);
+                dc.DrawEllipse(brush, null, Center, 1.65, 1.65);
+                break;
+            case Stage.Composing:
+                for (int i = 0; i < 3; i++)
+                {
+                    double y = 11 + i * 5;
+                    double lit = Math.Max(0, 1 - Math.Abs(i - phase * 3) / .9);
+                    dc.PushOpacity(.65 + .35 * lit);
+                    dc.DrawLine(glyph, new Point(10, y), new Point(22 - i * 2, y));
+                    dc.Pop();
+                }
+                break;
+            case Stage.Thinking:
+                for (int i = -1; i <= 1; i++)
+                {
+                    double lift = phase > 0 ? Math.Max(0, Math.Sin((phase - .13 * (i + 1)) * Math.PI * 2)) * 2 : 0;
+                    dc.DrawEllipse(brush, null, new Point(16 + i * 5, 16 - lift), 1.45, 1.45);
+                }
+                break;
+            case Stage.Reading:
+            case Stage.Checking:
+                dc.DrawGeometry(null, glyph, Frame);
+                if (Current == Stage.Checking)
+                {
+                    DrawOrbit(dc, outline, phase);
+                    dc.DrawEllipse(null, outline, Center, 2.75, 2.75);
+                }
+                else
+                {
+                    var y = phase == 0 ? 16 : 12 + 8 * (.5 - .5 * Math.Cos(phase * Math.PI * 2));
+                    dc.DrawLine(glyph, new Point(12, y), new Point(20, y));
+                }
+                break;
+            case Stage.Acting:
+            case Stage.Sent:
+                if (Current == Stage.Sent)
+                {
+                    var radius = 3 + phase * 5;
+                    dc.PushOpacity(1 - phase * .7);
+                    dc.DrawEllipse(null, outline, new Point(12, 10), radius, radius);
+                    dc.Pop();
+                    dc.PushTransform(new TranslateTransform(2, 2));
+                    dc.DrawGeometry(brush, null, PointerGlyph);
+                    dc.Pop();
+                }
+                else
+                {
+                    var offset = -2 * Math.Sin(phase * Math.PI);
+                    dc.PushTransform(new TranslateTransform(offset, -offset));
+                    dc.DrawGeometry(brush, null, PointerGlyph);
+                    dc.Pop();
+                }
+                break;
+            case Stage.Queued:
+                dc.DrawLine(glyph, new Point(10, 12), new Point(22, 12));
+                dc.DrawLine(glyph, new Point(10, 16), new Point(22, 16));
+                dc.DrawLine(glyph, new Point(10, 20), new Point(22, 20));
+                break;
+            case Stage.Idle:
+                dc.DrawGeometry(brush, null, Facets);
+                break;
+            default:
+                var shape = Current switch
+                {
+                    Stage.Waiting => Review, Stage.Reply => Reply, Stage.Success => Check,
+                    Stage.Paused => Pause, Stage.Muted => Muted, _ => Fault
+                };
+                var bounce = 1 + .09 * Math.Sin(phase * Math.PI);
+                dc.PushTransform(new ScaleTransform(bounce, bounce, 16, 16));
+                dc.DrawGeometry(null, glyph, shape);
+                dc.Pop();
+                break;
         }
-        for (int i=0;i<facets.Length;i++)
-        {
-            var item = facets[i];
-            item.BeginAnimation(UIElement.OpacityProperty,null);
-            item.Visibility = next == Stage.Thinking || next == Stage.Idle ? Visibility.Visible : Visibility.Collapsed;
-            if (!lit) continue;
-            item.BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(.42,1,TimeSpan.FromMilliseconds(545))
-            {
-                BeginTime = TimeSpan.FromMilliseconds(i*115), AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever,
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            });
-        }
-        string path = next switch
-        {
-            Stage.Composing => "M5 8 H35 V12 H5Z M5 18 H30 V22 H5Z M5 28 H23 V32 H5Z",
-            Stage.Reading => "M2 4 H14 V7 H5 V16 H2Z M26 4 H38 V16 H35 V7 H26Z M2 24 H5 V33 H14 V36 H2Z M26 33 H35 V24 H38 V36 H26Z M9 18 H31 V22 H9 Z",
-            Stage.Acting => "M5 3 L36 17 L24 20 L33 30 L27 35 L18 24 L13 35 Z",
-            Stage.Waiting or Stage.Paused => "M9 6 H16 V34 H9Z M24 6 H31 V34 H24Z",
-            Stage.Success => "M3 20 L7 16 16 25 33 7 37 11 16 33Z",
-            Stage.Fault => "M16 5 H24 L22 25 H18Z M17 29 H23 V35 H17Z",
-            _ => null
-        };
-        symbol.Visibility = path == null ? Visibility.Collapsed : Visibility.Visible;
-        if (path != null)
-        {
-            symbol.Data = Geometry.Parse(path);
-            symbol.SetResourceReference(Shape.FillProperty,next == Stage.Fault ? "Error" :
-                next == Stage.Paused || next == Stage.Waiting || next == Stage.Success ? "Hot" : "Link");
-        }
+        dc.Pop();
+    }
+
+    void DrawOrbit(DrawingContext dc, Pen pen, double phase)
+    {
+        dc.PushTransform(new RotateTransform(360 * phase, 16, 16));
+        dc.DrawGeometry(null, pen, Orbit);
+        dc.Pop();
+    }
+
+    static Geometry Shape(string path)
+    {
+        var geometry = Geometry.Parse(path);
+        geometry.Freeze();
+        return geometry;
     }
 }

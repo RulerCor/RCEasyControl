@@ -29,7 +29,7 @@ static class GuideMotion
     static readonly Pen RouteBack = Dashes(Deep, 3.2, 2.2);
     static readonly Pen RouteFront = Dashes(Mint, 1.3, 7.1);
     static readonly Pen RouteSent = Dashes(Lime, 1.3, 7.1);
-    static readonly Geometry ReadBack = Shape("M -4,0 L -1,3 L 4,-3");
+    static readonly Geometry ReadBack = Shape("M -2,-4 H -5 V -1 M 2,-4 H 5 V -1 M -5,1 V 4 H -2 M 5,1 V 4 H 2 M -1,0 H 1");
     // Leave the tip just clear of the diamond that marks the exact receiver point.
     static readonly Geometry Tip = Shape("M 3,3 L 25,10.1 L 17,14.45 L 21,21.1 L 17.5,25 L 12.7,17.9 L 7.2,21.3 Z");
     static readonly Geometry Face = Shape("M 3.7,3.85 L 23.7,10.3 L 12.6,11.75 Z");

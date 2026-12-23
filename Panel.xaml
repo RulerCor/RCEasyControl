@@ -320,6 +320,7 @@
          <DockPanel DockPanel.Dock="Top">
           <Button Name="AnswerDismiss" DockPanel.Dock="Right" Style="{StaticResource Glyph}" Content="&#xE711;" AutomationProperties.Name="{DynamicResource Ui.DismissReply}" ToolTip="{DynamicResource Ui.DismissReply}"/>
           <Button Name="CopyAnswer" AutomationProperties.LiveSetting="Polite" Style="{StaticResource Ghost}" DockPanel.Dock="Right" Content="{DynamicResource Ui.Copy}" Width="92" AutomationProperties.Name="{DynamicResource Ui.CopyReply}" ToolTip="{DynamicResource Ui.CopyReply}"/>
+          <Grid Name="AnswerPulseSpot" Width="24" Height="24" Margin="0,0,10,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
           <TextBlock Name="AnswerHeadline" FontWeight="SemiBold" FontSize="20" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
          </DockPanel>
          <DockPanel DockPanel.Dock="Bottom" Margin="0,7,0,-3">
@@ -469,30 +470,34 @@
            </Grid>
           <StackPanel Name="RunArea" Grid.Row="2" Grid.ColumnSpan="3" HorizontalAlignment="Right" VerticalAlignment="Bottom">
            <Grid Name="ActionRow">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <Button Name="Mic" Style="{StaticResource Ghost}" Padding="10,6" FontSize="15" AutomationProperties.Name="{DynamicResource Ui.LocalVoiceF8}" ToolTip="{DynamicResource Ui.DictateF8}">
              <StackPanel Orientation="Horizontal">
               <Path Data="M 5 5 A 4 4 0 0 1 13 5 L13 11 A 4 4 0 0 1 5 11 Z M 1,10 A 8,8 0 0 0 17,10 M 9,18 V22 M 6,22 H12" Stroke="{DynamicResource Ink}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeThickness="1.8" VerticalAlignment="Center" Margin="0,0,9,0"/>
               <TextBlock Name="MicLabel" Text="{DynamicResource Ui.SpeakF8}" VerticalAlignment="Center"/>
              </StackPanel>
             </Button>
-            <Button Name="HandsFree" Grid.Column="1" Visibility="Collapsed" Style="{StaticResource Ghost}" Height="48" MinWidth="64" Padding="10,4" FontSize="16" AutomationProperties.Name="{DynamicResource Ui.StartConversation}" Content="ConversationIdle">
+            <DockPanel Name="ConversationFeedback" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Left"
+             Margin="0,0,12,0" Visibility="Collapsed">
+             <Grid Name="ConversationPulseSpot" Width="23" Height="23" Margin="0,0,7,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
+             <TextBlock Name="ConversationProgress" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="122"
+              Foreground="{DynamicResource Link}" FontSize="15" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
+            </DockPanel>
+            <Button Name="HandsFree" Grid.Column="2" Visibility="Collapsed" Style="{StaticResource Ghost}" Height="48" MinWidth="64" Padding="10,4" FontSize="16" AutomationProperties.Name="{DynamicResource Ui.StartConversation}" Content="ConversationIdle">
              <Button.ContentTemplate><DataTemplate>
               <Grid>
                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                <Path Name="Wave" Data="M1 10 V16 M6 6 V20 M11 1 V25 M16 6 V20 M21 10 V16" Width="20" Height="21" Stretch="Uniform" Stroke="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center"/>
-               <StackPanel Grid.Column="1" Margin="7,0,0,0" VerticalAlignment="Center">
-                <TextBlock Name="TalkLabel" Text="{DynamicResource Ui.Speak}" FontWeight="SemiBold" FontSize="16"/>
-                <TextBlock Name="CaptureDestination" FontSize="15" Foreground="{DynamicResource Ink}" Text="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}"/>
-               </StackPanel>              </Grid>
+               <TextBlock Name="TalkLabel" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center"
+                Text="{DynamicResource Ui.Speak}" FontWeight="SemiBold"/>
+              </Grid>
               <DataTemplate.Triggers>
-               <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}" Value=""><Setter TargetName="CaptureDestination" Property="Visibility" Value="Collapsed"/></DataTrigger>
-               <DataTrigger Binding="{Binding}" Value="ConversationActive"><Setter TargetName="CaptureDestination" Property="Visibility" Value="Collapsed"/><Setter TargetName="TalkLabel" Property="Text" Value="{DynamicResource Ui.EndConversation}"/><Setter TargetName="Wave" Property="Data" Value="M5 5 H21 V21 H5Z"/></DataTrigger>
+               <DataTrigger Binding="{Binding}" Value="ConversationActive"><Setter TargetName="TalkLabel" Property="Text" Value="{DynamicResource Ui.EndConversation}"/><Setter TargetName="Wave" Property="Data" Value="M5 5 H21 V21 H5Z"/></DataTrigger>
               </DataTemplate.Triggers>
              </DataTemplate></Button.ContentTemplate>
             </Button>
-            <Button Name="Read" Grid.Column="2" Style="{StaticResource Ghost}" Content="{DynamicResource Ui.InspectWindow}" Margin="0,0,8,0" ToolTip="{DynamicResource Ui.InspectWindowLocally}"/>
-            <Button Name="Run" Grid.Column="3" Style="{StaticResource Primary}" FontSize="17" MinWidth="50" Content="{DynamicResource Ui.Start}" ToolTip="{DynamicResource Ui.EnterStarts}"/>
+            <Button Name="Read" Grid.Column="3" Style="{StaticResource Ghost}" Content="{DynamicResource Ui.InspectWindow}" Margin="0,0,8,0" ToolTip="{DynamicResource Ui.InspectWindowLocally}"/>
+            <Button Name="Run" Grid.Column="4" Style="{StaticResource Primary}" FontSize="17" MinWidth="50" Content="{DynamicResource Ui.Start}" ToolTip="{DynamicResource Ui.EnterStarts}"/>
            </Grid>
           </StackPanel>
           <Grid Name="NextEditor" Visibility="Collapsed" Grid.Row="1" Grid.ColumnSpan="3" Margin="4,0,0,0">

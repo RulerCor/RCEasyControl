@@ -1056,7 +1056,7 @@ static class ConsumerChecks
         Available(Named<FrameworkElement>(panel, "ThreadBanner"));
         const string clarification = "就从杭州市出发。";
         const string answer = "已了解，出发地是杭州市。";
-        server.Post(true, clarification, new[] { ambiguous }, "等待查询", turn => turn.Step("done", answer), follow: true);
+        server.Post(true, clarification, new[] { ambiguous, "Assistant asked: " + question }, "等待查询", turn => turn.Step("done", answer), follow: true);
         await RunDirect(panel, h, clarification);
         AnswerIs(panel, answer, target);
         target.FieldIs("");

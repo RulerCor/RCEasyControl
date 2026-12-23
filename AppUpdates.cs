@@ -121,7 +121,7 @@ sealed partial class PanelUI
             if (panel.ConsumerMode && !panel.closingPanel)
             {
                 if (availableUpdate != null)
-                    panel.B("UpdateNotice").Content = "更新到 " + availableUpdate.Version;
+                    panel.B("UpdateNotice").Content = UiText.Format("更新到 {0}", availableUpdate.Version);
                 panel.Visible("UpdateNotice", availableUpdate != null);
             }
     }
@@ -187,14 +187,15 @@ sealed partial class PanelUI
         {
             if (!open) return;
             description.Text = candidate == null ? "RCEasyControl  " + AppVersion :
-                "发现新版本  " + candidate.Version + "     " + (candidate.Size / 1048576d).ToString("0.0") + " MB";
-            string mode = installed ? "更新会重启软件并保留设置。请先保存草稿，临时密钥需重新输入。"
-                : "安装会保留便携目录。也可从发布页下载新版便携包。";
-            changes.Text = candidate == null ? "当前使用便携版。" : "当前版本 " + AppVersion + "。" + mode;
+                UiText.Format("发现新版本  {0}     {1:0.0} MB", candidate.Version, candidate.Size / 1048576d);
+            string mode = UiText.Text(installed ? "更新会重启软件并保留设置。请先保存草稿，临时密钥需重新输入。"
+                : "安装会保留便携目录。也可从发布页下载新版便携包。");
+            changes.Text = candidate == null ? UiText.Text("当前使用便携版。") :
+                UiText.Format("当前版本 {0}。{1}", AppVersion, mode);
             changes.Visibility = candidate != null || !installed ? Visibility.Visible : Visibility.Collapsed;
-            B("Accept").Content = candidate == null ? "检查更新" : installed ? "更新并重新打开" : "下载并打开安装包";
+            B("Accept").Content = candidate == null ? UiText.Text("检查更新") : installed ? UiText.Text("更新并重新打开") : UiText.Text("下载并打开安装包");
             B("Accept").IsEnabled = action == null;
-            B("Decline").Content = action == null ? "完成" : "取消";
+            B("Decline").Content = action == null ? UiText.Text("完成") : UiText.Text("取消");
             automatic.IsEnabled = action == null;
             progress.Visibility = Visibility.Collapsed;
         }
@@ -354,7 +355,7 @@ sealed partial class PanelUI
         progress = new ProgressBar { Height = 5, Margin = new Thickness(0, 10, 0, 2), Maximum = 100 };
         progress.SetResourceReference(Control.ForegroundProperty, "Signal");
         progress.SetResourceReference(Control.BackgroundProperty, "Muted");
-        AutomationProperties.SetName(progress, "安装包下载进度");
+        AutomationProperties.SetName(progress, UiText.Text("安装包下载进度"));
         Body.Children.Add(progress);
 
         automatic = new CheckBox
@@ -362,7 +363,7 @@ sealed partial class PanelUI
             Content = PreferenceText("自动检查稳定版", 16, true), IsChecked = AutomaticUpdates,
             MinHeight = 44, VerticalContentAlignment = VerticalAlignment.Center
         };
-        AutomationProperties.SetName(automatic, "自动检查稳定版");
+        AutomationProperties.SetName(automatic, UiText.Text("自动检查稳定版"));
         AutomationProperties.SetAutomationId(automatic, "AutoUpdateCheck");
         automatic.Click += (s,e) => SaveOption();
         Body.Children.Add(automatic);

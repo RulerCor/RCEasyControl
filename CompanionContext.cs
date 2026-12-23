@@ -168,7 +168,7 @@ sealed partial class PanelUI
         });
         continueTalk.HorizontalAlignment = HorizontalAlignment.Left;
         continueTalk.Visibility = Visibility.Collapsed;
-        continueTalk.ToolTip = "查看要沿用的要求，再填写这次新增或修改的内容。";
+        continueTalk.ToolTip = UiText.Text("查看要沿用的要求，再填写这次新增或修改的内容。");
         body.Children.Add(continueTalk);
         previousTalk = new TextBox
         {
@@ -248,14 +248,14 @@ sealed partial class PanelUI
             ClearCompanionContext();
         bool canContinue = CanChooseContinuation && companionContext.HasHistory;
         continueTalk.Visibility = canContinue ? Visibility.Visible : Visibility.Collapsed;
-        continueTalk.Content = companionContext.Armed ? "取消沿用" : "继续上次";
+        continueTalk.Content = companionContext.Armed ? UiText.Text("取消沿用") : UiText.Text("继续上次");
         bool show = canContinue && companionContext.Armed;
         previousTalk.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         string preview = show ? companionContext.Preview : "";
         if (previousTalk.Text != preview)
             previousTalk.Text = preview;
         if (show)
-            talkPlaceholder.Text = "填写本轮新增或修改的要求。";
+            talkPlaceholder.Text = UiText.Text("填写本轮新增或修改的要求。");
         talkStop.IsEnabled |= companionContext.HasHistory;
     }
 

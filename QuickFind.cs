@@ -186,7 +186,7 @@ sealed partial class PanelUI
         PreferenceBrush(search, Control.BackgroundProperty, "Field", "Paper");
         AutomationProperties.SetLabeledBy(search, label);
         AutomationProperties.SetAutomationId(search, "QuickFindQuery");
-        AutomationProperties.SetHelpText(search, "按上下键选项，按 Enter 确认。在主界面也可按住 F8 说找窗口或找任务，再说名称。");
+        AutomationProperties.SetHelpText(search, UiText.Text("按上下键选项，按 Enter 确认。在主界面也可按住 F8 说找窗口或找任务，再说名称。"));
         Body.Children.Add(search);
         Body.Children.Add(resultHeader);
         Body.Children.Add(rows);
@@ -194,7 +194,7 @@ sealed partial class PanelUI
         rows.SelectionChanged += (sender, e) =>
         {
             var match = (rows.SelectedItem as ListBoxItem)?.Tag as MatchRow;
-            B("Accept").Content = match?.ActionLabel ?? "选择";
+            B("Accept").Content = match?.ActionLabel ?? UiText.Text("选择");
             B("Accept").IsEnabled = match != null;
         };
 

@@ -111,7 +111,7 @@ sealed partial class PanelUI
                     Padding = new Thickness(10, 5, 10, 5),
                     ToolTip = "取消待确认的操作，回到草稿并选中此值"
                 };
-                AutomationProperties.SetName(button, button.Content + "，第 " + row.Number + " 步");
+                AutomationProperties.SetName(button, UiText.Format("{0}，第 {1} 步", button.Content, row.Number));
                 button.Click += (s, e) => edit(row);
                 content.Children.Add(button);
             }
@@ -127,7 +127,7 @@ sealed partial class PanelUI
             var detail = ReviewLabel("");
             detail.Name = "ReviewCharacters";
             var characters = new Expander { Header = "逐字核对", Content = detail, Margin = new Thickness(0, 5, 0, 0) };
-            AutomationProperties.SetName(characters, "逐字核对，第 " + row.Number + " 步");
+            AutomationProperties.SetName(characters, UiText.Format("逐字核对，第 {0} 步", row.Number));
             characters.Expanded += (s, e) =>
             {
                 if (detail.Text.Length == 0)

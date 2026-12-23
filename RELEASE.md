@@ -1,17 +1,17 @@
-# RCEasyControl v1.4.1
+# RCEasyControl v1.5.0
 
 ## 简体中文
 
-- 修复切换已保存模型时的一类设置文件占用问题。允许删除共享的读取者可以继续读取旧快照，同时应用原子保存新设置。
-- 修正目标选择器、拖选提示和常用语音状态混用中英文的问题。展开目标选择器即可查看如何固定窗口，或恢复跟随当前应用。
-- 实时语音初始化期限延长至 12 秒。详细日志记录代理 CONNECT、WebSocket 升级、会话确认和超时阶段，连接失败时继续使用本机转写。
-- 详细日志的预览、复制、导出及匿名耗时摘要统一使用英文。紧凑日志面板优先显示内容，复制日志遇到剪贴板忙时会短暂重试。
+- 常驻条和主界面新增动态状态标记。音量随麦克风输入变化，转写和理解各有独立动效。主页「说话」按钮沿用原图标，精简为单行。
+- 执行时，目标窗口内的指针、控件边框和焦点提示标明落点。动作送达、窗口读回、等待确认与已核实完成各有独立标记。在 Windows 减少动画或应用内减少动效时，状态仍可通过图形辨识。
+- 持续对话可在同一目标窗口沿用相关追问，改口时作废过时的语音结果。实时语音遇到连接问题时可继续使用本机转写。
+- 补齐简体中文与英文界面中的语音、任务和回信文案。详细日志继续使用英文，增加语音回退与上下文重判的诊断信息。
 
 ## English
 
-- Fixed a settings-file contention case when switching saved models. Readers that allow delete sharing can finish reading their existing snapshot while the app commits the new settings atomically.
-- Fixed mixed-language text in the target picker, drag feedback, and common voice states. Expand the target picker for instructions on pinning a window and returning to the active app.
-- Realtime voice now allows up to 12 seconds to initialize. Diagnostics record proxy CONNECT and WebSocket upgrade statuses, session confirmation, and timeouts. Local transcription remains available when the connection fails.
-- Detailed log previews, copies, exports, and anonymous timing summaries use English. Compact log panels show the preview first, and copying retries briefly if the clipboard is busy.
+- The floating bar and main window now show animated status marks. The waveform follows microphone input, with separate cues for transcription and interpretation. The main Speak button keeps its icon and uses a single line.
+- In the target window, the pointer, control outline, and focus cue show where an action will land. Dispatch, window readback, confirmation, and verified completion have distinct marks. Shapes remain distinguishable with reduced motion enabled.
+- Conversations can carry relevant follow-up context within the same target window. Corrections invalidate stale voice results. Local transcription remains available if the realtime audio connection fails.
+- Filled in missing English and Simplified Chinese text for voice, tasks, and replies. Detailed diagnostics remain in English and provide more information about voice fallback and context checks.
 
-[安装版 / Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.4.1/RCEasyControl-1.4.1-windows-x64-setup.exe) · [便携版 / Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.4.1/RCEasyControl-1.4.1-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.4.1/SHA256SUMS.txt)
+[安装版 / Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.5.0/RCEasyControl-1.5.0-windows-x64-setup.exe) · [便携版 / Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.5.0/RCEasyControl-1.5.0-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.5.0/SHA256SUMS.txt)

@@ -123,8 +123,8 @@ sealed partial class PanelUI
             snapshots.Add(() =>
             {
                 bool present = desks.Contains(d);
-                heading.Text = "任务 " + d.deskId + "   " + (d.picker.SelectedItem?.ToString() ?? "未选择窗口");
-                progress.Text = present ? d.T("State").Text : "已关闭";
+                heading.Text = UiText.Format("任务 {0}   {1}", d.deskId, d.picker.SelectedItem?.ToString() ?? UiText.Text("未选择窗口"));
+                progress.Text = present ? d.T("State").Text : UiText.Text("已关闭");
                 stop.Visibility = present && d.working ? Visibility.Visible : Visibility.Collapsed;
                 go.IsEnabled = present;
             });

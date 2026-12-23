@@ -38,7 +38,7 @@ sealed partial class PanelUI
             if (currentProvider) label.Children.Add(PreferenceText("本窗口的模型服务商", 14));
             var check = new CheckBox { Content = label, MinHeight = 48, IsChecked = prefs.UsesSystemProxy(address) };
             AutomationProperties.SetAutomationId(check, id);
-            AutomationProperties.SetName(check, currentProvider ? name + "，本窗口的模型服务商" : name);
+            AutomationProperties.SetName(check, currentProvider ? name + UiText.Text("，本窗口的模型服务商") : name);
             providers.Children.Add(check);
             rows.Add(new KeyValuePair<string, CheckBox>(address, check));
         }

@@ -30,7 +30,7 @@ internal enum TraceEvent
     ActivateWindow, RestoreRequest, RestoreTimeout, TargetChanged, OlderBackupDeferred, BackupDeferred,
     PointStyle, VoicePcm, VoiceSignal, VoiceQuiet, SpeechOnset, VoiceInputFailure,
     SettingsLockRetry, SettingsCommitRetry, SettingsCommitSource, SettingsCommitDestination,
-    SettingsCommitFallback, LiveConnect, LiveSetupSent, LiveProxyStatus, LiveUpgradeStatus
+    SettingsCommitFallback, LiveConnect, LiveSetupSent, LiveProxyStatus, LiveUpgradeStatus, VoiceContextRoute
 }
 
 internal static class TraceBook
@@ -114,7 +114,7 @@ internal static class TraceBook
 
     internal static void Mark(TraceEvent what, int value = 0, Exception failure = null, long ms = 0)
     {
-        if (what < TraceEvent.Start || what > TraceEvent.LiveUpgradeStatus) return;
+        if (what < TraceEvent.Start || what > TraceEvent.VoiceContextRoute) return;
         var row = new Row { Utc = DateTime.UtcNow.Ticks, Run = run, Id = current.Value, Event = what, Version = version,
             Elapsed = (int)Math.Max(0, Math.Min(int.MaxValue, ms)), Value = value, Failure = Classify(failure),
             Error = failure?.HResult ?? 0, Cause = failure?.InnerException?.HResult ?? 0 };
@@ -283,6 +283,10 @@ internal static class TraceBook
         TraceEvent.LiveDown => "Fell back to local transcription",
         TraceEvent.LiveProxyStatus => "Realtime proxy CONNECT · HTTP status",
         TraceEvent.LiveUpgradeStatus => "Realtime WebSocket upgrade · HTTP status",
+        TraceEvent.VoiceSignal => "First microphone signal · level (0–100)",
+        TraceEvent.VoiceQuiet => "No speech onset · received PCM (1=yes)",
+        TraceEvent.VoiceContextRoute => "Realtime intent rechecked with context · 1=clarification, 2=continuation",
+        TraceEvent.TurnFailure => "Speech routing failed · 1=service envelope, 2=intent schema, 3=ungrounded app, 4=invalid typed intent",
         _ => what.ToString()
     };
 

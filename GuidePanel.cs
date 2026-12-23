@@ -237,7 +237,7 @@ sealed partial class PanelUI
         using var authorization = CancellationTokenSource.CreateLinkedTokenSource(c.Token, scope.Token);
         var token = authorization.Token;
         scope.Activity = entry;
-        B("Stop").Content = "停止";
+        B("Stop").Content = UiText.Text("停止");
         Busy(true);
         Status(message);
         try

@@ -18,7 +18,7 @@ sealed partial class PanelUI
         pauseLink = create("HoldLive", "暂停本轮", HoldLive);
         refreshLink = create("RefreshLive", "补充画面", () => _ = SendLive("", true, pictureOnly: true));
         followLink = create("FollowLive", "停止跟随", ToggleFollow);
-        followLink.ToolTip = "为当前指令补发变化图。关闭后仍会按本次授权发送首次画面。";
+        followLink.ToolTip = UiText.Text("为当前指令补发变化图。关闭后仍会按本次授权发送首次画面。");
         liveCommands.Children.Add(pauseLink);
         liveCommands.Children.Add(refreshLink);
         liveCommands.Children.Add(followLink);
@@ -33,15 +33,15 @@ sealed partial class PanelUI
             return;
         liveCalloutLink.IsEnabled = liveCallout != null && !locatingLiveCallout && !liveReviewing && !InSheet;
         pauseLink.IsEnabled = !InSheet && !liveReviewing && !liveLimitReached;
-        pauseLink.Content = liveLimitReached ? "用量已满" : liveHalfPending ? "过半，继续" : livePaused ? "继续协作" : "暂停本轮";
-        pauseLink.ToolTip = liveLimitReached ? "本次连接已达到用量阈值。" :
+        pauseLink.Content = liveLimitReached ? UiText.Text("用量已满") : liveHalfPending ? UiText.Text("过半，继续") : livePaused ? UiText.Text("继续协作") : UiText.Text("暂停本轮");
+        pauseLink.ToolTip = UiText.Text(liveLimitReached ? "本次连接已达到用量阈值。" :
             livePaused ? "继续后可发送下一条指令，收音需手动开启。" :
-            "暂停回复、收音和画面跟随，保留连接与草稿。";
+            "暂停回复、收音和画面跟随，保留连接与草稿。");
         refreshLink.Visibility = livePictureAllowed ? Visibility.Visible : Visibility.Collapsed;
         followLink.Visibility = liveFollowAllowed ? Visibility.Visible : Visibility.Collapsed;
         RefreshSupplementControls();
         followLink.IsEnabled = NewLiveTurn && liveFollowAllowed;
-        followLink.Content = liveFollowing ? "停止跟随" : "恢复跟随";
+        followLink.Content = liveFollowing ? UiText.Text("停止跟随") : UiText.Text("恢复跟随");
     }
     void RefreshSupplementControls()
     {
@@ -51,10 +51,10 @@ sealed partial class PanelUI
         bool ready = NewLiveTurn && anchor != null;
         refreshLink.IsEnabled = ready && livePictureAllowed && !liveMicReserved;
         talkHintButton.IsEnabled = ready && !string.IsNullOrWhiteSpace(phrase.Text);
-        string caption = anchor == null ? "请先发送新的文字指令。" :
-            "沿用本轮文字指令　" + (anchor.Length <= 44 ? anchor : anchor.Substring(0, 44) + "…");
-        talkHintButton.ToolTip = caption + (livePictureAllowed ? "\n会按授权重新读窗，附上可分享的画面。" : "");
-        refreshLink.ToolTip = caption + "\n补发获准的窗口画面会计入用量。草稿保留在输入框。";
+        string caption = anchor == null ? UiText.Text("请先发送新的文字指令。") :
+            UiText.Format("沿用本轮文字指令　{0}", anchor.Length <= 44 ? anchor : anchor.Substring(0, 44) + "…");
+        talkHintButton.ToolTip = caption + (livePictureAllowed ? "\n" + UiText.Text("会按授权重新读窗，附上可分享的画面。") : "");
+        refreshLink.ToolTip = caption + "\n" + UiText.Text("补发获准的窗口画面会计入用量。草稿保留在输入框。");
     }
     void HoldLive()
     {

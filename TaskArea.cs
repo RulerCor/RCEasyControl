@@ -187,7 +187,8 @@ sealed partial class PanelUI
     void ShowParallelActivity(WindowTask job)
     {
         if (closingPanel || job == null || job.Done) return;
-        string text = string.IsNullOrEmpty(job.Application) ? job.State : job.Application + "  " + job.State;
+        string state = UiText.Text(job.State);
+        string text = string.IsNullOrEmpty(job.Application) ? state : job.Application + "  " + state;
         if (room != null)
         {
             if (room == job.Conversation && !room.Holding && !room.NewSpeech && room.Deciding == null && !InSheet)

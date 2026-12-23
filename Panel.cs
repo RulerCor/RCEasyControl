@@ -91,7 +91,7 @@ sealed partial class PanelUI
         overlay = Get<Canvas>("Overlay");
         Click("Min", () => W.WindowState = WindowState.Minimized);
         Click("Max", () => W.WindowState = W.WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized);
-        Click("Pin", () => { W.Topmost = !W.Topmost; B("Pin").Background = W.Topmost ? ColorOf("Signal") : Brushes.Transparent; B("Pin").Foreground = ColorOf(W.Topmost ? "OnSignal" : "Ink"); B("Pin").ToolTip = W.Topmost ? "取消置顶" : "窗口置顶"; });
+        Click("Pin", () => { W.Topmost = !W.Topmost; B("Pin").Background = W.Topmost ? ColorOf("Signal") : Brushes.Transparent; B("Pin").Foreground = ColorOf(W.Topmost ? "OnSignal" : "Ink"); B("Pin").ToolTip = W.Topmost ? UiText.Text("取消置顶") : UiText.Text("窗口置顶"); });
         Click("CloseButton", () => W.Close());
         Click("Compact", () => SetCompact(!compact));
         Click("Refresh", async () => await Refresh());
@@ -185,7 +185,7 @@ sealed partial class PanelUI
             Demo.Close(fixture);
         };
         W.SizeChanged += (s, e) => Adapt();
-        W.StateChanged += (s, e) => { if (ConsumerMode) pulse?.Set(moment, !motion || W.WindowState == WindowState.Minimized || InSheet); B("Max").Content = W.WindowState == WindowState.Maximized ? "\uE923" : "\uE922"; };
+        W.StateChanged += (s, e) => { if (ConsumerMode) RefreshPulseMotion(); B("Max").Content = W.WindowState == WindowState.Maximized ? "\uE923" : "\uE922"; };
         W.Loaded += (s, e) =>
         {
             Adapt();
@@ -394,15 +394,15 @@ sealed partial class PanelUI
         {
             C("Ocr").IsChecked = C("Points").IsChecked = false;
         }
-        T("ModeHint").Text = Is("Strict") ? "不移动鼠标，遇到不支持的控件时暂停。" : "辅助功能可能抢焦点，操作前逐步确认。";
+        T("ModeHint").Text = Is("Strict") ? "不移动鼠标，遇到不支持的控件时暂停。" : UiText.Text("辅助功能可能抢焦点，操作前逐步确认。");
         preview.Cursor = Is("Points") && !mcp ? Cursors.Cross : Cursors.Arrow;
         if (!mcp)
         {
             var ai = ConsumerMode || R("Model").IsChecked == true;
-            B("Run").Content = Is("Dry") ? (ai ? "规划下一步" : "演练任务") : (ai ? "开始模型任务" : Is("Strict") ? "后台执行" : "执行任务");
-            T("Placeholder").Text = ai ? "描述想在这个窗口完成的任务" : "输入 上海\n点击 查询\n等待出现 已查询 上海";
+            B("Run").Content = Is("Dry") ? (ai ? UiText.Text("规划下一步") : UiText.Text("演练任务")) : (ai ? UiText.Text("开始模型任务") : Is("Strict") ? UiText.Text("后台执行") : UiText.Text("执行任务"));
+            T("Placeholder").Text = ai ? UiText.Text("描述想在这个窗口完成的任务") : Demo.Script;
             Visible("Arrange", !ai);
-            B("Syntax").Content = ai ? "配置模型" : "查看语法";
+            B("Syntax").Content = ai ? UiText.Text("配置模型") : UiText.Text("查看语法");
             ApplyRouteText(ai);
             if (ConsumerMode) UpdateModelFace();
         }
@@ -663,9 +663,9 @@ sealed partial class PanelUI
         B("Run").IsEnabled = false;
         Busy(true);
         B("Stop").Content = UiText.Text("停止共享");
-        Status("正在共享  " + target);
-        T("EmptyTitle").Text = "正在共享选定窗口";
-        T("EmptyBody").Text = "等待客户端读取。单步和整批操作都需要确认。";
+        Status("正在共享 {0}", false, target);
+        T("EmptyTitle").Text = UiText.Text("正在共享选定窗口");
+        T("EmptyBody").Text = UiText.Text("等待客户端读取。单步和整批操作都需要确认。");
     }
     Session CreateScope(Target t, bool demo, bool adaptiveInput = false, bool backgroundOnly = false)
     {
@@ -745,7 +745,10 @@ sealed partial class PanelUI
             Status("上次对话已经结束，请重新说一遍完整要求。", true);
             return;
         }
-        string[] context = fromRoom ? room.Follow : clarification != null ? new[] { "刚才未完成的要求，仅供理解本次补充\n" + clarification } : retained ? priorTurn.Previous.Select(s => "先前要求（只供理解指代，请勿重复执行）\n" + s).ToArray() : null;
+        string[] context = fromRoom ? room.Follow : clarification != null ?
+            new[] { "Earlier unfinished request for reference only.\n" + clarification } :
+            retained ? PriorWindowContext(priorTurn).Select(s =>
+                "Earlier context for reference only. Do not repeat completed actions.\n" + s).ToArray() : null;
         if (!demo && target == null)
         {
             Status("请选择目标窗口。", true);
@@ -783,6 +786,7 @@ sealed partial class PanelUI
         if (retained) cancel.CancelAfter((int)Math.Max(1,priorTurn.Until - stopwatch.ElapsedMilliseconds));
         long until = retained ? priorTurn.Until : dialog?.UntilExpiry > 0 ? stopwatch.ElapsedMilliseconds + dialog.UntilExpiry : long.MaxValue;
         var owner = fromRoom ? room : null;
+        int roomTurn = owner?.Turn ?? 0;
         bool dialogSuccess = false;
         if (ConsumerMode)
         {
@@ -868,7 +872,7 @@ sealed partial class PanelUI
                 Dry = guidance || !demo && !read && !companionGuide.HasValue && (ConsumerMode ? previewOnly == true : Is("Dry")),
                 Guide = guidance ? new Func<Frame, Item, PointAction, string, CancellationToken, Task>((f, i, p, caption, token) =>
                     W.Dispatcher.InvokeAsync(() => ShowGuide(id, f, i, p, caption, token)).Task.Unwrap()) : null,
-                TaskText = dialog?.TaskText ?? (retained || context?.Length > 0 ? "本次要求优先。历史仅用于理解指代，先核实窗口现状，不要重复已完成的步骤。\n" + text : text),
+                TaskText = dialog?.TaskText ?? (retained || context?.Length > 0 ? "Prioritize the current request. Use history only to resolve references. Check the current window state and do not repeat completed steps.\n" + text : text),
                 OriginalRequest = text,
                 Referent = referent,
                 ReferenceRequest = reference,
@@ -905,7 +909,19 @@ sealed partial class PanelUI
             ct.ThrowIfCancellationRequested();
             if (demo && !job.Verified)
                 throw new Exception("未核对到练习结果。");
-            Status((demo ? "后台演示已核对" : job.Final) + "    " + job.Steps + " 步   ·   " + total.ElapsedMilliseconds + " ms");
+            Status("{0}    {1} 步   ·   {2} ms", false, UiText.Text(demo ? "后台演示已核对" : job.Final),
+                job.Steps, total.ElapsedMilliseconds);
+            if (owner != null && Allowed() && RoomMatches(owner) && owner.Turn == roomTurn &&
+                !owner.NewSpeech && !InSheet && ReferenceEquals(owner.Target, target) && job.ModelTurnCompleted)
+            {
+                if (job.FollowUp) RememberRoomQuestion(owner, text, job.Reply);
+                else if (!job.Dry || job.Guide != null)
+                {
+                    owner.Clarifying = false;
+                    owner.Question = null;
+                    RememberRoomText(owner, text);
+                }
+            }
             if (ConsumerMode && !read)
                 PublishReply(job, text, overrideText == null, retained, target);
             if (ConsumerMode && read) SetMoment(Pulse.Stage.Success);
@@ -922,7 +938,7 @@ sealed partial class PanelUI
             {
                 string receipt = ConsumerMode || dialog != null ? task?.StopWarning : null;
                 if (ConsumerMode && receipt == null && task?.CompletedActions > 0)
-                    receipt = "后续操作已取消。前 " + task.CompletedActions + " 步已送达，无法撤回。";
+                    receipt = UiText.Format("后续操作已取消。前 {0} 步已送达，无法撤回。", task.CompletedActions);
                 if (ConsumerMode)
                 {
                     EndReplySession();

@@ -88,11 +88,11 @@ internal static class SpeechPriority
         if (liveApp.Length == 0) liveApp = AppRequest.ExplicitName(heard.Words);
         if (localApp.Length != 0 && liveApp.Length != 0 &&
             !TargetResolver.SameApplication(localApp,liveApp))
-            return new SpeechDecision(local, new ListeningIntent("ask", "两次听到的应用名不同，请再说一次应用名。"));
+            return new SpeechDecision(local, new ListeningIntent("ask", "两次听到的应用名不同，请再说一次应用名。", recognitionConflict: true));
         var a = Digits(local);
         var b = Digits(heard.Words);
         if (a.Length != 0 && b.Length != 0 && a != b)
-            return new SpeechDecision(local, new ListeningIntent("ask", "两次听到的数字不同，请再说一遍完整要求。"));
+            return new SpeechDecision(local, new ListeningIntent("ask", "两次听到的数字不同，请再说一遍完整要求。", recognitionConflict: true));
         // Keep a local negative or read-only instruction out of the execution path.
         foreach (var word in new[] { "不要", "别", "不许", "不用", "只看", "只读", "不能", "do not", "don't", "never " })
             if (local.IndexOf(word, StringComparison.OrdinalIgnoreCase) >= 0 &&
@@ -117,6 +117,7 @@ internal sealed class SpokenPhrase
 }
 
 internal enum SpeechAudioState { Local, Connecting, Ready, Sending, Fallback }
+internal enum VoiceProgress { Idle, Signal, Receiving, Transcribing, Interpreting }
 
 // The same 16 kHz microphone feeds local recognition and this short rolling
 // buffer. Speech onset can close the dispatch gate from the capture thread.
@@ -147,6 +148,17 @@ internal sealed class SpeechIntake : IDisposable
     double floor = 45;
     internal int Epoch { get { lock (gate) return epoch; } }
     internal bool Active { get { lock (gate) return active; } }
+    internal VoiceProgress Progress
+    {
+        get
+        {
+            lock (gate)
+            {
+                if (!active) return VoiceProgress.Idle;
+                return submitted || now() - lastVoice >= 360 ? VoiceProgress.Transcribing : VoiceProgress.Receiving;
+            }
+        }
+    }
     internal bool LocalOnly { get { lock (gate) return open == null || cloudUnavailable; } }
     internal SpeechAudioState AudioState(out int utterance)
     {

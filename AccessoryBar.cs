@@ -115,8 +115,9 @@ sealed partial class PanelUI
     void ShowActivity()
     {
         if (!ConsumerMode || initializing || closingPanel) return;
+        bool voiceShownByComposer = room != null && room.Progress != VoiceProgress.Idle && !InSheet;
         bool present = working && moment != Pulse.Stage.Idle && moment != Pulse.Stage.Success ||
-            !hasAnswer && (voiceCancel != null || moment == Pulse.Stage.Fault || room != null && !working);
+            !hasAnswer && (voiceCancel != null || moment == Pulse.Stage.Fault || room != null && !working && !voiceShownByComposer);
         Visible("ActiveStrip", present || working);
         Visible("PulseSpot",present);
         Visible("Greeting", present);
@@ -128,8 +129,7 @@ sealed partial class PanelUI
         T("InFlight").Text = showWords ? words.Replace('\r',' ').Replace('\n',' ') : "";
         Visible("InFlight",showWords);
         string phase = T("ProgressLabel").Text;
-        bool duplicate = phase == T("Heading").Text || phase == "等待模型理解要求" ||
-            phase.StartsWith("等待模型",StringComparison.Ordinal) || phase.StartsWith("读取窗口",StringComparison.Ordinal);
+        bool duplicate = phase == T("Heading").Text || moment is Pulse.Stage.Thinking or Pulse.Stage.Reading or Pulse.Stage.Queued;
         Visible("ProgressLabel",!present || !duplicate && !showWords);
     }
     void FitEditor()
@@ -206,7 +206,8 @@ sealed partial class PanelUI
         B("Companion").Content = UiText.Text("浮窗");
         B("HandsFree").Padding = new Thickness(minimal ? 8 : tight ? 12 : 21,1,minimal ? 8 : tight ? 12 : 21,1);
         B("HandsFree").Margin = new Thickness();
-        B("HandsFree").MinWidth = tight ? 112 : 136;
+        B("HandsFree").MinWidth = 0;
+        T("ConversationProgress").MaxWidth = minimal ? 92 : 148;
         Visible("HandsFree",voiceCancel == null);
         Visible("Mic",!working && voiceCancel != null);
         B("More").Width = minimal ? 40 : 53;

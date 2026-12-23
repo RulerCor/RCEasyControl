@@ -12,13 +12,14 @@ sealed partial class PanelUI
     // A model may name a literal in the request. Window titles and process lists
     // stay local. Only the bound target is read when starting a task.
     // One unanswered question survives the user's next message in this panel only.
-    string clarifying;
+    string clarifying, clarifyQuestion;
     long clarifyUntil;
     ModelOptions clarifyService;
-    void RememberQuestion(string words, ModelOptions options)
+    void RememberQuestion(string words, ModelOptions options, string question)
     {
         clarifying = words != null && words.Length <= 320 && CompanionContext.PlainText(words,options.Key) ? words : null;
         clarifyService = clarifying == null ? null : options;
+        clarifyQuestion = clarifying == null ? null : SafeContextExcerpt(question);
         clarifyUntil = stopwatch.ElapsedMilliseconds + 180000;
     }
     string PendingQuestion(ModelOptions p)
@@ -30,7 +31,7 @@ sealed partial class PanelUI
         ForgetQuestion();
         return null;
     }
-    void ForgetQuestion() { clarifying = null; clarifyService = null; }
+    void ForgetQuestion() { clarifying = clarifyQuestion = null; clarifyService = null; }
 
     Target automaticTarget;
     bool AutomaticContext => picker.SelectedItem == null || picker.SelectedItem == automaticTarget;
@@ -156,7 +157,7 @@ sealed partial class PanelUI
     {
         if (result.Choices == null || result.Choices.Length < 2)
         {
-            Answer("需要确认应用", result.Message, false, true);
+            Answer("需要确认应用", result.Message, false, activity: Pulse.Stage.Waiting);
             return;
         }
         if (!practiceOnly && W.WindowState == WindowState.Minimized) RevealPanel();
@@ -218,7 +219,7 @@ sealed partial class PanelUI
             CancelWindowTasks();
             Stop("已停止。");
             from.Clear();
-            Answer("已停止", "当前没有继续执行的操作。", false);
+            Answer("已停止", "当前没有继续执行的操作。", false, paused: true);
             return;
         }
         if (!read && prefs.ContainsSavedKey(text))
@@ -249,11 +250,14 @@ sealed partial class PanelUI
         bool continued = followArmed && Fits(priorTurn);
         bool reference = FollowPoint.Parse(text) != FollowPoint.Request.None && Fits(pointerTurn);
         var question = read ? null : PendingQuestion(model);
-        var history = question != null ? new[] { question } : continued ? priorTurn.Previous.ToArray() : Array.Empty<string>();
+        var questionText = question == null ? null : clarifyQuestion;
+        var history = question != null ? (questionText == null ? new[] { question } :
+            new[] { question, "Assistant asked: " + questionText }) :
+            continued ? PriorWindowContext(priorTurn) : Array.Empty<string>();
         HideResult();
         routingText = true;
         Busy(true);
-        B("Stop").Content = "停止任务";
+        B("Stop").Content = UiText.Text("停止任务");
         Status(read ? "正在定位应用" : "等待模型理解要求");
         ListeningIntent intent = null;
         Resolution result = null;
@@ -330,9 +334,10 @@ sealed partial class PanelUI
         }
         if (intent.Kind == "answer" || intent.Kind == "ask")
         {
-            if (intent.Kind == "ask") RememberQuestion(text,model);
+            if (intent.Kind == "ask") RememberQuestion(text,model,intent.Text);
             if (from.Text.Trim() == text) from.Clear();
-            Answer(intent.Kind == "ask" ? "再确认一下" : "回复", intent.Text, false, intent.Kind == "ask");
+            Answer(intent.Kind == "ask" ? "再确认一下" : "回复", intent.Text, false, content: true,
+                activity: intent.Kind == "ask" ? Pulse.Stage.Waiting : Pulse.Stage.Reply);
             if (W.IsActive) from.Focus();
             return;
         }
@@ -345,7 +350,7 @@ sealed partial class PanelUI
         if (intent.Kind == "stop" || intent.Kind == "end" || intent.Kind == "mute")
         {
             Stop("已停止。");
-            Answer("已停止", "当前没有继续执行的操作。", false);
+            Answer("已停止", "当前没有继续执行的操作。", false, paused: true);
             return;
         }
         if (result == null) { Answer("请再说一次", "没有开始任务。", false, true); return; }
@@ -359,7 +364,7 @@ sealed partial class PanelUI
             bool guide = guided || intent.Kind == "guide";
             await Local(read, false, main ? null : text, guide ? true : (bool?)null,
                 overrideEditor: main ? null : from, previewOnly: preview, routed: true, startVisual: intent.NeedsImage,
-                clarification: intent.Kind == "follow" ? question : null);
+                clarification: intent.Kind == "follow" && question != null ? string.Join("\n", history) : null);
             if (!main && !statusProblem && from.Text.Trim() == text && hasAnswer) from.Clear();
         }
         if (result.Match == null)

@@ -50,24 +50,24 @@ sealed partial class PanelUI
         }
         var name = request.Name;
         var location = request.Location;
-        string where = location == AppRequest.Place.Tray ? "通知区域" : "任务栏";
-        string caption = request.Icon ? "点击" + where + "的「" + name + "」" :
-            (request.MayStart ? "打开" : "切换到") + "「" + name + "」";
+        string where = UiText.Text(location == AppRequest.Place.Tray ? "通知区域" : "任务栏");
+        string caption = request.Icon ? UiText.Format("点击{0}的「{1}」", where, name) :
+            UiText.Format(request.MayStart ? "打开「{0}」" : "切换到「{0}」", name);
         using var scope = TraceBook.Begin(TraceEvent.SurfaceIntent, (int)location);
         if (preview || BackgroundRequested(text))
-            return new AppReceipt("只预览", caption + "。这会改变前台，尚未执行。");
+            return new AppReceipt("只预览", UiText.Format("{0}。这会改变前台，尚未执行。", caption));
         var platform = AppPlatform;
         bool Ready() => CanDispatch(platform, valid, token);
         AppReceipt Changed() => new AppReceipt("已暂停", "应用或桌面状态已变化，已停止后续操作。");
         AppReceipt Multiple()
         {
             TraceBook.Mark(TraceEvent.SurfaceAmbiguous);
-            return new AppReceipt("有多个匹配项", "找到了多个「" + name + "」。请说出要使用的窗口名。");
+            return new AppReceipt("有多个匹配项", UiText.Format("找到了多个「{0}」。请说出要使用的窗口名。", name));
         }
         AppReceipt Uncertain()
         {
             TraceBook.Mark(TraceEvent.SurfaceUncertain);
-            return new AppReceipt("请核对结果", "已请求" + caption + "，未能确认结果。没有再次操作。");
+            return new AppReceipt("请核对结果", UiText.Format("已请求{0}，未能确认结果。没有再次操作。", caption));
         }
         if (!Ready()) return Changed();
         show(caption);
@@ -84,7 +84,7 @@ sealed partial class PanelUI
                 if (icon == TaskbarButtons.Result.Invoked)
                 {
                     TraceBook.Mark(TraceEvent.IconInvoked);
-                    return new AppReceipt("已调用图标", "已向" + where + "的「" + name + "」发送点击。", true);
+                    return new AppReceipt("已调用图标", UiText.Format("已向{0}的「{1}」发送点击。", where, name), true);
                 }
                 if (icon == TaskbarButtons.Result.Uncertain) return Uncertain();
                 if (icon == TaskbarButtons.Result.Ambiguous) return Multiple();
@@ -92,7 +92,7 @@ sealed partial class PanelUI
                 if (location == AppRequest.Place.Tray)
                 {
                     TraceBook.Mark(TraceEvent.SurfaceMiss);
-                    return new AppReceipt("未找到可点击的图标", "通知区域中没有可操作的「" + name + "」。可以说“打开" + name + "”。");
+                    return new AppReceipt("未找到可点击的图标", UiText.Format("通知区域中没有可操作的「{0}」。可以说“打开{0}”。", name));
                 }
             }
             // A running window is preferable to starting a second instance.
@@ -115,13 +115,13 @@ sealed partial class PanelUI
                 }
                 if (!TargetStillAvailable(item)) return Changed();
                 if (!await platform.Activate(item, name, token))
-                    return new AppReceipt("未能切到前台", "已找到「" + name + "」，Windows 未将它切到前台。");
+                    return new AppReceipt("未能切到前台", UiText.Format("已找到「{0}」，Windows 未将它切到前台。", name));
                 TraceBook.Mark(TraceEvent.ActivateWindow);
-                return new AppReceipt("已切换", "已切换到「" + name + "」。", true);
+                return new AppReceipt("已切换", UiText.Format("已切换到「{0}」。", name), true);
             }
             if (request.MayStart)
             {
-                show("正在打开「" + name + "」");
+                show(UiText.Format("正在打开「{0}」", name));
                 if (!Ready()) return Changed();
                 InstalledApps.Result result;
                 using (await ForegroundTurn.ReserveAsync(token))
@@ -132,7 +132,7 @@ sealed partial class PanelUI
                 if (result == InstalledApps.Result.Started)
                 {
                     TraceBook.Mark(TraceEvent.LaunchRequested);
-                    return new AppReceipt("已请求打开", "已向 Windows 发送启动「" + name + "」的请求。", true);
+                    return new AppReceipt("已请求打开", UiText.Format("已向 Windows 发送启动「{0}」的请求。", name), true);
                 }
                 if (result == InstalledApps.Result.Uncertain) return Uncertain();
                 if (result == InstalledApps.Result.Ambiguous) return Multiple();
@@ -140,8 +140,8 @@ sealed partial class PanelUI
             }
             TraceBook.Mark(TraceEvent.SurfaceMiss);
             return new AppReceipt("未找到可用入口", request.Icon ?
-                "任务栏上没有可操作的「" + name + "」图标，也没有匹配的窗口。可以说“打开" + name + "”。" :
-                "没找到可用的「" + name + "」窗口或启动入口。请先打开应用。");
+                UiText.Format("任务栏上没有可操作的「{0}」图标，也没有匹配的窗口。可以说“打开{0}”。", name) :
+                UiText.Format("没找到可用的「{0}」窗口或启动入口。请先打开应用。", name));
         }
         catch (OperationCanceledException) when (!valid() || token.IsCancellationRequested) { return Changed(); }
         catch (Exception error)

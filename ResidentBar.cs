@@ -11,7 +11,6 @@ using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Shapes;
 using System.Windows.Threading;
 
 internal sealed class ResidentBar : IDisposable
@@ -30,27 +29,27 @@ internal sealed class ResidentBar : IDisposable
     readonly Dispatcher dispatcher;
     readonly Action mute, stop, reveal, interrupt;
     readonly Func<string, bool> submit;
-    readonly Border statusDot;
-    readonly Border gripWave, shell;
+    readonly Border gripMark, shell;
     readonly FloatingGlassSurface material;
     readonly Border controlRail;
     readonly WrapPanel headerControls;
     readonly StackPanel expanded, identity;
-    readonly Grid inputField, stateLine;
+    readonly Grid inputField, overview;
     readonly TextBlock inputHint, inputFeedback;
-    readonly ScaleTransform statusScale = new ScaleTransform(1, 1);
     readonly ResourceDictionary templates;
     readonly TextBlock statusText, audioText, scopeText, taskTargetText, usageText, protectionNotice, previewText;
     readonly TextBox editor, detailText;
-    readonly Button muteButton, inputButton, stopButton, endButton, panelButton, reviewButton, sendButton, detailsButton;
+    readonly Button muteButton, inputButton, stopButton, endButton, panelButton, reviewButton, sendButton, detailsButton, foldButton;
     readonly Border previewRow, detailSection, lower;
-    readonly Wave wave;
+    readonly Pulse pulse;
     HwndSource source;
     IntPtr foregroundBeforeEdit;
     DispatcherOperation pendingLayout;
     string target = "", usage = "";
     string state = "";
-    string audioCaption = "";
+    string audioCaption = "", markAccent;
+    VoiceProgress speechProgress;
+    Pulse.Stage? activity;
     bool audioRemote, audioPaused;
     bool protectedContent, muteState, working, awaitingReview, reduceMotion;
     bool disposed, programClose, positioned, moved, composing, focusTransition, canInterrupt;
@@ -73,6 +72,8 @@ internal sealed class ResidentBar : IDisposable
     int pendingLevel, levelPosted;
     bool MayAnimate => window.IsVisible && !reduceMotion && !highContrast && SystemParameters.ClientAreaAnimation;
     bool HasAudioRoute => audioCaption.Length != 0;
+    bool ShowAudioRoute => HasAudioRoute && (audioRemote && CapturingAudio || fold == Fold.Detail ||
+        audioCaption == "本机转写 · 实时不可用");
     bool CapturingAudio => !muteState && !audioPaused && !audioCaption.StartsWith("连接中", StringComparison.Ordinal);
 
     internal ResidentBar(Window owner, Action mute, Action stop, Action reveal, Func<string, bool> submit, bool taskOnly = false, int slot = 0, Action interrupt = null, Func<bool> glassPolicyForTest = null)
@@ -98,7 +99,7 @@ internal sealed class ResidentBar : IDisposable
             WindowStartupLocation = WindowStartupLocation.Manual, SizeToContent = SizeToContent.Height,
             Width = 328, UseLayoutRounding = true,
             FontFamily = FloatingGlass.Typeface,
-            FontSize = 15, Language = XmlLanguage.GetLanguage("zh-CN")
+            FontSize = 15, Language = XmlLanguage.GetLanguage(UiText.Language)
         };
         AutomationProperties.SetAutomationId(window, "ResidentBar");
 
@@ -124,7 +125,7 @@ internal sealed class ResidentBar : IDisposable
         material = new FloatingGlassSurface(window, shell, testPolicy: glassPolicyForTest);
         KeyboardNavigation.SetTabNavigation(shell, KeyboardNavigationMode.Cycle);
 
-        var overview = new Grid { Margin = new Thickness(8, 3, 8, 3) };
+        overview = new Grid { Margin = new Thickness(8, 3, 8, 3) };
         overview.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         overview.ColumnDefinitions.Add(new ColumnDefinition());
         overview.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -133,17 +134,14 @@ internal sealed class ResidentBar : IDisposable
         overview.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         contents.Children.Add(overview);
 
-        wave = new Wave { Width = 28, Height = 28, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
-        Use(wave, Wave.StrokeProperty, "ResidentWave");
-        Use(wave, Wave.GlowProperty, "ResidentGlow");
-        gripWave = new Border
+        pulse = new Pulse { Width = 30, Height = 30, VerticalAlignment = VerticalAlignment.Center };
+        gripMark = new Border
         {
-            Width = GripFace, MinHeight = GripFace, Margin = new Thickness(0, 0, GripWidth - GripFace, 0), CornerRadius = new CornerRadius(18),
-            Child = taskOnly ? ActionGlyph() : wave, VerticalAlignment = VerticalAlignment.Center
+            Width = GripFace, MinHeight = GripFace, Margin = new Thickness(0, 0, GripWidth - GripFace, 0),
+            Child = pulse, VerticalAlignment = VerticalAlignment.Center, Background = Brushes.Transparent
         };
-        gripWave.Background = Brushes.Transparent;
-        InstallDrag(gripWave);
-        overview.Children.Add(gripWave);
+        InstallDrag(gripMark);
+        overview.Children.Add(gripMark);
 
         audioText = Text(15, true);
         audioText.Margin = new Thickness(0, 3, 8, 3);
@@ -151,6 +149,7 @@ internal sealed class ResidentBar : IDisposable
         audioText.Background = Brushes.Transparent;
         AutomationProperties.SetAutomationId(audioText, "ResidentAudioRoute");
         AutomationProperties.SetLiveSetting(audioText, AutomationLiveSetting.Polite);
+        Grid.SetRow(audioText, 1);
         Grid.SetColumn(audioText, 1);
         Grid.SetColumnSpan(audioText, 2);
         InstallDrag(audioText);
@@ -163,29 +162,16 @@ internal sealed class ResidentBar : IDisposable
         Grid.SetColumn(identity, 1);
         InstallDrag(identity);
         overview.Children.Add(identity);
-        stateLine = new Grid();
-        stateLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        stateLine.ColumnDefinitions.Add(new ColumnDefinition());
-        identity.Children.Add(stateLine);
-        statusDot = new Border
-        {
-            Width = 5, Height = 5, CornerRadius = new CornerRadius(3),
-            Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center,
-            RenderTransform = statusScale, RenderTransformOrigin = new Point(.5, .5)
-        };
-        stateLine.Children.Add(statusDot);
         statusText = Text(16);
         statusText.TextWrapping = TextWrapping.NoWrap;
         statusText.TextTrimming = TextTrimming.CharacterEllipsis;
-        Grid.SetColumn(statusText, 1);
         AutomationProperties.SetAutomationId(statusText, "ResidentStatus");
         AutomationProperties.SetLiveSetting(statusText, AutomationLiveSetting.Polite);
         Use(statusText, TextBlock.ForegroundProperty, "ResidentStatusInk");
-        stateLine.Children.Add(statusText);
+        identity.Children.Add(statusText);
         taskTargetText = Text(15);
         taskTargetText.TextWrapping = TextWrapping.NoWrap;
         taskTargetText.TextTrimming = TextTrimming.CharacterEllipsis;
-        taskTargetText.Margin = new Thickness(11, 0, 0, 0);
         AutomationProperties.SetAutomationId(taskTargetText, "ResidentTaskTarget");
         identity.Children.Add(taskTargetText);
         protectionNotice = Text(14);
@@ -280,7 +266,7 @@ internal sealed class ResidentBar : IDisposable
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 7, 0, 0) };
         sendButton = Button("ResidentSubmit", "发送", Send, primary: true);
         actions.Children.Add(panelButton);
-        var foldButton = Button("ResidentFold", "收起", () => SetFold(Fold.Closed));
+        foldButton = Button("ResidentFold", "收起", () => SetFold(Fold.Closed));
         actions.Children.Add(foldButton);
         actions.Children.Add(sendButton);
         expanded.Children.Add(actions);
@@ -330,7 +316,7 @@ internal sealed class ResidentBar : IDisposable
     {
         var button = new Button
         {
-            Name = id, Content = label, MinHeight = 44, MinWidth = 44, Cursor = Cursors.Hand,
+            Name = id, Content = UiText.Text(label), MinHeight = 44, MinWidth = 44, Cursor = Cursors.Hand,
             Padding = icon == null ? new Thickness(11, 0, 11, 0) : new Thickness(8, 0, 8, 0),
             Margin = new Thickness(1, 0, 1, 0), FontSize = 15, FontWeight = FontWeights.SemiBold,
             FocusVisualStyle = null,
@@ -379,7 +365,7 @@ internal sealed class ResidentBar : IDisposable
         }
         button.Content = UiText.Text(label);
         button.Tag = icon;
-        AutomationProperties.SetName(button, label);
+        AutomationProperties.SetName(button, UiText.Text(label));
         DescribeButton(button, hint);
         ColorButton(button, primary, inRail: true);
     }
@@ -474,6 +460,7 @@ internal sealed class ResidentBar : IDisposable
             RefreshProtection(false);
             if (!window.IsVisible || !IsWindowVisible(source.Handle))
                 throw new InvalidOperationException("无法显示常驻协作窗口。");
+            Present();
             if (!MayAnimate) FinishMotion();
             Place();
         }
@@ -499,6 +486,7 @@ internal sealed class ResidentBar : IDisposable
         {
             Interlocked.Increment(ref targetVersion);
             state = "";
+            activity = null;
             detailText.Clear();
             editor.Clear();
             SetFold(Fold.Closed);
@@ -508,7 +496,7 @@ internal sealed class ResidentBar : IDisposable
         Present();
     }
 
-    internal void Update(string state, string detail, bool muted, bool working, bool awaitingReview, bool interruptible = false)
+    internal void Update(string state, string detail, bool muted, bool working, bool awaitingReview, bool interruptible = false, Pulse.Stage? activity = null, bool replay = false)
     {
         var scope = Volatile.Read(ref targetVersion);
         var version = Interlocked.Increment(ref latestUpdate);
@@ -531,19 +519,19 @@ internal sealed class ResidentBar : IDisposable
 
             var oldTitle = statusText.Text;
             bool reviewStarted = !this.awaitingReview && awaitingReview;
-            bool workStarted = !this.working && working;
-            bool micChanged = muteState != muted;
+
             muteState = muted;
             this.working = working;
             canInterrupt = interruptible;
             this.awaitingReview = awaitingReview;
+            this.activity = activity;
             this.state = protectedContent ? (state ?? "").Trim() : "";
             if (awaitingReview && fold == Fold.Input) SetFold(Fold.Closed);
+            if (muted) speechProgress = VoiceProgress.Idle;
             if (muted || !protectedContent) ResetLevel();
-            Present();
-
-            if (reviewStarted || workStarted || micChanged || oldTitle != statusText.Text)
-                AnimateStatus(reviewStarted, workStarted);
+            Present(replay);
+            if (reviewStarted && MayAnimate)
+                reviewButton.BeginAnimation(UIElement.OpacityProperty, Ease(.68, 1, 155));
             if (oldTitle != statusText.Text) RaiseLiveRegion(statusText);
         });
     }
@@ -560,24 +548,65 @@ internal sealed class ResidentBar : IDisposable
             appliedAudioRoute = version;
             if (audioCaption == next && audioRemote == remote) return;
 
-            var hadRoute = HasAudioRoute;
-
             audioCaption = next;
             audioRemote = remote;
             audioPaused = next == "已静音" || next == "语音已暂停" || next == "正在恢复收音";
+            if (audioPaused) speechProgress = VoiceProgress.Idle;
             bool remoteRoute = HasAudioRoute && audioRemote && !audioPaused;
-            Use(wave, Wave.StrokeProperty, remoteRoute ? "ResidentRemoteAudio" : "ResidentWave");
             Use(audioText, TextBlock.ForegroundProperty, remoteRoute ? "ResidentRemoteAudio" : "ResidentInk");
             ResetLevel();
-            if (hadRoute != HasAudioRoute) ArrangeHeader(window.Width);
             Present();
+        });
+    }
+
+    internal void SetReducedMotion(bool reduced)
+    {
+        if (disposed || reduceMotion == reduced) return;
+        reduceMotion = reduced;
+        if (reduced) FinishMotion();
+        Present();
+    }
+
+    internal void RefreshLanguage()
+    {
+        if (disposed) return;
+        window.Language = XmlLanguage.GetLanguage(UiText.Language);
+        window.Title = UiText.Text("RCEasyControl 常驻协作");
+        protectionNotice.Text = UiText.Text("仅显示基本状态");
+        inputHint.Text = UiText.Text("写下你想做的事");
+        foreach (var (button, name, help) in new[]
+        {
+            (stopButton, "停止", taskOnly ? "停止本次任务" : "停止当前操作，保留对话"),
+            (endButton, "结束对话", "结束对话并关闭麦克风"),
+            (sendButton, "发送", "发送"),
+            (foldButton, "收起", "收起"),
+            (reviewButton, "去确认", "在主面板核对这一步"),
+            (panelButton, "回到主面板", "回到主面板")
+        })
+        {
+            button.Content = UiText.Text(name);
+            AutomationProperties.SetName(button, UiText.Text(name));
+            DescribeButton(button, help);
+        }
+        Present();
+    }
+
+    internal void SpeechProgress(VoiceProgress progress)
+    {
+        OnUi(() =>
+        {
+            if (disposed || taskOnly || speechProgress == progress || (!CapturingAudio && progress != VoiceProgress.Idle)) return;
+            string oldTitle = statusText.Text;
+            speechProgress = progress;
+            Present();
+            if (oldTitle != statusText.Text) RaiseLiveRegion(statusText);
         });
     }
 
     void PresentAudio()
     {
-        audioText.Visibility = HasAudioRoute ? Visibility.Visible : Visibility.Collapsed;
-        if (wave.SetQuiet(!CapturingAudio)) ResetLevel();
+        audioText.Visibility = ShowAudioRoute ? Visibility.Visible : Visibility.Collapsed;
+        gripMark.ToolTip = HasAudioRoute ? UiText.Text(audioCaption) : null;
         if (!HasAudioRoute)
         {
             audioText.Text = "";
@@ -593,7 +622,7 @@ internal sealed class ResidentBar : IDisposable
         string separator = UiText.Choose(", ", "，");
         var spokenRoute = caption.Replace(" → ", UiText.Choose(" to ", "发送至 ")).Replace(" · ", separator);
         AutomationProperties.SetName(audioText, capture.Length == 0 ? spokenRoute : capture + separator + spokenRoute);
-        RaiseLiveRegion(audioText);
+        if (ShowAudioRoute) RaiseLiveRegion(audioText);
     }
 
     static void RaiseLiveRegion(TextBlock text)
@@ -629,15 +658,15 @@ internal sealed class ResidentBar : IDisposable
             OnUi(() =>
             {
                 Interlocked.Exchange(ref levelPosted, 0);
-                if (!disposed && protectedContent && CapturingAudio)
-                    wave.SetLevel(Volatile.Read(ref pendingLevel) / 100.0, MayAnimate);
+                if (!disposed && protectedContent && CapturingAudio && pulse.Current == Pulse.Stage.Listening)
+                    pulse.Level(Volatile.Read(ref pendingLevel));
             });
     }
 
     void ResetLevel()
     {
         Interlocked.Exchange(ref pendingLevel, 0);
-        wave.SetLevel(0, false);
+        pulse.Level(0);
     }
 
     void OnUi(Action action)
@@ -647,40 +676,44 @@ internal sealed class ResidentBar : IDisposable
         else dispatcher.BeginInvoke(DispatcherPriority.Background, action);
     }
 
-    static FrameworkElement ActionGlyph()
-    {
-        var glyph = new Path
-        {
-            Data = Icon("M5,4 L19,11 12.5,13.5 10,20 Z"),
-            Width = 17, Height = 17, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false
-        };
-        Use(glyph, Shape.FillProperty, "ResidentWave");
-        return glyph;
-    }
-
-    void Present()
+    void Present(bool replay = false)
     {
         PresentAudio();
-        string currentStatus = awaitingReview ? "需要确认" : state.Length > 0 ? state :
+        bool showSpeech = !awaitingReview && CapturingAudio && speechProgress != VoiceProgress.Idle &&
+            (!working || speechProgress != VoiceProgress.Signal);
+        var stage = awaitingReview ? Pulse.Stage.Waiting :
+            showSpeech ? Pulse.VoiceStage(speechProgress) :
+            activity ?? (working || taskOnly ? Pulse.Stage.Thinking :
+                muteState ? Pulse.Stage.Muted : audioPaused ? Pulse.Stage.Paused : Pulse.Stage.Listening);
+        pulse.Set(stage, !MayAnimate, replay && stage == activity);
+        var accent = stage switch
+        {
+            Pulse.Stage.Waiting => "ResidentReview",
+            Pulse.Stage.Fault => "ResidentFault",
+            Pulse.Stage.Listening when audioRemote => "ResidentRemoteAudio",
+            _ => "ResidentWave"
+        };
+        if (markAccent != accent)
+        {
+            markAccent = accent;
+            Use(pulse, Pulse.AccentProperty, accent);
+        }
+        string currentStatus = awaitingReview ? "需要确认" :
+            showSpeech ? PanelUI.VoiceProgressCaption(speechProgress) :
+            state.Length > 0 ? state :
             HasAudioRoute ? (working ? "正在处理" : "等待输入") :
             taskOnly ? "正在处理" : muteState ? "已静音" : working ? "正在处理" : "正在听";
-        Use(statusDot, Border.BackgroundProperty, awaitingReview ? "ResidentReviewDot" :
-            working ? "ResidentWorkDot" : muteState ? "ResidentInk" : "ResidentListenDot");
         protectionNotice.Visibility = source != null && !protectedContent ? Visibility.Visible : Visibility.Collapsed;
-        bool showAction = !HasAudioRoute || working || awaitingReview ||
-            state.Length != 0 && state != "等待指令" && state != "等待输入" && state != "正在听" && state != "已静音";
-        stateLine.Visibility = showAction ? Visibility.Visible : Visibility.Collapsed;
-        identity.Visibility = showAction || protectionNotice.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+        identity.Visibility = Visibility.Visible;
         RefreshScope();
         var detail = protectedContent ? detailText.Text : "";
-        previewText.Text = UiText.Text(detail).Replace("\r\n", "\n").Replace('\r', '\n').Replace('\n', ' ');
+        previewText.Text = detail.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\n', ' ');
         bool hasDetail = !string.IsNullOrWhiteSpace(detail);
         // Keep the redundant idle prompts in details so speech and reply previews stay prominent.
         statusText.Text = UiText.Text(currentStatus);
-        bool idleHint = (currentStatus == "正在听" && detail == "直接说就好，无需按住按键。") ||
-            (currentStatus == "已静音" && (detail == "可以继续打字。点「恢复收音」继续说。" ||
-                detail == "点击浮窗上的「恢复收音」。"));
+        bool idleHint = !working && !awaitingReview && (detail == UiText.Text("直接说就好，无需按住按键。") ||
+            detail == UiText.Text("可以继续打字。点「恢复收音」继续说。") ||
+            detail == UiText.Text("点击浮窗上的「恢复收音」。"));
         previewRow.Visibility = hasDetail && !idleHint && fold != Fold.Detail ? Visibility.Visible : Visibility.Collapsed;
         if (muteState) ShowAction(muteButton, "恢复收音", MutedIcon, "恢复收音  ·  Ctrl+D",
             primary: !awaitingReview && fold != Fold.Input);
@@ -937,52 +970,41 @@ internal sealed class ResidentBar : IDisposable
 
     void ArrangeHeader(double width)
     {
-        bool routed = HasAudioRoute;
-        Grid.SetRow(identity, routed ? 1 : 0);
-        Grid.SetColumn(identity, routed ? 0 : 1);
-        gripWave.MinHeight = GripFace;
-        stateLine.ColumnDefinitions[0].Width = routed ? new GridLength(GripWidth) : GridLength.Auto;
-        protectionNotice.Margin = routed ? new Thickness(GripWidth, 0, 0, 0) : new Thickness(0);
-        statusText.TextWrapping = TextWrapping.Wrap;
-        statusText.TextTrimming = TextTrimming.None;
-
-        bool audioOnly = routed && identity.Visibility == Visibility.Collapsed;
         double minimum = taskOnly ? 214 : 302 + (stopButton.Visibility == Visibility.Visible ? 42 : 0);
         if (awaitingReview) minimum += 12;
         double gap = width < 246 ? 0 : 1;
-        double routeMinimum = 390;
-        if (audioOnly)
-        {
-            var caption = new FormattedText(audioText.Text, audioText.Language.GetSpecificCulture(),
-                audioText.FlowDirection, new Typeface(window.FontFamily, audioText.FontStyle, audioText.FontWeight,
-                    audioText.FontStretch), audioText.FontSize, Brushes.White, VisualTreeHelper.GetDpi(audioText).PixelsPerDip);
-            int visibleControls = 0;
-            foreach (Button button in headerControls.Children)
-                if (button.Visibility == Visibility.Visible) visibleControls++;
-            routeMinimum = 26 + GripWidth + caption.WidthIncludingTrailingWhitespace + visibleControls * (44 + 2 * gap);
-        }
-        bool shortRow = width < (routed ? routeMinimum : minimum);
-        Grid.SetColumnSpan(audioText, audioOnly && !shortRow ? 1 : 2);
+        double hitWidth = width < 246 ? 40 : 44;
+        bool shortRow = width < minimum;
+        double contentWidth = Math.Max(0, width - 18);
+        overview.MaxWidth = contentWidth;
+        double railWidth = 0;
+        foreach (Button button in headerControls.Children)
+            if (button.Visibility == Visibility.Visible)
+                railWidth += (button == reviewButton ? 94 : hitWidth) + 2 * gap;
+        identity.MaxWidth = Math.Max(0, contentWidth - GripWidth - 6 - (shortRow ? 0 : railWidth));
+        controlRail.MaxWidth = contentWidth;
+        statusText.TextWrapping = TextWrapping.Wrap;
+        statusText.MaxHeight = statusText.LineHeight * 2;
+        statusText.TextTrimming = TextTrimming.CharacterEllipsis;
         foreach (Button button in headerControls.Children)
         {
             button.Margin = new Thickness(gap, 0, gap, 0);
-            button.MinWidth = width < 246 ? 40 : 44;
+            button.MinWidth = hitWidth;
+            if (button != reviewButton) button.Width = hitWidth;
             button.MinHeight = 44;
         }
-        Grid.SetColumnSpan(identity, routed ? (shortRow ? 3 : 2) : 1);
-        int actionRow = routed && !audioOnly ? 1 : 0;
-        Grid.SetRow(controlRail, shortRow ? actionRow + 1 : actionRow);
+        Grid.SetColumnSpan(identity, shortRow ? 2 : 1);
+        Grid.SetRow(controlRail, shortRow ? 2 : 0);
         Grid.SetColumn(controlRail, shortRow ? 0 : 2);
         Grid.SetColumnSpan(controlRail, shortRow ? 3 : 1);
         controlRail.HorizontalAlignment = shortRow ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         controlRail.Margin = shortRow ? new Thickness(0, 4, 0, 0) : new Thickness(0);
-        if (!routed && shortRow) Grid.SetColumnSpan(identity, 2);
     }
 
     double PreferredWidth()
     {
-        if (HasAudioRoute || fold != Fold.Closed || previewRow.Visibility == Visibility.Visible) return 400;
-        double width = taskOnly ? 264 : (protectedContent ? 328 : 316) + (stopButton.Visibility == Visibility.Visible ? 42 : 0);
+        if (fold != Fold.Closed || previewRow.Visibility == Visibility.Visible) return 400;
+        double width = taskOnly ? 264 : (protectedContent ? 368 : 336) + (stopButton.Visibility == Visibility.Visible ? 42 : 0);
         return awaitingReview ? width + 12 : width;
     }
 
@@ -1039,24 +1061,11 @@ internal sealed class ResidentBar : IDisposable
             FillBehavior = FillBehavior.Stop
         };
 
-    void AnimateStatus(bool reviewStarted, bool workStarted)
-    {
-        if (!MayAnimate) return;
-        statusDot.BeginAnimation(UIElement.OpacityProperty, Ease(workStarted ? .36 : .58, 1, workStarted ? 185 : 130));
-        double size = reviewStarted ? 1.48 : workStarted ? 1.22 : 1;
-        statusScale.BeginAnimation(ScaleTransform.ScaleXProperty, Ease(size, 1, 165));
-        statusScale.BeginAnimation(ScaleTransform.ScaleYProperty, Ease(size, 1, 165));
-        reviewButton.BeginAnimation(UIElement.OpacityProperty, reviewStarted ? Ease(.68, 1, 155) : null);
-    }
-
     void FinishMotion()
     {
         lower.BeginAnimation(Border.OpacityProperty, null);
-        statusDot.BeginAnimation(UIElement.OpacityProperty, null);
-        statusScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-        statusScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
         reviewButton.BeginAnimation(UIElement.OpacityProperty, null);
-        wave.FinishMotion();
+        pulse.Set(pulse.Current, true);
     }
 
     void OnSystemAppearanceChanged(object sender, PropertyChangedEventArgs e)
@@ -1068,6 +1077,7 @@ internal sealed class ResidentBar : IDisposable
             if (disposed) return;
             ApplyPalette(SystemParameters.HighContrast);
             if (!MayAnimate) FinishMotion();
+            Present();
         });
     }
 
@@ -1083,7 +1093,6 @@ internal sealed class ResidentBar : IDisposable
         resources["ResidentDivider"] = highContrast ? text : FloatingGlass.Solid(0x56635A);
         resources["ResidentWave"] = highContrast ? text : FloatingGlass.Solid(0xA2DFC3);
         resources["ResidentRemoteAudio"] = highContrast ? text : FloatingGlass.Solid(0xCBEEE0);
-        resources["ResidentGlow"] = highContrast ? Brushes.Transparent : FloatingGlass.LensGlow;
         resources["ResidentControl"] = highContrast ? background : FloatingGlass.Rail;
         resources["ResidentPaper"] = Brushes.Transparent;
         resources["ResidentPaperRim"] = highContrast ? text : FloatingGlass.Divider;
@@ -1096,9 +1105,8 @@ internal sealed class ResidentBar : IDisposable
         resources["ResidentSignal"] = highContrast ? SystemColors.HighlightBrush : FloatingGlass.Action;
         resources["ResidentOnSignal"] = highContrast ? SystemColors.HighlightTextBrush : FloatingGlass.OnAction;
         resources["ResidentFocus"] = highContrast ? text : FloatingGlass.Solid(0xBEF0D6);
-        resources["ResidentReviewDot"] = highContrast ? text : FloatingGlass.Solid(0xFFDBA3);
-        resources["ResidentWorkDot"] = highContrast ? text : FloatingGlass.Solid(0xB3D2DF);
-        resources["ResidentListenDot"] = highContrast ? text : FloatingGlass.Solid(0xA2DFC3);
+        resources["ResidentReview"] = highContrast ? text : FloatingGlass.Solid(0xFFDBA3);
+        resources["ResidentFault"] = highContrast ? text : FloatingGlass.Solid(0xFFB9B0);
         if (highContrast) FinishMotion();
     }
 
@@ -1133,66 +1141,6 @@ internal sealed class ResidentBar : IDisposable
         if (disposed) return;
         programClose = true;
         window.Close();
-    }
-
-    sealed class Wave : FrameworkElement
-    {
-        internal static readonly DependencyProperty StrokeProperty = DependencyProperty.Register(
-            "Stroke", typeof(Brush), typeof(Wave), new FrameworkPropertyMetadata(Brushes.White, FrameworkPropertyMetadataOptions.AffectsRender));
-        internal static readonly DependencyProperty GlowProperty = DependencyProperty.Register(
-            "Glow", typeof(Brush), typeof(Wave), new FrameworkPropertyMetadata(Brushes.Transparent, FrameworkPropertyMetadataOptions.AffectsRender));
-        static readonly DependencyProperty AmplitudeProperty = DependencyProperty.Register(
-            "Amplitude", typeof(double), typeof(Wave), new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.AffectsRender));
-        double level;
-        bool quiet;
-
-        internal bool SetQuiet(bool value)
-        {
-            if (quiet == value) return false;
-            quiet = value;
-            InvalidateVisual();
-            return true;
-        }
-
-        internal void SetLevel(double value, bool animate)
-        {
-            if (animate && Math.Abs(value - level) < .015) return;
-            var from = (double)GetValue(AmplitudeProperty);
-            level = value;
-            SetValue(AmplitudeProperty, value);
-            if (animate && Math.Abs(from - value) > .015)
-                BeginAnimation(AmplitudeProperty, Ease(from, value, 94), HandoffBehavior.SnapshotAndReplace);
-            else FinishMotion();
-        }
-
-        internal void FinishMotion() => BeginAnimation(AmplitudeProperty, null);
-
-        protected override void OnRender(DrawingContext drawing)
-        {
-            var level = (double)GetValue(AmplitudeProperty);
-            var stroke = (Brush)GetValue(StrokeProperty);
-            var center = new Point(RenderSize.Width / 2, RenderSize.Height / 2);
-            if (quiet)
-            {
-                var outline = new Pen(stroke, 1.7) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-                drawing.PushTransform(new TranslateTransform(center.X - 12, center.Y - 12));
-                drawing.DrawGeometry(null, outline, MutedIcon);
-                drawing.Pop();
-                return;
-            }
-            if (level > .02)
-            {
-                drawing.PushOpacity(level * .72);
-                drawing.DrawEllipse((Brush)GetValue(GlowProperty), null, center, 17, 13);
-                drawing.Pop();
-            }
-            for (int i = -2; i <= 2; i++)
-            {
-                double half = 1.25 + level * (1 - Math.Abs(i) * .23) * (i % 2 == 0 ? 9 : 7);
-                var bar = new Rect(center.X + 4.4 * i - 1.15, center.Y - half, 2.3, 2 * half);
-                drawing.DrawRoundedRectangle(stroke, null, bar, 1.15, 1.15);
-            }
-        }
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -1255,8 +1203,6 @@ internal static class FloatingGlass
     internal static readonly Brush Rim = Solid(0x717E75);
     internal static readonly Brush Field = Solid(0x191D1B);
     internal static readonly Brush Divider = Alpha(0x556C8275);
-    internal static readonly Brush LensGlow = Frozen(new RadialGradientBrush(
-        Color.FromArgb(60, 75, 210, 184), Color.FromArgb(0, 75, 210, 184)));
     internal static SolidColorBrush Solid(int rgb) => Frozen(new SolidColorBrush(
         Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb)));
 

@@ -37,7 +37,8 @@ internal static class SpeechBarStateChecks
             NarrowAndTyping();
             PrivacyAndHighContrast();
             DispatcherOrderingAndMeter();
-            Console.WriteLine("SpeechBarStateChecks: 5/5 groups passed.");
+            StatusShapes();
+            Console.WriteLine("SpeechBarStateChecks: 6/6 groups passed.");
             return 0;
         }
         catch (Exception error)
@@ -81,8 +82,20 @@ internal static class SpeechBarStateChecks
             f.Bar.Update("等待指令", "", false, false, false);
             f.Bar.Level(37);
             f.Layout(400);
-            Must(f.Route.Text == "收音中 · 本机转写", "local capture label");
+            Must(!Shown(f.Route) && Shown(f.Status) && f.Status.Text == "等待指令", "one idle status with the route tucked away");
             f.Save("01-local.png");
+            UiText.Select(UiText.English);
+            f.Bar.SpeechProgress(VoiceProgress.Signal);
+            f.Bar.Level(4);
+            f.Layout(368);
+            Must(f.Status.Text == "Mic signal" && f.Amplitude == .2, "weak microphone input is visible and localized");
+            f.Save("06-weak-input-en.png");
+            f.Bar.SpeechProgress(VoiceProgress.Transcribing);
+            f.Layout(368);
+            Must(f.Status.Text == "Transcribing" && !f.MeterAnimating, "transcription reads with motion reduced");
+            f.Save("07-transcribing-en.png");
+            UiText.Select(UiText.Chinese);
+            f.Bar.SpeechProgress(VoiceProgress.Idle);
 
             f.Bar.Update("已点击，正在核对结果", "正在读取应用返回的结果。", false, true, false);
             f.Bar.AudioRoute("音频 → Gemini", true);
@@ -108,10 +121,10 @@ internal static class SpeechBarStateChecks
             Must(f.Interrupts == 1 && f.Mutes == 1 && f.Ends == 0, "mute, interrupt and end are independent");
 
             f.Bar.Update("准备点击", "", true, true, false);
-            Must(f.ActionAndRoute("准备点击", "未收音 · 音频 → OpenAI"), "muted capture with a known route");
+            Must(!Shown(f.Route) && f.Status.Text == "准备点击", "muted capture leaves the task status");
             f.Bar.AudioRoute("已静音", false);
             f.Layout(400);
-            Must(f.ActionAndRoute("准备点击", "已静音") && Equals(f.Button("ResidentMute").Content, "恢复收音"),
+            Must(!Shown(f.Route) && f.Status.Text == "准备点击" && Equals(f.Button("ResidentMute").Content, "恢复收音"),
                 "muted label and resume control");
             f.Save("03-muted-working.png");
             Click(f.Button("ResidentEnd"));
@@ -124,7 +137,7 @@ internal static class SpeechBarStateChecks
     {
         using (var f = new Fixture())
         {
-            f.Bar.AudioRoute("连接中 · 本机转写", false);
+            f.Bar.AudioRoute("音频 → OpenAI Realtime (test provider)", true);
             f.Bar.Update("正在核对目标位置与窗口状态", "", false, true, false);
             f.Bar.ToggleInput();
             var editor = f.Find<TextBox>("ResidentEditor");
@@ -139,7 +152,7 @@ internal static class SpeechBarStateChecks
 
             f.Bar.AudioRoute("语音已暂停", false);
             f.Layout(220, 2);
-            Must(f.ActionAndRoute("正在核对目标位置与窗口状态", "语音已暂停") && editor.Text == "请核对练习窗口。",
+            Must(!Shown(f.Route) && f.Status.Text == "正在核对目标位置与窗口状态" && editor.Text == "请核对练习窗口。",
                 "pausing leaves task and draft intact");
             Click(f.Button("ResidentSubmit"));
             Must(f.Submitted == "请核对练习窗口。" && !Shown(f.Find<FrameworkElement>("ResidentEditor")),
@@ -162,18 +175,18 @@ internal static class SpeechBarStateChecks
         using (var f = new Fixture(show: true))
         {
             f.Bar.AudioRoute("音频 → OpenAI", true);
-            f.Bar.Update("合成的私密动作", "合成的私密回复", false, true, false);
+            f.Bar.Update("合成的私密动作", "合成的私密回复", false, false, false);
             var handle = new WindowInteropHelper(f.Window).Handle;
             Must(GetWindowDisplayAffinity(handle, out uint affinity), "read exclusion on the owned fixture window");
             Console.WriteLine("PrivateRun bar affinity before forced fallback: 0x{0:X}", affinity);
             if (affinity == 0x11)
             {
                 f.Bar.Level(62);
-                Must(f.Amplitude == .62 && !f.MeterAnimating, "visible bar with reduce motion has a static sample");
+                Must(Math.Abs(f.Amplitude - Math.Sqrt(.62)) < .0001 && !f.MeterAnimating, "visible bar with reduce motion has a static sample");
             }
             Must(SetWindowDisplayAffinity(handle, 0), "clear exclusion on the owned fixture window");
             f.Bar.Update("合成的私密动作", "合成的私密回复", true, true, false);
-            Must(f.ActionAndRoute("正在处理", "未收音 · 音频 → OpenAI") &&
+            Must(!Shown(f.Route) && f.Status.Text == "正在处理" &&
                 f.Find<TextBlock>("ResidentPreview").Text.Length == 0 &&
                 f.Find<TextBlock>("ResidentTarget").Text == "仅显示基本状态" &&
                 !Shown(f.Button("ResidentDetails")) && f.Amplitude == 0, "privacy fallback keeps only action class and route");
@@ -187,6 +200,7 @@ internal static class SpeechBarStateChecks
             typeof(ResidentBar).GetMethod("ApplyPalette", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(f.Bar, new object[] { true });
             f.Layout(400);
+            Must(Equals(f.Mark.GetValue(Pulse.AccentProperty), SystemColors.WindowTextBrush), "high contrast uses the system color for the mark");
             var foreground = (SolidColorBrush)f.Route.Foreground;
             Must(foreground.Color == SystemColors.WindowTextColor && f.Route.Text.Contains("OpenAI"),
                 "high contrast uses system text color and keeps the provider label");
@@ -211,8 +225,22 @@ internal static class SpeechBarStateChecks
             {
                 f.Bar.Level(84);
                 Must(f.MeterAnimating, "a sample starts the level animation when motion is allowed");
+                f.Bar.SpeechProgress(VoiceProgress.Transcribing);
+                Must(f.MeterAnimating && f.Status.Text == "正在转写" && f.Mark.Current == Pulse.Stage.Composing,
+                    "transcription has its own animated shape");
+                f.Bar.SpeechProgress(VoiceProgress.Interpreting);
+                Must(f.MeterAnimating && f.Mark.Current == Pulse.Stage.Thinking, "interpretation supersedes transcription");
+                f.Bar.SpeechProgress(VoiceProgress.Receiving);
+                Must(!f.MeterAnimating && f.Mark.Current == Pulse.Stage.Listening && f.Amplitude == 0,
+                    "fresh speech cancels the old animation and starts with a cleared sample");
+                f.Bar.Level(83);
+                Must(f.MeterAnimating, "the new utterance meters its own samples");
                 f.Bar.AudioRoute("语音已暂停", false);
                 Must(!f.MeterAnimating && f.Amplitude == 0, "pausing stops the in-flight level animation immediately");
+                f.Bar.AudioRoute("本机转写", false);
+                f.Bar.SpeechProgress(VoiceProgress.Interpreting);
+                f.Window.Hide();
+                Must(!f.MeterAnimating, "hiding the window releases the animation clocks");
                 Console.WriteLine("PASS native waveform animation and cancellation");
             }
             else Console.WriteLine("Native animated meter unavailable with this desktop's affinity or motion settings.");
@@ -221,14 +249,14 @@ internal static class SpeechBarStateChecks
         {
             f.Bar.AudioRoute("本机转写", false);
             f.Bar.Level(81);
-            Must(f.Amplitude == .81 && !f.MeterAnimating, "static metered level with motion disabled");
+            Must(Math.Abs(f.Amplitude - .9) < .0001 && !f.MeterAnimating, "static metered level with motion disabled");
             f.Bar.AudioRoute("语音已暂停", false);
             f.Bar.Level(92);
             Must(f.Amplitude == 0, "paused meter rejects late samples");
             f.Bar.AudioRoute("本机转写", false);
             Must(f.Amplitude == 0, "resuming starts with a cleared meter");
             f.Bar.Level(27);
-            Must(f.Amplitude == .27, "resumed meter accepts fresh samples");
+            Must(Math.Abs(f.Amplitude - Math.Sqrt(.27)) < .0001, "resumed meter accepts fresh samples");
             f.Bar.Update("正在核对", "", true, true, false);
             f.Bar.Level(63);
             Must(f.Amplitude == 0, "muted meter rejects late samples");
@@ -238,6 +266,60 @@ internal static class SpeechBarStateChecks
             Must(f.Route.Text.Length == 0, "closed bar rejects a queued route");
         }
         Console.WriteLine("PASS dispatcher ordering and static, paused and muted meter");
+    }
+
+    static void StatusShapes()
+    {
+        UiText.Select(UiText.English);
+        try
+        {
+            using var f = new Fixture();
+            var states = new[]
+            {
+                (Pulse.Stage.Connecting, "准备收音"),
+                (Pulse.Stage.Listening, "正在接收语音"),
+                (Pulse.Stage.Composing, "正在转写"),
+                (Pulse.Stage.Thinking, "正在理解"),
+                (Pulse.Stage.Reading, "正在查看"),
+                (Pulse.Stage.Acting, "准备点击"),
+                (Pulse.Stage.Sent, "操作已发出"),
+                (Pulse.Stage.Checking, "已读回窗口"),
+                (Pulse.Stage.Waiting, "需要确认"),
+                (Pulse.Stage.Reply, "模型回复"),
+                (Pulse.Stage.Success, "已完成"),
+                (Pulse.Stage.Fault, "这句没处理"),
+                (Pulse.Stage.Paused, "已暂停"),
+                (Pulse.Stage.Muted, "已静音")
+            };
+            var icons = new HashSet<string>();
+            Point? stopSpot = null;
+            foreach (var (stage, label) in states)
+            {
+                bool review = stage == Pulse.Stage.Waiting;
+                f.Bar.Update(label, "", stage == Pulse.Stage.Muted, true, review, activity: stage);
+                if (stage == Pulse.Stage.Listening) f.Bar.Level(52);
+                f.Layout(400);
+                Must(f.Mark.Current == stage && !f.MeterAnimating, "static shape for " + stage);
+                Must(icons.Add(f.MarkPixels()), "duplicate resting shape for " + stage);
+                Must(!f.Status.Text.Any(c => c >= '\u4e00' && c <= '\u9fff'), "untranslated stage " + f.Status.Text);
+                if (!review && stage != Pulse.Stage.Muted)
+                {
+                    var spot = f.Bounds(f.Button("ResidentStop")).TopLeft;
+                    stopSpot ??= spot;
+                    Must(spot == stopSpot.Value, "moving status displaced Stop for " + stage);
+                }
+                f.Save("stage-" + ((int)stage).ToString("00") + "-" + stage + ".png");
+            }
+            f.Bar.Update("准备点击", "", false, true, false, activity: Pulse.Stage.Acting);
+            f.Bar.SpeechProgress(VoiceProgress.Signal);
+            Must(f.Mark.Current == Pulse.Stage.Acting, "background signal does not take over the task mark");
+            f.Bar.SpeechProgress(VoiceProgress.Receiving);
+            Must(f.Mark.Current == Pulse.Stage.Listening, "voice onset takes over the task mark");
+            f.Bar.Update("需要确认", "", false, true, true);
+            Must(f.Mark.Current == Pulse.Stage.Waiting, "review takes priority over voice activity");
+        }
+        finally { UiText.Select(UiText.Chinese); }
+        Console.WriteLine("PASS distinct stage shapes, language, priority and stable stop control");
     }
 
     static void Drain() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
@@ -278,17 +360,15 @@ internal static class SpeechBarStateChecks
         internal string Submitted;
         internal TextBlock Route => Find<TextBlock>("ResidentAudioRoute");
         internal TextBlock Status => Find<TextBlock>("ResidentStatus");
-        readonly UIElement wave;
-        readonly DependencyProperty amplitudeProperty;
-        internal double Amplitude => (double)wave.GetValue(amplitudeProperty);
-        internal bool MeterAnimating => wave.HasAnimatedProperties;
+        internal readonly Pulse Mark;
+        internal double Amplitude => Mark.LevelValue;
+        internal bool MeterAnimating => Mark.HasAnimatedProperties;
 
         internal Fixture(bool taskOnly = false, bool show = false, bool reduceMotion = true)
         {
             Bar = new ResidentBar(owner, () => Mutes++, () => Ends++, () => Reveals++,
                 text => { Submitted = text; return true; }, taskOnly, interrupt: () => Interrupts++);
-            wave = (UIElement)typeof(ResidentBar).GetField("wave", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(Bar);
-            amplitudeProperty = (DependencyProperty)wave.GetType().GetField("AmplitudeProperty", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            Mark = (Pulse)typeof(ResidentBar).GetField("pulse", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(Bar);
             Window = Application.Current.Windows.OfType<Window>().Single(w => AutomationProperties.GetAutomationId(w) == "ResidentBar");
             if (show)
             {
@@ -325,7 +405,8 @@ internal static class SpeechBarStateChecks
         internal void CheckControls(params string[] ids)
         {
             var bounds = new Rect(Shell.RenderSize);
-            var areas = new List<Rect> { Bounds(Route), Bounds(Status) };
+            var areas = new List<Rect> { Bounds(Status) };
+            if (Shown(Route)) areas.Add(Bounds(Route));
             foreach (var id in ids)
             {
                 var button = Button(id);
@@ -336,6 +417,15 @@ internal static class SpeechBarStateChecks
                     Rect.Intersect(other, area).Height > .5), "overlapping control " + id + " " + area);
                 areas.Add(area);
             }
+        }
+
+        internal string MarkPixels()
+        {
+            var bitmap = new RenderTargetBitmap(30, 30, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(Mark);
+            var pixels = new byte[30 * 30 * 4];
+            bitmap.CopyPixels(pixels, 30 * 4, 0);
+            return Convert.ToBase64String(pixels);
         }
 
         internal void Save(string name, double scale = 1)

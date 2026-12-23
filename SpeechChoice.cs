@@ -83,12 +83,12 @@ sealed class SpeechChoice : Border
         Clear();
         valid = current;
         choose = adopt;
-        heard.Text = "听写原话  " + original;
+        heard.Text = UiText.Format("听写原话  {0}", original);
         detail.Text = explanation;
-        apply.Content = adopted ? "还原原话" : "填入草稿";
+        apply.Content = adopted ? UiText.Text("还原原话") : UiText.Text("填入草稿");
         apply.Visibility = adopt == null ? Visibility.Collapsed : Visibility.Visible;
         apply.IsEnabled = adopt != null;
-        keep.Content = adopted ? "关闭" : "保留原话";
+        keep.Content = adopted ? UiText.Text("关闭") : UiText.Text("保留原话");
         Visibility = Visibility.Visible;
         expiry.Start();
         changed?.Invoke();

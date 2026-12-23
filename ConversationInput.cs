@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Threading;
 
 sealed partial class PanelUI
@@ -40,16 +41,51 @@ sealed partial class PanelUI
         var button = B("HandsFree");
         var route = SpeechRoute.Select(prefs.Options(), prefs.LocalSpeechOnly);
         bool running = room != null;
-        string label = running || route == null ? "" : UiText.Choose("Audio → ", "音频 → ") + route.Provider;
-        if (!Equals(button.Tag as string, label)) button.Tag = label;
+        if (!running) ShowConversationProgress(VoiceProgress.Idle);
         string help = running ? UiText.Text("结束对话和收音") : route == null ?
             UiText.Text("说话。在本机转写，文字由所选模型理解。按住 F8 只说一句。") :
             UiText.Format("说话。音频会发送至 {0}，可能计费。连接失败时在本机转写。可在语音设置中选择仅本机转写。", route.Label);
-        button.ToolTip = help;
-        Get<System.Windows.Controls.Grid>("PulseSpot").ToolTip = help;
-        AutomationProperties.SetName(button, running ? UiText.Text("结束对话") :
-            UiText.Text("说话") + (route == null ? ", " + UiText.Text("本机转写") : ", " + label));
+        button.ToolTip = running ? UiText.Text("结束对话和收音") : UiText.Text(AudioCaption(route));
+        AutomationProperties.SetName(button, UiText.Text(running ? "结束对话" : "说话"));
         AutomationProperties.SetHelpText(button, help);
+    }
+
+    void ShowConversationProgress(VoiceProgress progress)
+    {
+        if (!ConsumerMode) return;
+        UpdateConversationFeedback(progress);
+        var label = T("ConversationProgress");
+        var text = UiText.Text(VoiceProgressCaption(progress));
+        if (label.Text == text) return;
+        label.Text = text;
+        if (AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            UIElementAutomationPeer.CreatePeerForElement(label)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+
+    void UpdateConversationFeedback(VoiceProgress progress)
+    {
+        // Review remains the foreground status, even if audio is still arriving.
+        bool show = !InSheet && progress != VoiceProgress.Idle;
+        Visible("ConversationFeedback", show);
+        conversationPulse?.Set(show ? Pulse.VoiceStage(progress) : Pulse.Stage.Idle, !MayAnimatePulse);
+    }
+
+    internal static string VoiceProgressCaption(VoiceProgress progress) => progress switch
+    {
+        VoiceProgress.Signal => "有麦克风信号",
+        VoiceProgress.Receiving => "正在接收语音",
+        VoiceProgress.Transcribing => "正在转写",
+        VoiceProgress.Interpreting => "正在理解语音",
+        _ => ""
+    };
+
+    void SetRoomVoiceProgress(VoiceRoom r, VoiceProgress progress)
+    {
+        if (room != r || r.Progress == progress) return;
+        r.Progress = progress;
+        r.Bar?.SpeechProgress(progress);
+        ShowConversationProgress(progress);
+        ShowActivity();
     }
 
     SpeechIntake MakeIntake(VoiceRoom r, int generation)
@@ -58,6 +94,7 @@ sealed partial class PanelUI
         r.AudioProvider = route;
         r.AudioEpoch = 0;
         r.DisplayedAudio = null;
+        r.HeardOnset = false;
         int correctionPreview = 0;
         bool Current() => room == r && generation == Volatile.Read(ref r.Generation) &&
             !r.Locked && r.Online && !r.Muted && !Muted;
@@ -78,6 +115,8 @@ sealed partial class PanelUI
             Queue(() =>
             {
                 if (!Same(id) || r.AtLimit || InSheet) return;
+                r.HeardOnset = true;
+                SetRoomVoiceProgress(r, VoiceProgress.Receiving);
                 ++r.Turn;
                 r.Deciding?.Cancel();
                 r.Deciding = null;
@@ -128,7 +167,7 @@ sealed partial class PanelUI
                     r.Bar?.Retarget(r.Target == null ? "当前应用" : IndicatorTarget(r.Target));
                 }
                 // Never attach a label, field value or speculative control to a model request.
-                RoomMessage(r, working || MoreWork || change ? "已暂停下一步" : "正在听", words);
+                RoomMessage(r, working || MoreWork || change ? "已暂停下一步" : "正在听", words, content: true);
                 if (!change && r.Automatic) _ = PrepareSpeechTarget(r, id, words);
             });
         }
@@ -136,6 +175,8 @@ sealed partial class PanelUI
         {
             if (!Same(phrase.Id)) return;
             r.EndSpeech(phrase.Id);
+            r.SignalUntil = 0;
+            SetRoomVoiceProgress(r, VoiceProgress.Idle);
             r.Hypothesis = "";
             r.EarlyCandidates = null;
             var stop = Emergency(phrase.Local);

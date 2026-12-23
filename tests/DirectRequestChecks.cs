@@ -833,16 +833,17 @@ internal static class DirectRequestChecks
 
     static async Task Clarification(Rig rig)
     {
-        const string start = "我想看一下那个", detail = "是当前应用的提示";
-        await rig.Route(start, "ask", "想看什么？");
-        await Until(() => !rig.Working && rig.Answer == "想看什么？", "未显示澄清问题");
+        const string start = "我想看一下那个", detail = "是当前应用的提示", question = "想看什么？";
+        await rig.Route(start, "ask", question);
+        await Until(() => !rig.Working && rig.Answer == question, "未显示澄清问题");
         Must(!rig.InSheet && rig.SheetOpenings == 0 && rig.Target == null && rig.Panel.DirectCheckFrame == null,
             "澄清前已经绑定或读取窗口");
         rig.Submit(detail);
         var reply = await rig.ModelServer.Next();
-        reply.CheckRoute(detail, start);
+        const string assistantQuestion = "Assistant asked: " + question;
+        reply.CheckRoute(detail, start, assistantQuestion: assistantQuestion);
         reply.Reply(new { op = "follow", text = "" });
-        var plan = await rig.Plan(rig.A, detail, contextual: true, history: start);
+        var plan = await rig.Plan(rig.A, detail, contextual: true, history: start + "\n" + assistantQuestion);
         await rig.FinishRead(plan, rig.A);
         await rig.Route("两加三是多少？", "answer", "五");
         await Until(() => !rig.Working && rig.Answer == "五", "澄清完成后的新答复未显示");
@@ -1409,14 +1410,15 @@ internal static class DirectRequestChecks
 
         internal string Original => content is string s ? (string)Json.Codec().Deserialize<Map>(s)["request"] :
             (string)Json.Codec().Deserialize<Map>((string)((IList)content).Cast<Map>().Single()["text"])["task"];
-        internal void CheckRoute(string words, string prior = null, bool speech = false, bool operating = false)
+        internal void CheckRoute(string words, string prior = null, bool speech = false, bool operating = false,
+            string assistantQuestion = null)
         {
             Must(content is string && body.Count == 3, "文字路由提交了额外字段或多媒体");
             var payload = Json.Codec().Deserialize<Map>((string)content);
+            var expected = new[] { prior, assistantQuestion }.Where(value => value != null);
             Must(payload.Count == 3 && Equals(payload[speech ? "speech" : "request"], words) && Equals(payload["operating"], operating) &&
-                ((IList)payload["prior_requests"]).Count == (prior == null ? 0 : 1) &&
-                (prior == null || Equals(((IList)payload["prior_requests"])[0], prior)), "文字路由的原话或历史不匹配");
-            // The payload has exactly the user inputs above. Local metadata must also stay out of the system message.
+                ((IList)payload["prior_requests"]).Cast<string>().SequenceEqual(expected), "文字路由的原话或历史不匹配");
+            // Local app metadata must also stay out of the system message.
             Must(!Titles.Concat(Marks).Any(policy.Contains) &&
                 !policy.Contains(EditorApp) && !policy.Contains(ReaderApp),
                 "文字路由泄漏了应用列表、窗口标题或控件文字");

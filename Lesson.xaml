@@ -89,7 +89,7 @@
 
         <Style x:Key="Stop" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Style.Triggers>
-                <Trigger Property="Content" Value="停止共享">
+                <Trigger Property="Tag" Value="Sharing">
                     <Setter Property="Foreground" Value="{DynamicResource LessonDanger}"/>
                 </Trigger>
             </Style.Triggers>

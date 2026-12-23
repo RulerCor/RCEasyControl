@@ -283,11 +283,11 @@ sealed partial class PanelUI
             if (generic)
             {
                 command.Text = profile.Command;
-                arguments.Text = "参数  " + string.Join(" ", profile.Arguments);
+                arguments.Text = UiText.Format("参数  {0}", string.Join(" ", profile.Arguments));
             }
             snippet.Text = profile.Snippet;
             AutomationPropertiesShim(snippet, generic ? "PowerShell 启动命令" : "MCP 配置片段");
-            copySnippet.Content = generic ? "复制启动命令" : "复制配置";
+            copySnippet.Content = generic ? UiText.Text("复制启动命令") : UiText.Text("复制配置");
             copySnippet.IsEnabled = true;
             copyCommand.IsEnabled = generic;
             details.Visibility = Visibility.Visible;

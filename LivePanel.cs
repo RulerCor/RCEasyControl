@@ -294,9 +294,9 @@ sealed partial class PanelUI
         string finished = "实时会话已结束。";
         bool failed = false;
         Busy(true);
-        B("Stop").Content = "停止实时协作";
+        B("Stop").Content = UiText.Text("停止实时协作");
         reply.Clear();
-        talkUsage.Text = "等待服务响应";
+        talkUsage.Text = UiText.Text("等待服务响应");
         Status("正在连接 " + new Uri(options.Endpoint).Host);
         timer.Start();
         try
@@ -366,12 +366,13 @@ sealed partial class PanelUI
                     lastStatus = hint;
                     Status(hint, v.Status == LiveSession.State.Failed);
                 }
-                var audio = v.MicActive ? "   录音 " + v.MicLevelPercent + "%" : "";
+                var audio = v.MicActive ? "    " + UiText.Format("录音 {0}%", v.MicLevelPercent) : "";
                 var alert = v.ChargedTokens >= options.SessionTokenBudget ? "已达到用量阈值    " :
                     2 * v.ChargedTokens >= options.SessionTokenBudget ? "已过半    " : "";
-                talkUsage.Text = alert + "余 " + v.Remaining.ToString(@"mm\:ss") + "    " + v.Requests + " 轮    " +
-                    v.ChargedTokens + " / " + options.SessionTokenBudget + " token" + audio + (pictures ? "    附画面" : "") +
-                    (v.MicSharesPicture ? "    语音带图" : "") + (liveFollowAllowed ? "\n" + FollowLabel(v.PictureFollow) : "");
+                talkUsage.Text = UiText.Text(alert) + UiText.Format("余 {0}    {1} 轮    {2} / {3} token",
+                    v.Remaining.ToString(@"mm\:ss"), v.Requests, v.ChargedTokens, options.SessionTokenBudget) +
+                    audio + (pictures ? "    " + UiText.Text("附画面") : "") +
+                    (v.MicSharesPicture ? "    " + UiText.Text("语音带图") : "") + (liveFollowAllowed ? "\n" + FollowLabel(v.PictureFollow) : "");
                 RefreshCompanion();
             };
             await channel.Completion;
@@ -487,7 +488,7 @@ sealed partial class PanelUI
                             approve();
                     }
                     submit = Approve;
-                    B("Decline").Content = "拒绝本次操作";
+                    B("Decline").Content = UiText.Text("拒绝本次操作");
                 }
                 return confirmation;
             }, DispatcherPriority.Normal, token).Task.Unwrap(), ct);

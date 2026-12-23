@@ -391,7 +391,7 @@ sealed partial class PanelUI
             if (button == null) return;
             button.Content = UiText.Text(removeLabel);
             button.ToolTip = UiText.Text("移除保存项");
-            AutomationProperties.SetName(button, "移除 " + AutomationProperties.GetHelpText(button));
+            AutomationProperties.SetName(button, UiText.Format("移除 {0}", AutomationProperties.GetHelpText(button)));
         }
         void RemoveSaved(SavedModel entry, Button button)
         {
@@ -405,7 +405,7 @@ sealed partial class PanelUI
                 pendingRemoval = button;
                 button.Content = UiText.Text("确认移除");
                 button.ToolTip = UiText.Text("移除这个模型在本机的保存项及密钥");
-                AutomationProperties.SetName(button, "确认移除 " + SavedCaption(entry));
+                AutomationProperties.SetName(button, UiText.Format("确认移除 {0}", SavedCaption(entry)));
                 return;
             }
             try

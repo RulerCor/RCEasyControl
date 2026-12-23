@@ -124,13 +124,13 @@ sealed partial class PanelUI
     {
         beforeArrange = null;
         beforeArrangeSpeech = null;
-        B("Arrange").Content = "整理口语";
+        B("Arrange").Content = UiText.Text("整理口语");
     }
     void CanRevert(string original, string unresolvedSpeech = null)
     {
         beforeArrange = original;
         beforeArrangeSpeech = unresolvedSpeech;
-        B("Arrange").Content = "还原原话";
+        B("Arrange").Content = UiText.Text("还原原话");
     }
     void ArrangeDraft()
     {
@@ -235,7 +235,7 @@ sealed partial class PanelUI
             if (voiceCancel != null) voiceLostFocus = true;
             if (heldKey == F8Key) FinishVoice();
         };
-        B("Mic").ToolTip = "单击说一句，或按住 F8 连续说话。松开转写，Esc 取消。在设置中可安装中英增强语音。";
+        B("Mic").ToolTip = UiText.Text("单击说一句，或按住 F8 连续说话。松开转写，Esc 取消。在设置中可安装中英增强语音。");
     }
     void FinishVoice()
     {
@@ -244,10 +244,10 @@ sealed partial class PanelUI
         voiceFinishing = true;
         heldKey = 0;
         heldPoll?.Stop();
-        if (ConsumerMode) { T("MicLabel").Text = "转写中"; SetMoment(Pulse.Stage.Composing); }
-        else B("Mic").Content = "转写中";
+        if (ConsumerMode) { T("MicLabel").Text = UiText.Text("转写中"); SetMoment(Pulse.Stage.Composing); }
+        else B("Mic").Content = UiText.Text("转写中");
         B("Mic").IsEnabled = false;
-        T("VoiceTitle").Text = "正在整理语音";
+        T("VoiceTitle").Text = UiText.Text("正在整理语音");
         voiceBar?.Finish();
         voice.Finish();
     }
@@ -299,8 +299,8 @@ sealed partial class PanelUI
         heldKey = holdKey;
         voiceFinishing = false;
         recording = this;
-        if (ConsumerMode) { HideResult(); T("MicLabel").Text = "结束"; SetMoment(Pulse.Stage.Listening); }
-        else B("Mic").Content = "结束听写";
+        if (ConsumerMode) { HideResult(); T("MicLabel").Text = UiText.Text("结束"); SetMoment(Pulse.Stage.Listening); }
+        else B("Mic").Content = UiText.Text("结束听写");
         B("Run").IsEnabled = B("Read").IsEnabled = false;
         Get<StackPanel>("VoicePreview").Visibility = Visibility.Visible;
         Visible("SpeechSurface", true);
@@ -350,9 +350,9 @@ sealed partial class PanelUI
         bool canPrepare = scope != null && CanPrepareSpeech(holdKey), prepare = false;
         string searchKind = null, searchTerm = null;
         if (canPrepare)
-            T("VoiceTitle").Text = "正在听写，松开后核对原话";
+            T("VoiceTitle").Text = UiText.Text("正在听写，松开后核对原话");
         if (holdKey == 0)
-            T("VoiceTitle").Text = "说完停顿，或再点一次结束听写";
+            T("VoiceTitle").Text = UiText.Text("说完停顿，或再点一次结束听写");
         voiceBar?.Close();
         voiceBar = null;
         try
@@ -376,7 +376,7 @@ sealed partial class PanelUI
                     if (local != voice || c.IsCancellationRequested || ver != Volatile.Read(ref previewVer))
                         return;
                     lead?.Feed(preview, () => ver == Volatile.Read(ref previewVer));
-                    T("VoiceWords").Text = preview.Length > 0 ? preview : "正在听取声音…";
+                    T("VoiceWords").Text = preview.Length > 0 ? preview : UiText.Text("正在听取声音…");
                     T("VoiceWords").Opacity = 1;
                     Visible("VoiceIntent", false);
                     Get<ScrollViewer>("VoiceScroll").ScrollToEnd();
@@ -534,7 +534,7 @@ sealed partial class PanelUI
             input.Focus();
         Status(parsed ? "语音已整理成 " + script.Split('\n').Length + " 条指令。请核对后执行。" :
             local ? "已填入原话。请核对指令格式，也可切换到模型任务。" : "已转写到模型任务，尚未发送。");
-        T("State").ToolTip = "听写原文  " + words;
+        T("State").ToolTip = UiText.Format("听写原文  {0}", words);
         return start + (result.StartsWith(Environment.NewLine, StringComparison.Ordinal) ? Environment.NewLine.Length : 0);
     }
     void CancelVoice()

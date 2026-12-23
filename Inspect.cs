@@ -65,10 +65,10 @@ sealed partial class PanelUI
         R("ItemsTab").IsChecked = true;
         if (mcp)
         {
-            T("EmptyTitle").Text = "只共享你选中的窗口";
-            T("EmptyBody").Text = "客户端请求访问。授权前不会采集画面或读取目标控件。";
+            T("EmptyTitle").Text = UiText.Text("只共享你选中的窗口");
+            T("EmptyBody").Text = UiText.Text("客户端请求访问。授权前不会采集画面或读取目标控件。");
         }
-        T("Detail").Text = "双击 Esc 停止";
+        T("Detail").Text = UiText.Text("双击 Esc 停止");
         if (ConsumerMode) SetDetails(false);
     }
     void ShowDetails(bool image)
@@ -96,12 +96,12 @@ sealed partial class PanelUI
         point = null;
         word = null;
         ShowDetails(f.View.image != null);
-        T("Detail").Text = compact ? "双击 Esc 停止" :
-            f.View.crop != Int32Rect.Empty ? "局部画面   ·   Ctrl + R 返回完整窗口" :
-            f.View.token == null && f.View.image != null ? "实时预览   ·   帧间隔 " + f.Elapsed + " ms     双击 Esc 停止" :
-            f.View.items.Count(i => i.direct) + " 项可后台操作   ·   " + f.Elapsed + " ms     双击 Esc 停止";
-        R("ItemsTab").Content = "控件  " + f.View.items.Count;
-        R("OcrTab").Content = f.Text.Length > 0 ? "识别文字  " + f.Text.Length : "识别文字";
+        T("Detail").Text = compact ? UiText.Text("双击 Esc 停止") :
+            f.View.crop != Int32Rect.Empty ? UiText.Text("局部画面   ·   Ctrl + R 返回完整窗口") :
+            f.View.token == null && f.View.image != null ? UiText.Format("实时预览   ·   帧间隔 {0} ms     双击 Esc 停止", f.Elapsed) :
+            UiText.Format("{0} 项可后台操作   ·   {1} ms     双击 Esc 停止", f.View.items.Count(i => i.direct), f.Elapsed);
+        R("ItemsTab").Content = UiText.Format("控件  {0}", f.View.items.Count);
+        R("OcrTab").Content = f.Text.Length > 0 ? UiText.Format("识别文字  {0}", f.Text.Length) : UiText.Text("识别文字");
         R("OcrTab").IsEnabled = f.Text.Length > 0;
         if (ocrMode && f.Text.Length == 0)
             R("ItemsTab").IsChecked = true;
@@ -167,7 +167,7 @@ sealed partial class PanelUI
         list.ItemsSource = rows.Where(x => search.Length == 0 || x.Label.IndexOf(search, StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
         B("AddAction").IsEnabled = false;
         if (search.Length == 0)
-            filter.ToolTip = "按名称或 #编号筛选";
+            filter.ToolTip = UiText.Text("按名称或 #编号筛选");
     }
     void SelectRow()
     {

@@ -30,8 +30,8 @@ sealed partial class PanelUI
             HwndSource.FromHwnd(new WindowInteropHelper(W).Handle)?.AddHook(InkDeleteWindowMessage);
         var actions = B("Actions");
         actions.IsEnabledChanged += (s, e) => { if (!actions.IsEnabled) CancelInkDelete(); };
-        actions.ToolTip = "放大局部、等待变化、指引、朗读与标注。可用方向键选择「删除指定标注」。";
-        AutomationProperties.SetHelpText(actions, "按空格打开工具菜单。用方向键进入「删除指定标注」，选择一笔并按回车。");
+        actions.ToolTip = UiText.Text("放大局部、等待变化、指引、朗读与标注。可用方向键选择「删除指定标注」。");
+        AutomationProperties.SetHelpText(actions, UiText.Text("按空格打开工具菜单。用方向键进入「删除指定标注」，选择一笔并按回车。"));
     }
 
     IntPtr InkDeleteWindowMessage(IntPtr hwnd, int message, IntPtr parent, IntPtr cause, ref bool handled)

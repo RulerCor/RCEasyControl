@@ -649,7 +649,9 @@ sealed partial class PanelUI
             question.IsReadOnly = !Local || listening != null;
             viewport.Cursor = canEdit ? Cursors.Cross : Cursors.Arrow;
 
-            Btn("StopLesson").Content = UiText.Text(connection != null ? "停止共享" : source == null ? "取消选择" : "结束预览");
+            var stop = Btn("StopLesson");
+            stop.Tag = connection != null ? "Sharing" : null;
+            stop.Content = UiText.Text(connection != null ? "停止共享" : source == null ? "取消选择" : "结束预览");
             if (!ready)
             {
                 SetMode("桌面讲解", ScreenIcon);

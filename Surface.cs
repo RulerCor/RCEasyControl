@@ -11,7 +11,8 @@ using System.Windows.Threading;
 
 sealed partial class PanelUI
 {
-    Pulse pulse;
+    Pulse pulse, conversationPulse, answerPulse;
+    bool MayAnimatePulse => motion && !contrastMode && W.WindowState != WindowState.Minimized && !InSheet;
     Pulse.Stage moment = Pulse.Stage.Idle;
     bool inspectRequested, detailsOpen, closingPanel, isComposing;
 
@@ -19,6 +20,16 @@ sealed partial class PanelUI
     {
         ApplyPalette();
         ContextHint.Install(W, () => motion && !contrastMode);
+        if (ConsumerMode)
+        {
+            System.ComponentModel.PropertyChangedEventHandler animationChanged = (s, e) =>
+            {
+                if (e.PropertyName == nameof(SystemParameters.ClientAreaAnimation) && !W.Dispatcher.HasShutdownStarted)
+                    W.Dispatcher.BeginInvoke((Action)(() => { if (!closingPanel) RefreshPulseMotion(); }));
+            };
+            SystemParameters.StaticPropertyChanged += animationChanged;
+            W.Closed += (s, e) => SystemParameters.StaticPropertyChanged -= animationChanged;
+        }
         W.SourceInitialized += (s,e) =>
         {
             var source = PresentationSource.FromVisual(W) as System.Windows.Interop.HwndSource;
@@ -38,6 +49,8 @@ sealed partial class PanelUI
             R("Model").IsChecked = true;
             C("Dry").IsChecked = false;
             pulse = new Pulse(Get<Grid>("PulseSpot"));
+            conversationPulse = new Pulse(Get<Grid>("ConversationPulseSpot"));
+            answerPulse = new Pulse(Get<Grid>("AnswerPulseSpot"));
             var composer = Get<Border>("Composer");
             composer.IsKeyboardFocusWithinChanged += (s, e) => AnimateComposerFocus((bool)e.NewValue);
             B("Run").ToolTip = UiText.Text("Enter 开始，Shift + Enter 换行");
@@ -103,7 +116,7 @@ sealed partial class PanelUI
         if ((message == 0x001A || message == 0x031A) && contrastMode != SystemParameters.HighContrast)
             W.Dispatcher.BeginInvoke(DispatcherPriority.Background, (Action)(() =>
             {
-                if (!closingPanel) { ApplyPalette(); Adapt(); pulse?.Set(moment, !motion, true); }
+                if (!closingPanel) { ApplyPalette(); Adapt(); RefreshPulseMotion(); }
             }));
         return IntPtr.Zero;
     }
@@ -312,18 +325,31 @@ sealed partial class PanelUI
             else SetMoment(Pulse.Stage.Idle);
         }
     }
-    void SetMoment(Pulse.Stage next, string hint = null)
+    void RefreshPulseMotion()
+    {
+        pulse?.Set(moment, !MayAnimatePulse);
+        if (answerPulse != null) answerPulse.Set(answerPulse.Current, !MayAnimatePulse);
+        if (conversationPulse != null) UpdateConversationFeedback(room?.Progress ?? VoiceProgress.Idle);
+    }
+
+    void SetMoment(Pulse.Stage next, string hint = null, bool replay = false)
     {
         if (!ConsumerMode || closingPanel) return;
         string title, copy;
         switch (next)
         {
             case Pulse.Stage.Listening: title = "我在听"; copy = heldKey == F8Key && string.IsNullOrWhiteSpace(input.Text) && picker.SelectedItem != null && ModelReady ? "松开 F8 开始，按 Esc 取消。" : "说完后可以修改文字。"; break;
+            case Pulse.Stage.Connecting: title = "正在连接麦克风"; copy = ""; break;
+            case Pulse.Stage.Muted: title = "已静音"; copy = ""; break;
             case Pulse.Stage.Composing: title = "正在转写"; copy = "正在本机把语音转成文字。"; break;
             case Pulse.Stage.Thinking: title = "正在理解你的要求"; copy = "正在等待模型回复。"; break;
             case Pulse.Stage.Waiting: title = "需要你确认"; copy = "先检查本次操作的范围。"; break;
             case Pulse.Stage.Reading: title = "正在查看窗口"; copy = "正在读取目标窗口。"; break;
             case Pulse.Stage.Acting: title = Guided ? "正在找位置" : "正在操作"; copy = "连按两次 Esc 可以随时停止。"; break;
+            case Pulse.Stage.Sent: title = "操作已发出"; copy = "正在读取应用返回的结果。"; break;
+            case Pulse.Stage.Checking: title = "正在核对"; copy = "正在核对结果。"; break;
+            case Pulse.Stage.Queued: title = "正在等待"; copy = "同一窗口的任务会依次进行。"; break;
+            case Pulse.Stage.Reply: title = "模型回复"; copy = ""; break;
             case Pulse.Stage.Success: title = "已完成"; copy = "可以继续说，也可以开始新任务。"; break;
             case Pulse.Stage.Paused: title = "已暂停"; copy = "可以修改要求再继续。"; break;
             case Pulse.Stage.Fault: title = "需要你看一下"; copy = T("State").Text; break;
@@ -336,7 +362,7 @@ sealed partial class PanelUI
         }
         bool changed = moment != next;
         moment = next;
-        pulse?.Set(next, !motion || W.WindowState == WindowState.Minimized || !W.IsVisible || InSheet);
+        pulse?.Set(next, !MayAnimatePulse, replay);
         T("Heading").Text = UiText.Text(title);
         T("Reason").Text = UiText.Text(hint ?? copy);
         T("Reason").Visibility = next == Pulse.Stage.Fault && !string.IsNullOrWhiteSpace(T("Reason").Text)
@@ -357,19 +383,21 @@ sealed partial class PanelUI
         if (!working) { if (!hasAnswer) SetMoment(Pulse.Stage.Idle); return; }
         if (text.StartsWith("等待模型", StringComparison.Ordinal))
         {
-            if (task != null && lastDispatch == UiText.Text("已读回窗口") && stopwatch.ElapsedMilliseconds - lastDispatchAt < 3000)
-                OperationTitle(task, UiText.Choose("Window read back · Checking outcome", "已读回窗口，正在核对结果"));
+            if (task != null && RecentReadBack)
+                OperationTitle(task, UiText.Choose("Window read back · Checking outcome", "已读回窗口，正在核对结果"), Pulse.Stage.Checking);
             else SetMoment(Pulse.Stage.Thinking);
         }
         else if (text.StartsWith("读取", StringComparison.Ordinal) || text.StartsWith("准备", StringComparison.Ordinal))
             SetMoment(Pulse.Stage.Reading);
         else if (text.StartsWith("等待操作", StringComparison.Ordinal) || text.StartsWith("正在操作", StringComparison.Ordinal))
             SetMoment(Pulse.Stage.Acting);
+        else if (text == WindowQueue.Waiting || text.StartsWith("等待同一", StringComparison.Ordinal))
+            SetMoment(Pulse.Stage.Queued);
         else if (!string.IsNullOrEmpty(text))
         {
             T("Heading").Text = UiText.Text(text);
             if (moment == Pulse.Stage.Idle) moment = Pulse.Stage.Reading;
-            pulse?.Set(moment,!motion || !W.IsVisible || InSheet);
+            pulse?.Set(moment, !MayAnimatePulse);
             ShowActivity();
         }
     }

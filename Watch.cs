@@ -47,7 +47,7 @@ sealed partial class PanelUI
         long id = ++revision;
         var c = current = new CancellationTokenSource();
         var ct = c.Token;
-        B("Stop").Content = "停止观察";
+        B("Stop").Content = UiText.Text("停止观察");
         Busy(true);
         ResetSurface();
         // A continuous local preview does not need OCR, input or a model.

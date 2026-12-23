@@ -383,7 +383,7 @@ sealed partial class PanelUI
                     string notice = download ? downloadNotice : "将校验所选文件。";
                     if (plan != null)
                         notice += "新包完整校验通过后，才会把以下目录改名备份并安装新包。备份会保留。\n\n" + plan.Destination;
-                    bool agreed = MessageBox.Show(W, notice + "\n\n确认继续？", title,
+                    bool agreed = MessageBox.Show(W, notice + "\n\n" + UiText.Text("确认继续？"), title,
                         MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
                     active.Token.ThrowIfCancellationRequested();
                     if (!agreed || dismissed || !InSheet)

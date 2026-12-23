@@ -57,7 +57,7 @@ internal static class ListeningChecks
             return 0;
         }
         string group = args.Length == 1 ? args[0] : "";
-        if (args.Length > 1 || args.Length == 1 && group != "--parallel-input" && group != "--parallel-stop")
+        if (args.Length > 1 || args.Length == 1 && group != "--parallel-input" && group != "--parallel-stop" && group != "--voice-context")
             return 2;
 
         Console.OutputEncoding = Encoding.UTF8;
@@ -83,6 +83,7 @@ internal static class ListeningChecks
                 ("实时任务栏指令、浮条打字和新发音取消投递", SpokenTaskbar),
                 ("实时听取、预选窗口、结束前不读窗口、只规划一次", LiveVoice),
                 ("实时连接失败后本机接续、文字模型只收一份", LiveFallback),
+                ("实时语音带上桌面任务追问，同窗续接", LiveClarification),
                 ("模型暂时不可用时继续收音，下一句话可以正常处理", ModelFailureKeepsVoice),
                 ("原始声音抢停和静音清理", LocalPreemption),
                 ("自定义网关只接收本机转写", LocalPrivateGateway),
@@ -132,6 +133,8 @@ internal static class ListeningChecks
                     ("实时预览已听见改口，空终稿也不能恢复旧写入", rig => LiveVoiceCorrection(rig, false, emptyFinal: true)),
                     ("清除指引释放暂停并清空指代，不能点击旧目标", ClearVoiceGuide)
                 };
+            if (group == "--voice-context")
+                checks = new (string, Func<Rig, Task>)[] { ("Realtime clarification and voice feedback", LiveClarification) };
             int passed = 0;
             foreach (var check in checks)
             {
@@ -172,11 +175,11 @@ internal static class ListeningChecks
         var bar = rig.Bar;
         Must(bar != null && bar.IsVisible && bar.Topmost && !bar.ShowActivated && !bar.ShowInTaskbar,
             "浮窗应常驻置顶且不抢激活或出现在任务栏");
-        foreach (string id in new[] { "ResidentAudioRoute", "ResidentMute", "ResidentEnd" })
+        foreach (string id in new[] { "ResidentStatus", "ResidentMute", "ResidentEnd" })
             Must(Find<FrameworkElement>(bar, id).IsVisible, "浮窗缺少可见入口 " + id);
 
-        Must(AudioLabel(rig) == "收音中 · 本机转写" && !Find<TextBlock>(bar, "ResidentStatus").IsVisible,
-            "空闲浮条应完整显示收音去向，省略重复的等待状态。");
+        Must(AudioLabel(rig) == "收音中 · 本机转写" && !Find<TextBlock>(bar, "ResidentAudioRoute").IsVisible,
+            "The idle bar should show only the listening status and controls.");
 
         var details = Find<Button>(bar,"ResidentDetails");
         if (details.IsVisible)
@@ -230,7 +233,7 @@ internal static class ListeningChecks
         input.Emit("只想知道怎么开始");
         await Until(() => rig.Answer == "可以先看查询结果。", "显示终端回复");
         Must(requests.Count == 4 && requests[2].Words == "能帮我看一下吗" &&
-            requests[3].Prior.SequenceEqual(new[] { "能帮我看一下吗" }) &&
+            requests[3].Prior.SequenceEqual(new[] { "能帮我看一下吗", "Assistant asked: 想看哪项？" }) &&
             rig.Panel.TestRoomListening && rig.OpenCount == 1 && !rig.Working && rig.Server.Count == 0,
             "终端回复关掉收音、发起窗口任务，或把环境话语纳入上下文");
     }
@@ -484,9 +487,9 @@ internal static class ListeningChecks
         var turns = StubAudio(rig, true, ready: false);
         var input = await rig.Start();
         var turn = turns.Single();
-        Must(turn.Received == 0 && AudioLabel(rig).Contains("实时连接中"), "握手期间应显示连接状态");
+        Must(turn.Received == 0 && AudioLabel(rig).Contains("正在连接"), "握手期间应显示连接状态");
         turn.Ready = true;
-        await Until(() => AudioLabel(rig).Contains("Gemini 实时已就绪"), "握手完成后没有显示实时就绪");
+        await Until(() => AudioLabel(rig).Contains("Gemini 实时语音已就绪"), "握手完成后没有显示实时就绪");
         Must(turn.Received == 0 && !AudioLabel(rig).Contains("音频 →"), "连接空闲期不应发音频");
         const string words = "在微 信里查看目的地";
         input.Pcm(true);
@@ -510,6 +513,54 @@ internal static class ListeningChecks
         await Until(() => !rig.Working && rig.Answer.Contains("正确"), "实时定位的只读任务未完成");
         Must(rig.Server.Count == 1 && rig.OpenCount == 1 && rig.Reviews == 0,
             "重复请求文字判断、重复开麦或多余确认");
+    }
+
+    static async Task LiveClarification(Rig rig)
+    {
+        const string request = "Set the color";
+        const string question = "Which color should I use?";
+        const string continuation = "Blue";
+        var turns = StubAudio(rig, false);
+        rig.Panel.ListenDecision = Planner.DecideSpeech;
+        var input = await rig.Start();
+        var progress = rig.Get<TextBlock>("ConversationProgress");
+        var talk = rig.Get<Button>("HandsFree");
+
+        input.Signal(4);
+        await Until(() => progress.Text == "有麦克风信号", "Weak mic input should appear before recognition");
+        async Task Speak(int index, string text)
+        {
+            await Until(() => turns.Count > index, "Wait for the realtime session");
+            input.Pcm(true);
+            await Until(() => progress.Text == "正在接收语音", "Speech onset should appear before words");
+            input.Emit(text);
+            input.Pcm(false);
+            var turn = turns[index];
+            await Until(() => turn.Committed && progress.Text == "正在转写", "Sealed audio should show transcription");
+            turn.Answer.SetResult(new SpeechDecision(text, new ListeningIntent("act")));
+        }
+
+        await Speak(0, request);
+        var original = await rig.Server.Next();
+        Must(original.Data.ContainsKey("window"), "A self-contained realtime request should go straight to planning");
+        original.Step("ask", text: question);
+        await Until(() => !rig.Working && rig.Answer == question, "The desktop planner should show its question");
+
+        await Speak(1, continuation);
+        var route = await rig.Server.Next();
+        var prior = ((IList)route.Data["prior_requests"]).Cast<string>().ToArray();
+        Must(Equals(route.Data["speech"], continuation) && prior.Contains(request) && prior.Contains("Assistant asked: " + question),
+            "The realtime classifier must receive the earlier request and the actual question");
+        Must(progress.Text == "正在理解语音" && Equals(talk.Content, "ConversationActive"), "Voice processing should preserve the end button");
+        route.Intent("follow");
+        var current = await rig.Server.Next();
+        string payload = Json.Dump(current.Data);
+        Must(current.Data.ContainsKey("window") && payload.Contains(request) && payload.Contains(question) &&
+            ((string)current.Data["task"]).EndsWith(continuation, StringComparison.Ordinal),
+            "The planner must receive the answer and scoped context");
+        current.Step("done", text: "Fixture finished.");
+        await Until(() => !rig.Working && rig.Answer == "Fixture finished." && progress.Text == "", "Voice feedback should clear after the reply");
+        Must(rig.Server.Count == 3, "The first realtime turn should avoid a redundant text route");
     }
 
     static async Task LiveFallback(Rig rig)
@@ -1939,6 +1990,7 @@ internal static class ListeningChecks
         }
 
         internal void Emit(string text) => segment(text);
+        internal void Signal(int level) => Meter.Report(level);
         internal void Partial(string text) => Meter.Hypothesis?.Invoke(text);
         internal void Pcm(bool voice)
         {

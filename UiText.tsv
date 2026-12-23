@@ -577,6 +577,38 @@ DragSent	Drag sent	拖动已发出
 ExpandSent	Expand sent	展开已发出
 CollapseSent	Collapse sent	收起已发出
 ActionSent	Action sent	操作已发出
+CheckingOutcome	Checking the outcome.	正在核对结果。
+ModelResponse	Model reply	模型回复
+TaskResponse	Task reply	任务回复
+ClarifyResponse	One detail to confirm	想再确认一下
+SuggestedStep	Suggested next step	下一步建议
+PositionHint	Location hint	位置提示
+StepLimitReached	Step limit reached	已到规划上限
+CheckAfterStepLimit	The task reached its step limit. Review the log before continuing.	已经达到本次任务的步数上限。请查看记录，核对进度后再继续。
+CheckForegroundTarget	The window came to the foreground. Check the target app before continuing.	窗口切换到了前台，请先检查目标应用。
+OpenTaskViewContent	Open the task to see its contents.	打开任务查看内容。
+ReplyWindowTitle	RCEasyControl Reply	RCEasyControl 回信
+ReplyScrollbar	Reply scrollbar	回复滚动条
+LocalSpeechTranscribing	Turning audio into text on this device.	正在本机把语音转成文字。
+CheckOperationScope	Review the scope of this operation first.	先检查本次操作的范围。
+ReadTargetWindow	Reading the target window.	正在读取目标窗口。
+DoubleEscapeToStop	Press Esc twice to stop.	连按两次 Esc 可以随时停止。
+VoiceEditAfterSpeaking	You can edit the text when you finish speaking.	说完后可以修改文字。
+VoiceReleaseF8ToStart	Release F8 to start, or press Esc to cancel.	松开 F8 开始，按 Esc 取消。
+VoiceKeepTalkingOrStart	Keep talking or start a new task.	可以继续说，也可以开始新任务。
+EditAndResumeTask	Change your request to continue.	可以修改要求再继续。
+VoiceReadyToRevise	Speak at any time to add or revise a request.	可以随时说话、补充要求或改口。
+VoiceModeOn	Conversation is on. Speak at any time.	持续对话已开启。可以随时说话。
+VoiceModeMuted	Microphone is muted. Select Resume mic in the floating window.	已静音。点浮窗的「恢复收音」继续说。
+VoiceNoSignal	No sound yet. Check the floating meter or your default microphone in Windows.	还没收到声音。说话时看一下浮窗音量，或检查 Windows 的默认麦克风。
+VoiceNoMicrophoneData	No microphone data yet. Check that this PC has a working default microphone.	还没收到麦克风数据。请确认运行本程序的电脑有可用的默认麦克风。
+VoiceIncompleteCorrection	The correction was incomplete. Operations are paused. Please say it again.	改口的内容没有听完整，已暂停操作。请再说一次。
+VoiceUnclearPaused	Speech was unclear. Operations are paused.	没有听清，已暂停操作。
+VoiceRepeatInstruction	Please say that again.	请再说一遍。
+VoiceSensitiveResult	The transcript contained sensitive information. Please rephrase.	语音结果包含敏感信息，请换一种说法。
+VoiceUtteranceNotSent	This utterance was not sent.	这句话未提交。
+VoiceFinalRequest	Finishing the last request.	正在完成最后一轮。
+VoiceRequestLimitCheck	The conversation reached its request limit. Check the completed steps.	已达到本次对话的请求上限。请核对已完成的步骤。
 CheckingResult	Reading the application response.	正在读取应用返回的结果。
 NeedsReview	Review required	需要确认
 ReadThisWindowOnly	Reading only the selected window.	只查看所选窗口。
@@ -989,3 +1021,197 @@ FloatEnterInstruction	Enter or say an instruction first.	请先输入或说出�
 FloatInstructionTooLong	The instruction is too long.	指令过长。
 FloatVoiceCancel	Cancel dictation	取消语音协作
 FloatDictationLabel	Dictation	听写
+VoiceSignalPresent	Mic signal	有麦克风信号
+VoiceSignalWithoutSpeech	Mic signal detected. No speech recognized yet.	麦克风有信号，但还没识别到一句话。
+ReceivingSpeech	Receiving speech	正在接收语音
+InterpretingSpeech	Interpreting	正在理解语音
+TaskSummary	{0}    {1} steps   ·   {2} ms	{0}    {1} 步   ·   {2} ms
+CancelledAfterSteps	Later actions cancelled. The first {0} actions were delivered and cannot be undone.	后续操作已取消。前 {0} 步已送达，无法撤回。
+BringEarlierRequest	Continuing from   {0}	将带上刚才的要求   {0}
+Steps	 steps	 步
+ModelProviderForThisWindow	, model provider for this window	，本窗口的模型服务商
+CancelsUnlessConfirmedWithinSeconds	Cancels unless confirmed within 45 seconds.	45 秒内未确认会自动取消。
+PressSpaceToOpenToolsUse	Press Space to open Tools. Use the arrow keys to choose Delete a mark, select a mark, then press Enter.	按空格打开工具菜单。用方向键进入「删除指定标注」，选择一笔并按回车。
+FilterByNameOrNumber	Filter by name or #number	按名称或 #编号筛选
+UseTheArrowKeysToSelect	Use the arrow keys to select, then press Enter. In the main window, hold F8 and say “Find window” or “Find task” followed by a name.	按上下键选项，按 Enter 确认。在主界面也可按住 F8 说找窗口或找任务，再说名称。
+CouldNotSave	Could not save.	保存失败。
+KeepOriginal	Keep original	保留原话
+ThisConnectionHasReachedItsUsage	This connection has reached its usage limit.	本次连接已达到用量阈值。
+KeepsThePointerStillAndPauses	Keeps the pointer still and pauses if a control cannot be used in the background.	不移动鼠标，遇到不支持的控件时暂停。
+ReviewTheEarlierRequestThenEnter	Review the earlier request, then enter your changes.	查看要沿用的要求，再填写这次新增或修改的内容。
+ViewSyntax	View syntax	查看语法
+OpenTheTaskWindowToRead	Open the task window to read the reply.	打开任务窗口即可查看。
+ClickToDictateOnceOrHold	Click to dictate once, or hold F8 to speak. Release to transcribe, or press Esc to cancel. Find enhanced speech recognition in Settings.	单击说一句，或按住 F8 连续说话。松开转写，Esc 取消。在设置中可安装中英增强语音。
+RunningThePortableEdition	Running the portable edition.	当前使用便携版。
+WaitingForTheService	Waiting for the service	等待服务响应
+WaitingForTheClientIndividualAnd	Waiting for the client. Individual and batch actions both require confirmation.	等待客户端读取。单步和整批操作都需要确认。
+ZoomWatchForChangesPointRead	Zoom, watch for changes, point, read aloud, or mark up. Use the arrow keys to select Delete a mark.	放大局部、等待变化、指引、朗读与标注。可用方向键选择「删除指定标注」。
+AccessibilityActionsCanMoveFocusEach	Accessibility actions can move focus. Each step requires confirmation.	辅助功能可能抢焦点，操作前逐步确认。
+CopyFailed	Copy failed	复制失败
+CloseReplyEsc	Close reply (Esc)	关闭回信（Esc）
+PlanNextStep	Plan next step	规划下一步
+ContinuePastHalfway	Continue past halfway	过半，继续
+RestoreOriginal	Restore original	还原原话
+RunInBackground	Run in background	后台执行
+ResumeFollowing	Resume following	恢复跟随
+ReplyBody	Reply body	回复正文
+Reply	Reply	回信
+ContinueLastRequest	Continue last request	继续上次
+ResumeSession	Resume session	继续协作
+CheckTheStepsWhileKeepingYour	Check the steps while keeping your draft.	检查草稿中的步骤，保留输入文字。
+End	End	结束
+DeclineAction	Decline action	拒绝本次操作
+DeclineAndStop	Decline and stop	拒绝并停止
+StartModelTask	Start model task	开始模型任务
+ForExampleCtrlAltR	For example, Ctrl+Alt+R	例如 Ctrl+Alt+R
+ForExampleWhereIsTheSearch	For example, where is the Search button?	例如，帮我指一下查询按钮在哪
+ForExampleWhereDoIChange	For example, where do I change the chart type?	例如，图表的类型在哪里改？
+DescribeWhatToDoInThis	Describe what to do in this window	描述想在这个窗口完成的任务
+ConfigureModel	Configure model	配置模型
+ForegroundAssistance	Foreground assistance	前台协作
+SwitchToTheTargetToStart	Switch to the target to start. Use the mouse or keyboard to take over.	切回目标再执行，动键鼠即可接管。
+ClearPreviousRequest	Clear previous request	取消沿用
+CouldNotRemoveTheTask	Could not remove the task.	任务未移除。
+PressEscTwiceToStop	Press Esc twice to stop	双击 Esc 停止
+PauseWhenFinishedOrClickAgain	Pause when finished, or click again to end dictation	说完停顿，或再点一次结束听写
+InsertIntoDraft	Insert into draft	填入草稿
+EnterYourChangesForThisTurn	Enter your changes for this turn.	填写本轮新增或修改的要求。
+StopFollowing	Stop following	停止跟随
+StopLiveSession	Stop live session	停止实时协作
+SendUpdatedWindowImagesForThis	Send updated window images for this request. The authorized first image is sent regardless of this setting.	为当前指令补发变化图。关闭后仍会按本次授权发送首次画面。
+NoWindowSelected	No window selected	未选择窗口
+StartInTheBackgroundAndAsk	Start in the background and ask before switching to the foreground.	先走后台，需要前台时等你确认。
+ReplyNeeded	Reply needed	需要回复
+RehearseTask	Rehearse task	演练任务
+RemoveSelectedTask	Remove selected task	移除所选任务
+ReplyCopied	Reply copied	已复制回复
+Closed	Closed	已关闭
+UsageLimitReached	Usage limit reached	用量已满
+ClickAgainToRemove	Click again to remove	再次点击确认移除
+FindAndMarkTheSuggestedLocation	Find and mark the suggested location locally.	在本机重新查找并标出建议位置。
+MarkTheSuggestedLocationInThe	Mark the suggested location in the selected window for you to act on.	在选定窗口标出建议位置，由你自行操作。
+PauseTurn	Pause turn	暂停本轮
+ExpandReply	Expand reply	展开回复
+SharingTheSelectedWindow	Sharing the selected window	正在共享选定窗口
+ListeningLabel	Listening…	正在听取声音…
+DictatingReleaseToReviewTheTranscript	Dictating. Release to review the transcript	正在听写，松开后核对原话
+FormattingDictation	Formatting dictation	正在整理语音
+RunTask	Run task	执行任务
+ShowsYouWhereToActAnd	Shows you where to act and what to do.	只指出位置和做法，由你操作。
+TranscribingLabel	Transcribing	转写中
+RunAutomatically	Run automatically	自动执行
+CtrlEnterSubmitsEnterInsertsA	Ctrl + Enter submits. Enter inserts a line break. F8 starts or ends dictation.	Ctrl + Enter 提交，Enter 换行。F8 开始或结束说话。
+PressFToHideTheCompanion	Press F9 to hide the companion window.	F9 收起协作浮窗。
+SharingTarget	Sharing {0}	正在共享 {0}
+ShortcutPreselection	The shortcut selects the active window. Start the microphone or capture separately. Press again to stop the task and hide the companion.	快捷键只预选当前窗口。麦克风和画面须另行开启。再按一次会停止当前任务并收起浮窗。
+CompanionShortcutHint	Press F9 in the main window to show or hide the companion.	在主窗口按 F9 可打开或收起协作浮窗。
+ConfirmToContinue	Continue?	确认继续？
+MicrophoneInterrupted	Microphone input stopped.	收音中断。
+MicrophoneUnavailableShort	Microphone input is unavailable.	暂时无法收音。
+RetryMicrophoneOrType	Select the microphone to retry, or type your request.	点麦克风重试，也可以直接打字。
+LiveResumeHelp	Resume to send the next request. You can turn the microphone on separately.	继续后可发送下一条指令，收音需手动开启。
+LivePauseHelp	Pause replies, microphone input and window updates. Keep the connection and draft.	暂停回复、收音和画面跟随，保留连接与草稿。
+LiveNewTextFirst	Send a new text request first.	请先发送新的文字指令。
+LiveRepeatAnchor	Using the current request: {0}	沿用本轮文字指令　{0}
+LiveRefreshPermission	Refreshes the authorized window and attaches a shareable image.	会按授权重新读窗，附上可分享的画面。
+LiveRefreshQuota	Sending another approved window capture counts toward usage. Your draft stays in the editor.	补发获准的窗口画面会计入用量。草稿保留在输入框。
+UpdateEditionVersion	Version {0}. {1}	当前版本 {0}。{1}
+UpdatePreserveSettings	The app will restart and keep your settings. Save your draft first. Temporary keys need to be entered again.	更新会重启软件并保留设置。请先保存草稿，临时密钥需重新输入。
+UpdatePortableMode	The installer keeps your portable folder. The release page also has a new portable package.	安装会保留便携目录。也可从发布页下载新版便携包。
+UpdateAvailableVersion	Version {0} available     {1:0.0} MB	发现新版本  {0}     {1:0.0} MB
+InspectCropHelp	Cropped image   ·   Ctrl + R to view the full window	局部画面   ·   Ctrl + R 返回完整窗口
+InspectLiveHelp	Live preview   ·   {0} ms between frames     Press Esc twice to stop	实时预览   ·   帧间隔 {0} ms     双击 Esc 停止
+InspectControlCountHelp	{0} background controls   ·   {1} ms     Press Esc twice to stop	{0} 项可后台操作   ·   {1} ms     双击 Esc 停止
+ClickAppIcon	Click {1} in {0}	点击{0}的「{1}」
+OpenNamedApp	Open {0}	打开「{0}」
+SwitchToNamedApp	Switch to {0}	切换到「{0}」
+PreviewForegroundAction	{0} would change the foreground window.	{0}。这会改变前台，尚未执行。
+MultipleNamedApps	Several windows match {0}. Name the window you want.	找到了多个「{0}」。请说出要使用的窗口名。
+UnverifiedAppAction	Requested “{0}”. The result could not be confirmed.	已请求{0}，未能确认结果。没有再次操作。
+AppIconClickSent	Sent a click to {1} in {0}.	已向{0}的「{1}」发送点击。
+TrayIconUnavailable	No clickable {0} icon in the notification area. You can say “Open {0}”.	通知区域中没有可操作的「{0}」。可以说“打开{0}”。
+AppActivationFailed	Found {0}. Windows could not bring it to the foreground.	已找到「{0}」，Windows 未将它切到前台。
+AppActivationComplete	Switched to {0}.	已切换到「{0}」。
+OpeningNamedApp	Opening {0}	正在打开「{0}」
+AppLaunchRequested	Asked Windows to open {0}.	已向 Windows 发送启动「{0}」的请求。
+TaskbarIconUnavailable	No clickable {0} icon or matching window was found. You can say “Open {0}”.	任务栏上没有可操作的「{0}」图标，也没有匹配的窗口。可以说“打开{0}”。
+AppEntryUnavailable	No window or launch entry found for {0}. Open the app first.	没找到可用的「{0}」窗口或启动入口。请先打开应用。
+NeedSpeechAppName	The transcriptions disagree on the app name. Say the app name again.	两次听到的应用名不同，请再说一次应用名。
+NeedSpeechNumber	The transcriptions disagree on the number. Repeat the full request.	两次听到的数字不同，请再说一遍完整要求。
+RecordShortcutKeys	Hold Ctrl, Alt, Shift or the Windows key, then press another key.	按住 Ctrl、Alt、Shift 或 Windows 键，再按另一个键。
+VoiceBudgetFinish	The conversation ends after this turn.	本轮完成后自动结束。
+ActionUnverified	Action unverified	操作尚未核实
+OpenMainForDetails	Open the main window for details	打开主面板查看详情
+NoActionContinuing	There are no actions still running.	当前没有继续执行的操作。
+AfterCurrentTask	Try again after the current task finishes.	当前任务结束后再试。
+InterpretingTask	Interpreting your request	等待模型理解要求
+ResumeFromVoiceBar	Select Resume microphone in the floating window.	点击浮窗上的「恢复收音」。
+ActionUncertainContinue	The action may have reached the window. Check the result before continuing.	动作可能已送达，需要你确认结果后再继续。
+IncompletePhraseTryAgain	The phrase was incomplete. Try again.	刚才没听完整，可以重新说。
+BackgroundPracticeComplete	Background practice complete	后台练习完成
+BackgroundDemoVerified	Background demo verified	后台演示已核对
+DirectReply	Reply	回复
+CanKeepTyping	You can keep typing.	可以继续打字。
+TypeOrResume	Type your request or select Resume microphone to speak.	可以继续打字。点「恢复收音」继续说。
+ContinueSpeakingHint	You can keep speaking.	可以继续说。
+ContinuePhrase	Go on.	可以接着说。
+TaskCanInterrupt	You can interrupt at any time.	可以随时打断。
+TaskNotStarted	The task did not start.	没有开始任务。
+NoTaskToContinue	Which task should I continue? Repeat the full request.	没有可接续的任务，请说出完整要求。
+VoiceUnavailableReply	The model did not return a usable reply. Speak or type again.	模型暂时没有给出可用回复。可以继续说或打字。
+OtherTasksContinue	The other tasks are still running.	其他任务继续。
+RestoreWindowRetry	Restore the window and try again.	请还原它再试。
+VerifyAppAction	Check the result	请核对结果
+UnmuteFromTray	Unmute the microphone in the system tray.	请先取消托盘静音。
+PleaseRepeatRequest	Please repeat	请再说一次
+ReviewInMain	Review this in the main window.	请在主面板核对。
+VoiceReviewInMain	Review and confirm in the main window.	请在主面板核对。语音不会代替你的确认。
+RestateTarget	Name the target window again.	请重新说出目标窗口。
+TaskbarName	the taskbar	任务栏
+TaskStoppedHeadline	Task stopped	任务已停止
+StillListeningEnd	Still listening. Say “End conversation” to finish.	仍在听。说“结束对话”可退出。
+PreviousStepCancelled	The previous step was cancelled. You can keep speaking.	上一步已取消。可以继续说。
+PreviousVoiceWindowUnavailable	The previous app closed or minimized. You can keep speaking.	上一个应用已关闭或最小化。可以继续说话。
+ChooseByNameOrIndex	Say a name or a number, such as “the second one”.	说名称或序号，例如“第二个”。
+WaitForEndOfPhrase	Waiting for you to finish this phrase.	听完这一句再开始。
+NotificationAreaName	the notification area	通知区域
+AppNotActivated	Could not bring the app to the foreground	未能切到前台
+NoClickableIcon	No clickable icon found	未找到可点击的图标
+LocalVoiceListUnavailable	Could not list local voices. Collapse this section and try again.	无法列出本机声音。可收起后重新展开。
+GuideComposerPrompt	What should I point out?	想找什么位置？
+IconInvoked	Icon invoked	已调用图标
+WindowSwitched	Switched windows	已切换
+GuideCleared	Guidance cleared	已清除指引
+OpenRequested	Launch requested	已请求打开
+OperationStoppedType	Actions stopped. You can keep typing.	已停止操作。可以继续打字。
+PracticeResultVerified	Entered Shanghai in the practice window, selected Search, and read back “Shanghai found”. The practice ran offline.	已在练习窗口填入上海、点击查询，并读回“已查询 上海”。没有连接模型。
+AppInForeground	The app moved to the foreground.	应用切换到了前台。
+MultipleAppMatches	Multiple matches	有多个匹配项
+OtherTaskRecording	Another task is using the microphone.	有其他任务在收音。
+ClarifyDirectRequest	Can you clarify?	再确认一下
+CannotInterpretRequest	Could not interpret the request	这次没能理解要求
+VoiceInputNotSubmitted	The request is too long or contains sensitive text. Rephrase and try again.	这段话太长或含有敏感内容，请换一种说法。
+SettingsAfterStep	Open settings after this step finishes.	这一步完成后再打开设置。
+TaskInProgress	Working on the task	正在处理任务
+LocatingApp	Finding the app	正在定位应用
+SharingWindowNow	Sharing the selected window	正在共享选中窗口
+StartingLocalRecognizer	Starting local speech recognition.	正在启动本机语音识别。
+ListeningToSpeech	Listening to you.	正在听你说。
+StoppingThisTask	Stopping this task	正在停止这项任务
+PreviewOnlyHeadline	Preview only	只预览
+NextStepPreviewOnly	Previewed the next step.	只预览了下一步，没有执行操作。
+UpdateToVersion	Update to {0}	更新到 {0}
+LaunchArgumentsValue	Arguments  {0}	参数  {0}
+TranscriptValue	Transcript  {0}	听写原文  {0}
+InspectItemCount	Controls  {0}	控件  {0}
+InspectOcrCount	Recognized text  {0}	识别文字  {0}
+LiveUsageCounts	Remaining {0}    {1} turns    {2} / {3} tokens	余 {0}    {1} 轮    {2} / {3} token
+LiveAudioLevel	Microphone {0}%	录音 {0}%
+LiveWithImage	With image	附画面
+LiveVoiceWithImage	Voice with image	语音带图
+RemoveSavedModelLabel	Remove {0}	移除 {0}
+ConfirmRemoveSavedModelLabel	Confirm removal of {0}	确认移除 {0}
+OriginalSpeechValue	Original speech  {0}	听写原话  {0}
+WindowTaskLabel	Task {0}   {1}	任务 {0}   {1}
+TaskStepAccessible	{0}, step {1}	{0}，第 {1} 步
+ReviewStepCharacters	Review characters, step {0}	逐字核对，第 {0} 步

@@ -24,9 +24,6 @@ internal sealed class ReplyBubble : IDisposable
     const uint ExcludeFromCapture = 0x11;
     const uint MoveWithoutActivation = 0x0015; // NOSIZE | NOZORDER | NOACTIVATE
     static readonly TimeSpan ReadTime = TimeSpan.FromSeconds(14);
-    static readonly Geometry Wave = Geometry.Parse("M 4,12 H 7 L 9.5,7.4 13,16 15.4,10.2 17,12 H 20");
-    static readonly Geometry Pointer = Geometry.Parse("M 6,4 L 19,11 12.5,13.5 10,20 Z");
-    static readonly Geometry RestingWave = Geometry.Parse("M 7,7 H 17 Q 19,7 19,9 V 14 Q 19,16 17,16 H 11 L 7,19 V 16 Q 5,16 5,14 V 9 Q 5,7 7,7 Z");
 
     [ThreadStatic] static List<ReplyBubble> visible;
 
@@ -38,8 +35,8 @@ internal sealed class ReplyBubble : IDisposable
     readonly ScrollViewer messageHost;
     readonly TextBlock title;
     readonly TextBox body;
-    readonly Path mark, closeIcon;
-    readonly TranslateTransform markArrival = new TranslateTransform();
+    readonly Path closeIcon;
+    readonly Pulse mark;
     readonly Button reply, view, stopButton, copy, expand, close;
     readonly DispatcherTimer expiration, copyFeedback;
     readonly Stopwatch elapsed = new Stopwatch();
@@ -50,6 +47,7 @@ internal sealed class ReplyBubble : IDisposable
     double previewHeight = 104;
     (int Heading, int Text, int Length, bool FollowUp) finalStamp;
     bool paletteReady;
+    Pulse.Stage stage = Pulse.Stage.Reply;
     bool disposed, hasEpisode, working, needsReply, dismissWorking, dismissFinal;
     readonly FloatingGlassSurface material;
     bool expanded, overflowing, reduceMotion, highContrast, captureProtected, copied;
@@ -77,11 +75,10 @@ internal sealed class ReplyBubble : IDisposable
         AutomationProperties.SetAutomationId(title, "ReplyBubbleHeading");
         AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
         AutomationProperties.SetLiveSetting(title, AutomationLiveSetting.Polite);
-        mark = Icon(Wave, 14);
-        mark.RenderTransform = markArrival;
+        mark = new Pulse { Width = 24, Height = 24, VerticalAlignment = VerticalAlignment.Center };
         lens = new Border
         {
-            Child = mark, Width = 22, Height = 40,
+            Child = mark, Width = 24, Height = 40,
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0)
         };
 
@@ -92,7 +89,7 @@ internal sealed class ReplyBubble : IDisposable
         close.Height = 44;
         close.VerticalAlignment = VerticalAlignment.Top;
         close.Padding = new Thickness(0);
-        close.ToolTip = "关闭回信（Esc）";
+        close.ToolTip = UiText.Text("关闭回信（Esc）");
         header = new DockPanel { Margin = new Thickness(0, 0, 0, 1) };
         DockPanel.SetDock(lens, Dock.Left);
         DockPanel.SetDock(close, Dock.Right);
@@ -121,7 +118,7 @@ internal sealed class ReplyBubble : IDisposable
         body.ApplyTemplate();
         messageHost = (ScrollViewer)body.Template.FindName("PART_ContentHost", body);
         messageHost.Style = null;
-        AutomationProperties.SetName(body, "回复正文");
+        AutomationProperties.SetName(body, UiText.Text("回复正文"));
         AutomationProperties.SetAutomationId(body, "ReplyBubbleBody");
         ContextMenuService.SetIsEnabled(body, false);
         body.CommandBindings.Add(new CommandBinding(ApplicationCommands.Copy, (s, e) =>
@@ -147,7 +144,7 @@ internal sealed class ReplyBubble : IDisposable
         copy.MinWidth = 84;
         AutomationProperties.SetLiveSetting(copy, AutomationLiveSetting.Polite);
         expand = ButtonFor("展开", "Expand", 5, ToggleExpanded);
-        AutomationProperties.SetName(expand, "展开回复");
+        AutomationProperties.SetName(expand, UiText.Text("展开回复"));
         expand.Visibility = Visibility.Collapsed;
         actions = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
         foreach (var button in new[] { reply, view, stopButton, copy, expand })
@@ -171,8 +168,8 @@ internal sealed class ReplyBubble : IDisposable
         window = new Window
         {
             Style = null,
-            Title = "RCEasyControl 回信",
-            Language = XmlLanguage.GetLanguage("zh-CN"),
+            Title = UiText.Text("RCEasyControl 回信"),
+            Language = XmlLanguage.GetLanguage(UiText.Language),
             FontFamily = FloatingGlass.Typeface,
             Background = Brushes.Transparent,
             Width = 432,
@@ -226,13 +223,14 @@ internal sealed class ReplyBubble : IDisposable
         ApplyTheme();
     }
 
-    internal void Present(string heading, string text, bool working, bool needsReply, bool reduceMotion)
+    internal void Present(string heading, string text, bool working, bool needsReply, bool reduceMotion, Pulse.Stage? activity = null)
     {
         owner.Dispatcher.VerifyAccess();
         if (disposed)
             return;
 
-        bool phaseChanged = !hasEpisode || this.working != working || this.needsReply != needsReply;
+        var next = activity ?? (working ? Pulse.Stage.Thinking : needsReply ? Pulse.Stage.Waiting : Pulse.Stage.Reply);
+        bool phaseChanged = !hasEpisode || stage != next || this.working != working || this.needsReply != needsReply;
         if (!hasEpisode || (working && !this.working))
             dismissWorking = dismissFinal = false;
         if (!working)
@@ -248,6 +246,7 @@ internal sealed class ReplyBubble : IDisposable
         this.working = working;
         this.needsReply = needsReply;
         this.reduceMotion = reduceMotion;
+        stage = next;
         if (working ? dismissWorking : dismissFinal)
             return;
 
@@ -258,8 +257,8 @@ internal sealed class ReplyBubble : IDisposable
         var focused = Keyboard.FocusedElement as UIElement;
 
         heading = captureProtected && !string.IsNullOrWhiteSpace(heading)
-            ? heading : working ? "正在处理" : needsReply ? "需要回复" : "回信";
-        text = captureProtected ? (text ?? "") : "打开任务窗口即可查看。";
+            ? heading : UiText.Text(working ? "正在处理" : needsReply ? "需要回复" : "回信");
+        text = captureProtected ? (text ?? "") : UiText.Text("打开任务窗口即可查看。");
         bool headingChanged = title.Text != heading;
         bool textChanged = body.Text != text;
         title.Text = heading;
@@ -304,8 +303,6 @@ internal sealed class ReplyBubble : IDisposable
 
         if (!MotionAllowed)
             ResetMotion();
-        else if (opening || phaseChanged)
-            AnimateMark();
         if (opening || phaseChanged || headingChanged)
             Announce(title);
         UpdateExpiration();
@@ -336,8 +333,8 @@ internal sealed class ReplyBubble : IDisposable
     {
         expanded = overflowing = false;
         expand.Visibility = Visibility.Collapsed;
-        expand.Content = "展开";
-        AutomationProperties.SetName(expand, "展开回复");
+        expand.Content = UiText.Text("展开");
+        AutomationProperties.SetName(expand, UiText.Text("展开回复"));
         body.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
     }
 
@@ -418,8 +415,8 @@ internal sealed class ReplyBubble : IDisposable
         if (!window.IsVisible || !expand.IsVisible)
             return;
         expanded = !expanded;
-        expand.Content = expanded ? "收起" : "展开";
-        AutomationProperties.SetName(expand, expanded ? "收起回复" : "展开回复");
+        expand.Content = expanded ? UiText.Text("收起") : UiText.Text("展开");
+        AutomationProperties.SetName(expand, expanded ? UiText.Text("收起回复") : UiText.Text("展开回复"));
         body.VerticalScrollBarVisibility = expanded ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden;
         if (!expanded)
             body.ScrollToHome();
@@ -473,13 +470,13 @@ internal sealed class ReplyBubble : IDisposable
         try
         {
             Clipboard.SetDataObject(CopyData(text), false);
-            copy.Content = "已复制";
+            copy.Content = UiText.Text("已复制");
             copied = true;
         }
         catch (ExternalException)
         {
             copied = false;
-            copy.Content = "复制失败";
+            copy.Content = UiText.Text("复制失败");
         }
         AutomationProperties.SetName(copy, (string)copy.Content);
         StyleActions();
@@ -502,9 +499,9 @@ internal sealed class ReplyBubble : IDisposable
         copyFeedback.Stop();
         copied = false;
         copy.BeginAnimation(UIElement.OpacityProperty, null);
-        copy.Content = "复制";
+        copy.Content = UiText.Text("复制");
         copy.Foreground = ink;
-        AutomationProperties.SetName(copy, "复制");
+        AutomationProperties.SetName(copy, UiText.Text("复制"));
     }
 
     void SourceInitialized(object sender, EventArgs e)
@@ -529,8 +526,8 @@ internal sealed class ReplyBubble : IDisposable
         {
             bool moveFocus = copy.IsKeyboardFocused || expand.IsKeyboardFocused;
             ResetCopyFeedback();
-            title.Text = working ? "正在处理" : needsReply ? "需要回复" : "回信";
-            body.Text = "打开任务窗口即可查看。";
+            title.Text = working ? UiText.Text("正在处理") : needsReply ? UiText.Text("需要回复") : UiText.Text("回信");
+            body.Text = UiText.Text("打开任务窗口即可查看。");
             copy.Visibility = Visibility.Collapsed;
             ResetExpansion();
             if (moveFocus) FocusContent();
@@ -710,7 +707,6 @@ internal sealed class ReplyBubble : IDisposable
             body.SelectionTextBrush = primaryText;
             body.SelectionOpacity = 1;
             closeIcon.Stroke = secondary;
-            mark.Stroke = ink;
             primaryTemplate = ActionTemplate(true, false);
             secondaryTemplate = ActionTemplate(false, false);
             closeTemplate = ActionTemplate(false, true);
@@ -719,7 +715,8 @@ internal sealed class ReplyBubble : IDisposable
             else
                 messageHost.Template = ReadScrollTemplate();
         }
-        mark.Data = working ? Pointer : needsReply ? Wave : RestingWave;
+        mark.SetValue(Pulse.AccentProperty, highContrast ? ink : stage == Pulse.Stage.Success ? success : FloatingGlass.Action);
+        mark.Set(stage, !MotionAllowed);
         UpdateBodyFocus();
         StyleActions();
     }
@@ -774,7 +771,7 @@ internal sealed class ReplyBubble : IDisposable
         vertical.SetValue(FrameworkElement.WidthProperty, 18.0);
         vertical.SetValue(UIElement.FocusableProperty, false);
         vertical.SetValue(Control.ForegroundProperty, secondary);
-        vertical.SetValue(AutomationProperties.NameProperty, "回复滚动条");
+        vertical.SetValue(AutomationProperties.NameProperty, UiText.Text("回复滚动条"));
         vertical.SetValue(UIElement.VisibilityProperty, new TemplateBindingExtension(ScrollViewer.ComputedVerticalScrollBarVisibilityProperty));
         vertical.SetValue(RangeBase.MaximumProperty, new TemplateBindingExtension(ScrollViewer.ScrollableHeightProperty));
         vertical.SetValue(ScrollBar.ViewportSizeProperty, new TemplateBindingExtension(ScrollViewer.ViewportHeightProperty));
@@ -853,20 +850,8 @@ internal sealed class ReplyBubble : IDisposable
         }, HandoffBehavior.SnapshotAndReplace);
     }
 
-    void AnimateMark()
-    {
-        double offset = markArrival.Y;
-        markArrival.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(
-            Math.Abs(offset) > .1 ? offset : 2, 0, TimeSpan.FromMilliseconds(160))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            FillBehavior = FillBehavior.Stop
-        }, HandoffBehavior.SnapshotAndReplace);
-    }
-
     void ResetMotion()
     {
-        markArrival.BeginAnimation(TranslateTransform.YProperty, null);
         well.BeginAnimation(UIElement.OpacityProperty, null);
         copy.BeginAnimation(UIElement.OpacityProperty, null);
     }

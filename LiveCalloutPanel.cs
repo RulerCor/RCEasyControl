@@ -15,8 +15,8 @@ sealed partial class PanelUI
     void BuildLiveCallout(Panel parent, Func<string, string, Action, Button> create)
     {
         liveCalloutLink = create("ShowLiveCallout", "指给我看", () => _ = ShowLiveCallout());
-        liveCalloutLink.ToolTip = "在选定窗口标出建议位置，由你自行操作。";
-        System.Windows.Automation.AutomationProperties.SetHelpText(liveCalloutLink, "在本机重新查找并标出建议位置。");
+        liveCalloutLink.ToolTip = UiText.Text("在选定窗口标出建议位置，由你自行操作。");
+        System.Windows.Automation.AutomationProperties.SetHelpText(liveCalloutLink, UiText.Text("在本机重新查找并标出建议位置。"));
         liveCalloutLink.IsEnabled = false;
         parent.Children.Add(liveCalloutLink);
     }

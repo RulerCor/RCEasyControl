@@ -404,7 +404,7 @@ sealed partial class PanelUI
         DecorateTalkButton(more, "M3.5,8 H4 M7.75,8 H8.25 M12,8 H12.5", true);
         foreach (var button in new[] { hide, open, more })
             button.Margin = new Thickness(0);
-        AutomationProperties.SetHelpText(hide, "F9 收起协作浮窗。");
+        AutomationProperties.SetHelpText(hide, UiText.Text("F9 收起协作浮窗。"));
         DockPanel.SetDock(hide, Dock.Right);
         DockPanel.SetDock(open, Dock.Right);
         bar.Children.Add(hide);
@@ -486,7 +486,7 @@ sealed partial class PanelUI
         };
         phrase.SetResourceReference(Control.BackgroundProperty, "Surface");
         AutomationPropertiesShim(phrase, "新指令或补充说明");
-        AutomationProperties.SetHelpText(phrase, "Ctrl + Enter 提交，Enter 换行。F8 开始或结束说话。");
+        AutomationProperties.SetHelpText(phrase, UiText.Text("Ctrl + Enter 提交，Enter 换行。F8 开始或结束说话。"));
         var prompt = talkPrompt = new Grid { Margin = new Thickness(0, 0, 0, 4) };
         prompt.Children.Add(phrase);
         talkPlaceholder = Txt("输入任务…", 18);
@@ -1095,7 +1095,7 @@ sealed partial class PanelUI
             !InSheet && !working && draftSpeech.Length == 0);
         string problem = TalkRehearsalProblem(phrase.Text.Trim());
         talkRehearse.IsEnabled = problem == null;
-        talkRehearse.ToolTip = problem ?? "检查草稿中的步骤，保留输入文字。";
+        talkRehearse.ToolTip = problem ?? UiText.Text("检查草稿中的步骤，保留输入文字。");
     }
 
     enum TalkFeedbackState { Unset, None, Waiting, Recording, Approval, Result, Connected, Issue }

@@ -134,16 +134,16 @@ sealed partial class PanelUI : ITrayPanel
         Visible("Dry", !ConsumerMode && !Guided);
         if (Guided)
         {
-            T("ModeHint").Text = "只指出位置和做法，由你操作。";
-            B("Run").Content = "指给我看";
-            T("Placeholder").Text = model ? "例如，图表的类型在哪里改？" : "例如，帮我指一下查询按钮在哪";
+            T("ModeHint").Text = UiText.Text("只指出位置和做法，由你操作。");
+            B("Run").Content = UiText.Text("指给我看");
+            T("Placeholder").Text = model ? UiText.Text("例如，图表的类型在哪里改？") : UiText.Text("例如，帮我指一下查询按钮在哪");
         }
         else if (SelectedRoute == InputPolicy.Automatic || SelectedRoute == InputPolicy.Foreground)
         {
             bool automatic = SelectedRoute == InputPolicy.Automatic;
-            T("ModeHint").Text = automatic ? "先走后台，需要前台时等你确认。" : "切回目标再执行，动键鼠即可接管。";
+            T("ModeHint").Text = automatic ? UiText.Text("先走后台，需要前台时等你确认。") : UiText.Text("切回目标再执行，动键鼠即可接管。");
             if (!Is("Dry"))
-                B("Run").Content = automatic ? "自动执行" : "前台协作";
+                B("Run").Content = automatic ? UiText.Text("自动执行") : UiText.Text("前台协作");
         }
     }
     void EndExtras()
@@ -289,7 +289,7 @@ sealed partial class PanelUI : ITrayPanel
     {
         Line("协作与快捷键", true);
         var open = Field("全局打开或收起面板，留空关闭", prefs.PanelKey, 80);
-        open.ToolTip = "例如 Ctrl+Alt+R";
+        open.ToolTip = UiText.Text("例如 Ctrl+Alt+R");
         var summon = Flag("用此快捷键在当前应用旁打开协作浮窗", prefs.QuickCompanion);
         Line("启用后只预选当前窗口。麦克风和画面保持关闭，除非你另行开启。再次按键可停止当前任务并收起浮窗。");
         var pace = SelectOption("动作速度", Paces, prefs.Pace);

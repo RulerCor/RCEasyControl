@@ -36,6 +36,7 @@ sealed partial class PanelUI
                     if (desk.statusProblem) desk.SetMoment(Pulse.Stage.Fault);
                     desk.UpdateModelFace();
                     desk.RefreshCompanion();
+                    desk.RefreshConversationLanguage();
                     desk.Adapt();
                 }
                 UpdateWorkspaces();

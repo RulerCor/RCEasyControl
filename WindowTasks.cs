@@ -68,7 +68,7 @@ sealed partial class PanelUI
             return true;
         accepted?.Invoke();
         if (conversation != null)
-            RoomMessage(conversation, "正在处理 " + clauses.Length + " 项任务", "在任务列表中查看或单独停止。");
+            RoomMessage(conversation, ActiveTaskCount(clauses.Length), "在任务列表中查看或单独停止。");
         return true;
     }
 
@@ -344,7 +344,7 @@ sealed partial class PanelUI
                 UpdateTaskRow(job);
                 RefreshTaskArea();
                 if (room == owner && owner != null && !owner.Holding && owner.Deciding == null && !working)
-                    RoomMessage(owner, MoreWork ? "正在处理 " + RunningCount + " 项任务" : job.State,
+                    RoomMessage(owner, MoreWork ? ActiveTaskCount(RunningCount) : job.State,
                         owner.Muted ? "可继续打字。" : job.Result);
                 if (!MoreWork && !working && room == null && drawing == null && liveCancel == null && flow == null)
                     poll.Stop();

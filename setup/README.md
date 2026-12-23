@@ -1,6 +1,6 @@
-# RCEasyControl 1.3.6 安装与维护
+# RCEasyControl 1.3.7 安装与维护
 
-[下载安装包](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.6/RCEasyControl-1.3.6-windows-x64-setup.exe) · [下载校验](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.6/SHA256SUMS.txt) · [发布页](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.3.6)
+[下载安装包](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.7/RCEasyControl-1.3.7-windows-x64-setup.exe) · [下载校验](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.7/SHA256SUMS.txt) · [发布页](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.3.7)
 
 ## 安装
 
@@ -11,7 +11,7 @@
 3. 从开始菜单打开 **RCEasyControl**。首次打开 **连接模型** 时，可以点 **试试离线示例**。 [使用指南](../docs/guide.md)
 
 ```powershell
-Get-FileHash -LiteralPath .\RCEasyControl-1.3.6-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash -LiteralPath .\RCEasyControl-1.3.7-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 ## 更新、修复和卸载
@@ -27,7 +27,7 @@ Get-FileHash -LiteralPath .\RCEasyControl-1.3.6-windows-x64-setup.exe -Algorithm
 使用 Visual Studio 2022 或 Build Tools 2022 的 MSBuild、Roslyn 和 .NET Framework 4.8。先构建 x64 应用，再从源码根目录打包。载荷目录至少包含同版 `RCEasyControl.exe` 和 `RCEasyControl.Capture.dll`。分发时一并提供 `THIRD-PARTY-NOTICES.txt`。若附带可选图形模块，使用与本版校验值匹配的二进制。将输出放在载荷目录外。 [构建指南](../docs/build.md) · [RCG API](../docs/rcg-api.md)
 
 ```powershell
-.\setup\build.ps1 -Payload .\bin -OutFile .\dist\RCEasyControl-1.3.6-windows-x64-setup.exe -Version 1.3.6
+.\setup\build.ps1 -Payload .\bin -OutFile .\dist\RCEasyControl-1.3.7-windows-x64-setup.exe -Version 1.3.7
 ```
 
 可用 `-WorkDirectory` 指定构建临时目录。安装器测试可通过 `setup/test.ps1` 在独立工作目录运行。

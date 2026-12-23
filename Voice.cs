@@ -241,7 +241,8 @@ public sealed class PilotVoice : IDisposable
 
     internal sealed class InputMeter
     {
-        int peak;
+        int peak, receivedPcm;
+        internal bool HasPcm => Volatile.Read(ref receivedPcm) != 0;
         private Action<byte[], int, int> pcm;
         private Action<string> hypothesis;
 
@@ -275,6 +276,7 @@ public sealed class PilotVoice : IDisposable
 
         internal void Sample(byte[] pcm, int offset, int bytes)
         {
+            if (!HasPcm) Volatile.Write(ref receivedPcm, 1);
             int largest = 0;
             for (int i = offset, end = offset + bytes - 1; i < end; i += 2)
             {

@@ -24,6 +24,7 @@ static class PilotPointer
     const int DoubleClick = 0x0203, MouseWheel = 0x020A, HitTest = 0x0084, CancelMode = 0x001F;
     const int LeftButton = 1, WheelNotch = 120, MessageTimeoutMs = 180, CleanupTimeoutMs = 100;
     const int CaptureTimeoutMs = 4500, ActionTimeoutMs = 6000;
+    const int Layered = 0x80000, AmbiguousStyles = 0x20 | 0x400000 | 0x08000000;
     static readonly IntPtr PhysicalDpi = new IntPtr(-4);
     static readonly ConditionalWeakTable<View, Observation> Observations = new ConditionalWeakTable<View, Observation>();
     static readonly HashSet<IntPtr> applying = new HashSet<IntPtr>(), capturing = new HashSet<IntPtr>();
@@ -40,7 +41,7 @@ static class PilotPointer
 
     // Anchor the actual image to its desktop, geometry and DPI before showing it.
     // A view that cannot be safely bound remains useful for reading.
-    internal static bool Bind(View v)
+    internal static bool Bind(View v, bool foreground = false)
     {
         try
         {
@@ -49,7 +50,7 @@ static class PilotPointer
             {
                 CheckDesktop();
                 CheckProcess(v.target);
-                var p = ReadPlacement(v.target, IntPtr.Zero);
+                var p = ReadPlacement(v.target, IntPtr.Zero, foreground);
                 double x, y;
                 Unscaled(v.image, p.Frame, out x, out y);
                 var source = v.target;
@@ -61,19 +62,19 @@ static class PilotPointer
         catch (Exception) { return false; }
     }
 
-    public static void Validate(View v, PointAction action)
+    public static void Validate(View v, PointAction action, bool foreground = false)
     {
         try
         {
             RequireWorker();
             using (new DpiScope(PhysicalDpi))
             {
-                var request = new Request(v, action);
+                var request = new Request(v, action, foreground);
                 var path = RoutePath(request);
                 lock (request.Observation)
                 {
                     Require(!request.Observation.Used, "此截图已用于操作，请重新观察。");
-                    request.Observation.Validated = new Validation(request.Op, request.Delta, path);
+                    request.Observation.Validated = new Validation(request, path);
                 }
             }
         }
@@ -81,7 +82,8 @@ static class PilotPointer
         catch (Exception e) { throw new PointerFailure("无法验证图片坐标操作。", e); }
     }
 
-    public static void Apply(View v, PointAction action, CancellationToken ct, Action beforeDispatch = null, int dragDelay = 12)
+    public static void Apply(View v, PointAction action, CancellationToken ct, Action beforeDispatch = null,
+        int dragDelay = 12, bool foreground = false)
     {
         RequireWorker();
         Require(dragDelay >= 4 && dragDelay <= 32, "拖动间隔无效。");
@@ -93,7 +95,7 @@ static class PilotPointer
             CheckStop(ct, clock);
             using (new DpiScope(PhysicalDpi))
             {
-                var request = new Request(v, action) { BeforeDispatch = beforeDispatch };
+                var request = new Request(v, action, foreground) { BeforeDispatch = beforeDispatch };
                 var path = RoutePath(request);
                 lock (request.Observation)
                 {
@@ -113,6 +115,7 @@ static class PilotPointer
                 {
                     Require(path[i].Same(verified[i]), "目标控件位置已改变，请重新观察。");
                     ProbeClient(request, path[i], ct, clock);
+                    CheckVisiblePath(request, path[i]);
                 }
 
                 CheckAge(request.ObservedAt);
@@ -175,7 +178,7 @@ static class PilotPointer
         finally { Leave(applying, key); }
     }
 
-    sealed class PointerFailure : InvalidOperationException
+    internal sealed class PointerFailure : InvalidOperationException
     {
         public PointerFailure(string message, Exception inner = null) : base(message, inner) { }
     }
@@ -226,18 +229,21 @@ static class PilotPointer
     {
         readonly string op;
         readonly int delta;
+        readonly bool foreground;
         readonly Route[] path;
 
-        public Validation(string op, int delta, Route[] path)
+        public Validation(Request request, Route[] path)
         {
-            this.op = op;
-            this.delta = delta;
+            op = request.Op;
+            delta = request.Delta;
+            foreground = request.Foreground;
             this.path = path;
         }
 
         public void Check(Request request, Route[] current)
         {
-            Require(op == request.Op && (op != "scroll" || delta == request.Delta) && current.Length == path.Length,
+            Require(foreground == request.Foreground && op == request.Op &&
+                (op != "scroll" || delta == request.Delta) && current.Length == path.Length,
                 "操作参数与已验证请求不同，请重新确认。");
             for (int i = 0; i < path.Length; i++)
                 Require(current[i].Same(path[i]), "操作坐标或控件与已验证请求不同，请重新确认。");
@@ -254,15 +260,17 @@ static class PilotPointer
         public readonly ExactPixels Picture;
         public readonly string Op;
         public readonly int Delta;
+        public readonly bool Foreground;
         public readonly Pixel[] Pixels;
 
-        public Request(View view, PointAction action)
+        public Request(View view, PointAction action, bool foreground)
         {
             Require(view != null && view.image != null && view.target != null && !view.truncated,
                 "图片坐标操作需要通过隐私检查的完整窗口截图。");
             Require(action != null, "缺少图片坐标操作。");
             Op = action.op;
             Delta = action.delta;
+            Foreground = foreground;
             Require(Op == "click" || Op == "double" || Op == "scroll" || Op == "drag", "不支持的图片坐标操作。");
             Require(Op != "scroll" || (Delta != 0 && Delta >= -273 && Delta <= 273), "滚轮格数须为 -273 至 273 的非零整数。");
             ObservedAt = view.created;
@@ -273,7 +281,7 @@ static class PilotPointer
             Target = new Target { H = target.H, Pid = target.Pid, Start = target.Start, Title = target.Title, Exe = target.Exe };
             CheckDesktop();
             CheckProcess(Target);
-            Position = ReadPlacement(Target, IntPtr.Zero);
+            Position = ReadPlacement(Target, IntPtr.Zero, foreground);
             double scaleX, scaleY;
             Picture = Unscaled(image, Position.Frame, out scaleX, out scaleY);
             var start = ToPixel(image, Picture, scaleX, scaleY, action.x, action.y);
@@ -370,11 +378,11 @@ static class PilotPointer
                     stop.Token.ThrowIfCancellationRequested();
                     CheckDesktop();
                     CheckProcess(request.Target);
-                    Require(request.Position.Same(ReadPlacement(request.Target, IntPtr.Zero)), "窗口在截图复检前已改变。");
+                    RequirePlacement(request, IntPtr.Zero);
                     // Recheck privacy before collecting another frame. The image stays in this process.
                     var fresh = Desktop.Scan(request.Target, true, stop.Token, true, false, 1440,
                         area, request.Picture.PixelWidth, request.Picture.PixelHeight);
-                    Require(request.Position.Same(ReadPlacement(request.Target, IntPtr.Zero)), "窗口在截图复检时已改变。");
+                    RequirePlacement(request, IntPtr.Zero);
                     Require(fresh.image.Format == PixelFormats.Bgra32 && fresh.image.PixelWidth == area.Width &&
                         fresh.image.PixelHeight == area.Height && fresh.crop == area, "操作区域尺寸已改变，请重新读取。");
                     return fresh.image;
@@ -459,18 +467,20 @@ static class PilotPointer
         {
             var route = FindReceiver(request, request.Pixels[i]);
             Require(route.Same(path[i]), "目标控件、位置或边界已变化，操作已停止。");
+            CheckVisiblePath(request, route);
             return route;
         }
     }
 
     static void RequirePlacement(Request request, IntPtr allowCapture)
     {
-        Require(request.Position.Same(ReadPlacement(request.Target, allowCapture)), "窗口边框、位置或 DPI 已改变，请重新观察。");
+        Require(request.Position.Same(ReadPlacement(request.Target, allowCapture, request.Foreground)),
+            "窗口边框、位置或 DPI 已改变，请重新观察。");
     }
 
-    static Placement ReadPlacement(Target target, IntPtr allowCapture)
+    static Placement ReadPlacement(Target target, IntPtr allowCapture, bool foreground)
     {
-        uint thread = CheckWindow(target.H, target, 0);
+        uint thread = CheckWindow(target.H, target, 0, foreground, out bool layered);
         Require(GetWindow(target.H, 4) == IntPtr.Zero, "已停止对拥有者弹窗的图片坐标操作。");
         var popup = GetLastActivePopup(target.H);
         Require(popup == target.H || !Native.IsWindowVisible(popup), "目标窗口上有活动弹窗，请先处理弹窗。");
@@ -494,10 +504,11 @@ static class PilotPointer
             Require(GetClientRect(target.H, out client) && client.Valid && ClientToScreen(target.H, ref origin),
                 "无法验证窗口客户端边界。");
         }
-        return new Placement { Frame = frame, Outer = outer, Client = client, Origin = origin, Context = context, Dpi = dpi, Thread = thread };
+        return new Placement { Frame = frame, Outer = outer, Client = client, Origin = origin,
+            Context = context, Dpi = dpi, Thread = thread, Layered = layered };
     }
 
-    static uint CheckWindow(IntPtr hwnd, Target target, uint expectedThread)
+    static uint CheckWindow(IntPtr hwnd, Target target, uint expectedThread, bool foreground, out bool layered)
     {
         int pid;
         uint thread = Native.GetWindowThreadProcessId(hwnd, out pid);
@@ -505,8 +516,12 @@ static class PilotPointer
             Native.GetAncestor(hwnd, 2) == target.H && Native.IsWindowVisible(hwnd) && IsWindowEnabled(hwnd) && !Native.IsIconic(hwnd),
             "目标窗口或控件已关闭、隐藏、禁用或改变身份。");
         int style = GetWindowLongW(hwnd, -16), ex = GetWindowLongW(hwnd, -20);
-        // Transparent, layered, mirrored and non-activating surfaces have ambiguous visual hit testing.
-        Require((ex & (0x20 | 0x80000 | 0x400000 | 0x08000000)) == 0, "目标窗口样式不支持可靠的图片坐标定位。");
+        layered = (ex & Layered) != 0;
+        int unsupported = ex & (AmbiguousStyles | (foreground ? 0 : Layered));
+        if (unsupported != 0)
+            TraceBook.Mark(TraceEvent.PointStyle, unsupported);
+        Require(unsupported == 0, layered && !foreground && (ex & AmbiguousStyles) == 0
+            ? "这个窗口需要切到前台才能核对画面落点。" : "这个窗口的落点无法可靠定位。");
         Require(hwnd != GetDesktopWindow() && hwnd != GetShellWindow(), "系统桌面不支持图片坐标操作。");
         string cls = ClassName(hwnd);
         Require(cls != "#32768" && cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd" && cls != "WorkerW" && cls != "Progman",
@@ -537,9 +552,11 @@ static class PilotPointer
             "目标 DPI 坐标映射不确定。");
         Pack(screen); // WM_NCHITTEST and WM_MOUSEWHEEL use signed screen coordinates.
         var window = root;
+        bool layered = false;
         for (int i = 0; i < 32; i++)
         {
-            CheckWindow(window, request.Target, position.Thread);
+            CheckWindow(window, request.Target, position.Thread, request.Foreground, out bool windowLayered);
+            layered |= windowLayered;
             Require(AreDpiAwarenessContextsEqual(position.Context, GetWindowDpiAwarenessContext(window)) &&
                 GetDpiForWindow(window) == position.Dpi, "子控件 DPI 与目标窗口不一致。");
             var client = screen;
@@ -551,7 +568,8 @@ static class PilotPointer
             var child = ChildWindowFromPointEx(window, client, 1);
             Require(child != IntPtr.Zero, "无法确定坐标对应的子控件。");
             if (child == window)
-                return new Route { Window = window, Screen = screen, Client = client, Bounds = bounds, Class = ClassName(window) };
+                return new Route { Window = window, Screen = screen, Physical = physical, Client = client,
+                    Bounds = bounds, Class = ClassName(window), Layered = layered };
             window = child;
         }
         throw new PointerFailure("子控件层级过深，无法安全确认落点。");
@@ -563,16 +581,23 @@ static class PilotPointer
         var root = request.Target.H;
         using (new DpiScope(request.Position.Context))
         {
-            CheckWindow(root, request.Target, request.Position.Thread);
+            CheckWindow(root, request.Target, request.Position.Thread, request.Foreground, out _);
             Require(Send(root, HitTest, 0, Pack(route.Screen), Math.Min(MessageTimeoutMs, Remaining(clock))) == new IntPtr(1),
                 "所选坐标属于窗口的非客户端区域。");
             if (route.Window == root)
                 return;
             CheckStop(ct, clock);
-            CheckWindow(route.Window, request.Target, request.Position.Thread);
+            CheckWindow(route.Window, request.Target, request.Position.Thread, request.Foreground, out _);
             Require(Send(route.Window, HitTest, 0, Pack(route.Screen), Math.Min(MessageTimeoutMs, Remaining(clock))) == new IntPtr(1),
                 "所选坐标属于控件的非客户端区域。");
         }
+    }
+
+    static void CheckVisiblePath(Request request, Route route)
+    {
+        if (!route.Layered) return;
+        Require(Native.GetForegroundWindow() == request.Target.H && WindowFromPhysicalPoint(route.Physical) == route.Window,
+            "画面落点被遮挡或目标已离开前台，请重新观察。");
     }
 
     static void SendAction(Request request, IntPtr receiver, int message, int flags, Pixel point, CancellationToken ct,
@@ -581,7 +606,7 @@ static class PilotPointer
         using (new DpiScope(request.Position.Context))
         {
             CheckDesktop();
-            CheckWindow(receiver, request.Target, request.Position.Thread);
+            CheckWindow(receiver, request.Target, request.Position.Thread, request.Foreground, out _);
             var parameter = Pack(point);
             CheckStop(ct, clock);
             int timeout = Math.Min(MessageTimeoutMs, Remaining(clock));
@@ -762,18 +787,21 @@ static class PilotPointer
         public Pixel Origin;
         public IntPtr Context;
         public uint Dpi, Thread;
+        public bool Layered;
         public bool Same(Placement other) => Dpi == other.Dpi && Thread == other.Thread && Frame.Same(other.Frame) &&
-            Outer.Same(other.Outer) && Client.Same(other.Client) && Origin.Same(other.Origin) && AreDpiAwarenessContextsEqual(Context, other.Context);
+            Outer.Same(other.Outer) && Client.Same(other.Client) && Origin.Same(other.Origin) &&
+            Layered == other.Layered && AreDpiAwarenessContextsEqual(Context, other.Context);
     }
 
     struct Route
     {
         public IntPtr Window;
-        public Pixel Screen, Client;
+        public Pixel Screen, Physical, Client;
         public Box Bounds;
         public string Class;
+        public bool Layered;
         public bool Same(Route other) => Window == other.Window && Screen.Same(other.Screen) && Client.Same(other.Client) &&
-            Bounds.Same(other.Bounds) && Class == other.Class;
+            Physical.Same(other.Physical) && Bounds.Same(other.Bounds) && Class == other.Class && Layered == other.Layered;
     }
 
     [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
@@ -787,6 +815,7 @@ static class PilotPointer
     [DllImport("user32")] static extern bool ClientToScreen(IntPtr window, ref Pixel point);
     [DllImport("user32")] static extern bool ScreenToClient(IntPtr window, ref Pixel point);
     [DllImport("user32")] static extern IntPtr ChildWindowFromPointEx(IntPtr window, Pixel point, uint flags);
+    [DllImport("user32")] static extern IntPtr WindowFromPhysicalPoint(Pixel point);
     [DllImport("user32")] static extern bool IsWindowEnabled(IntPtr window);
     [DllImport("user32")] static extern IntPtr GetWindow(IntPtr window, uint command);
     [DllImport("user32")] static extern IntPtr GetLastActivePopup(IntPtr window);

@@ -136,7 +136,7 @@ internal sealed class SpeechIntake : IDisposable
     readonly Action<SpokenPhrase> dispatch;
     readonly Action<bool> local;
     readonly Func<bool> permitted;
-    int offset, count, start, loud, quiet, span, epoch;
+    int offset, count, start, loud, soft, quiet, span, epoch;
     long lastVoice, recognizedAt, sealedAt, startedAt;
     bool closed, active, submitted, cloudUnavailable, requireOnset, hadPcm, audioSent;
     string prior = "", final = "", lastPartial = "";
@@ -231,6 +231,7 @@ internal sealed class SpeechIntake : IDisposable
         requireOnset = false;
         startedAt = lastVoice = now();
         quiet = span = 0;
+        TraceBook.Mark(TraceEvent.SpeechOnset);
         pause(++epoch);
         Prepare();
         for (int i = 0; i < count; i++) Add(history[(start - count + i + HistoryFrames) % HistoryFrames]);
@@ -258,23 +259,33 @@ internal sealed class SpeechIntake : IDisposable
     }
     void ObserveFrame()
     {
-        long sum = 0;
+        long sum = 0, dc = 0;
         for (int p = 0; p < frame.Length; p += 2)
         {
             int sample = unchecked((short)(frame[p] | frame[p + 1] << 8));
             sum += (long)sample * sample;
+            dc += sample;
         }
-        double rms = Math.Sqrt(sum / (FrameBytes / 2.0));
-        bool voiced = rms >= Math.Max(active && !submitted ? 205 : 360, floor * (active && !submitted ? 2.2 : 3.1));
-        if (!voiced && (!active || submitted))
+        const double samples = FrameBytes / 2.0;
+        double mean = dc / samples, power = sum / samples;
+        double rms = Math.Sqrt(power);
+        bool following = active && !submitted;
+        double ratio = following ? 2.2 : 3.1;
+        bool voiced = rms >= Math.Max(following ? 205 : 360, floor * ratio);
+        // A quiet microphone still carries alternating speech energy. Require
+        // sustained evidence at this lower threshold and exclude DC offsets.
+        double softThreshold = Math.Max(following ? 120 : 160, floor * ratio);
+        bool softVoice = power - mean * mean >= softThreshold * softThreshold;
+        if (!voiced && !softVoice && !following)
             floor = Math.Min(420, .96 * floor + .04 * rms);
         loud = voiced ? Math.Min(loud + 1, 3) : 0;
+        soft = softVoice ? Math.Min(soft + 1, 4) : 0;
         if (!active || submitted)
         {
             Buffer.BlockCopy(frame, 0, history[start], 0, FrameBytes);
             start = (start + 1) % HistoryFrames;
             count = Math.Min(HistoryFrames, count + 1);
-            if (loud < 2) return;
+            if (loud < 2 && soft < 4) return;
             if (submitted)
             {
                 // Keep the earlier segment only as pending local context. The
@@ -287,7 +298,7 @@ internal sealed class SpeechIntake : IDisposable
             return;
         }
         span++;
-        if (voiced) { lastVoice = now(); quiet = 0; }
+        if (voiced || softVoice) { lastVoice = now(); quiet = 0; }
         else quiet++;
         // Do not forward an unbounded tail if recognition stalls.
         if (quiet <= SilenceFrames + 3 && span <= MaxTurnFrames) Add(frame);
@@ -430,7 +441,7 @@ internal sealed class SpeechIntake : IDisposable
             Array.Clear(frame, 0, frame.Length);
             ClearHistory();
             // Keep byte alignment if a provider split a sample at an odd byte.
-            loud = 0;
+            loud = soft = 0;
         }
         requireOnset = clear && hadPcm;
         active = submitted = audioSent = false;

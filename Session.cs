@@ -199,6 +199,7 @@ sealed partial class Session
         public void Dispose() => Interlocked.Exchange(ref owner, null)?.Dispose();
     }
     internal Func<bool,CancellationToken,Task<DispatchPermit>> EnterForeground { get; set; }
+    internal bool ForegroundPoints => !Strict && EnterForeground != null;
     internal Task CheckDirection(CancellationToken token) => WaitForDirection?.Invoke(token) ?? Task.CompletedTask;
     void ReportOperation(Frame frame, Item control, PointAction point, bool sent)
     {
@@ -439,7 +440,7 @@ sealed partial class Session
                 Activity.RecordPhase(ActivityJournal.PhaseKind.Graphics, TimeSpan.FromTicks(f.View.copyUs * 10L), true);
             Check(ct);
             f.MarkPosition();
-            f.PointGrant = image && allowPoint && Points && PilotPointer.Bind(f.View);
+            f.PointGrant = image && allowPoint && Points && PilotPointer.Bind(f.View, ForegroundPoints);
             if (ocr)
             {
                 var decode = Stopwatch.StartNew();
@@ -579,7 +580,7 @@ sealed partial class Session
         if (point != null)
         {
             Desktop.Require(Points && expected.PointGrant && v.image != null && ask != null, "画面操作需要画面授权和逐次确认。");
-            await Task.Run(() => PilotPointer.Validate(v, point), ct).ConfigureAwait(false);
+            await Task.Run(() => PilotPointer.Validate(v, point, ForegroundPoints), ct).ConfigureAwait(false);
             review = new Review
             {
                 Snapshot = expected,
@@ -689,7 +690,8 @@ sealed partial class Session
             await Task.Run(() =>
             {
                 if (point != null)
-                    PilotPointer.Apply(v, point, ct, BeforeDispatch, Pace == ActionPace.Fast ? 5 : Pace == ActionPace.Deliberate ? 24 : 12);
+                    PilotPointer.Apply(v, point, ct, BeforeDispatch,
+                        Pace == ActionPace.Fast ? 5 : Pace == ActionPace.Deliberate ? 24 : 12, turn != null);
                 else if (checkAfter.HasValue && i.wpfCheckBox)
                     Desktop.Apply(v, step, ct, directOnly, PrepareWpfToggle, verifyObservation, BeforeDispatch);
                 else

@@ -20,7 +20,7 @@ static class PointerChecks
     const int Move = 0x0200, Down = 0x0201, Up = 0x0202, Double = 0x0203, Wheel = 0x020A, Cancel = 0x001F;
     const int Shift = 1, Repaint = 2, GrowFrame = 3, Disable = 4, Enable = 5, ShowSecret = 6, HideSecret = 7;
     const int SlowDown = 8, NormalDown = 9, CloseFixture = 10, Affinity = 11, NoAffinity = 12, SlowHit = 13, NormalHit = 14;
-    const int CaptionHit = 15;
+    const int CaptionHit = 15, MakeLayered = 16, MakeTransparent = 17, ActivateFixture = 18;
     const int Near = 0, Far = 1, Other = 2;
     static readonly System.Drawing.Point[] ClientPoints = {
         new System.Drawing.Point(75, 70), new System.Drawing.Point(330, 175), new System.Drawing.Point(510, 70)
@@ -54,6 +54,8 @@ static class PointerChecks
                 Exercise(fixture);
             using (var fixture = new FixtureProcess(output, true))
                 CheckUnaware(fixture);
+            using (var fixture = new FixtureProcess(output, false))
+                CheckLayered(fixture);
             long[] elapsed = actionTimes.OrderBy(t => t).ToArray();
             Require(stableForeground > 0 && stableCursor > 0, "no stable desktop samples during pointer actions");
             Console.WriteLine("PASS: RCEasyControl pointer, {0} successful actions, Apply min/median/max {1}/{2}/{3} ms.",
@@ -66,6 +68,30 @@ static class PointerChecks
             Console.Error.WriteLine(e);
             return 1;
         }
+    }
+
+    static void CheckLayered(FixtureProcess fixture)
+    {
+        fixture.Command(MakeLayered);
+        var view = fixture.Observe();
+        var click = fixture.Coordinates(view, "click", Near);
+        fixture.ExpectEmpty(() => Refuse(() => PilotPointer.Validate(view, click), "切到前台"));
+        PilotPointer.Validate(view, click, foreground: true);
+        fixture.ExpectEmpty(() => Refuse(() => PilotPointer.Apply(view, click, CancellationToken.None,
+            foreground: true), "前台"));
+        fixture.Command(ActivateFixture);
+        Require(SpinWait.SpinUntil(() => Native.GetForegroundWindow() == view.target.H, 1500), "layered fixture foreground");
+        view = fixture.Observe();
+        click = fixture.Coordinates(view, "click", Near);
+        PilotPointer.Validate(view, click, foreground: true);
+        int offset = fixture.Count;
+        PilotPointer.Apply(view, click, CancellationToken.None, foreground: true);
+        Sequence(fixture.Since(offset), Down, Up);
+        fixture.Command(MakeTransparent);
+        view = fixture.Observe();
+        click = fixture.Coordinates(view, "click", Near);
+        fixture.ExpectEmpty(() => Refuse(() => PilotPointer.Validate(view, click, foreground: true), "无法可靠定位"));
+        Console.WriteLine("PASS: layered child accepts a verified foreground click and refuses background or transparent input.");
     }
 
     static void Exercise(FixtureProcess fixture)
@@ -512,6 +538,18 @@ static class PointerChecks
                     case CaptionHit:
                         primary.IsCaption = true;
                         break;
+                    case MakeLayered:
+                        SetWindowLongW(primary.Handle, -20, GetWindowLongW(primary.Handle, -20) | 0x80000);
+                        Require(SetLayeredWindowAttributes(primary.Handle, 0, 255, 2), "fixture layer setup");
+                        primary.Refresh();
+                        DwmFlush();
+                        break;
+                    case MakeTransparent:
+                        SetWindowLongW(primary.Handle, -20, GetWindowLongW(primary.Handle, -20) | 0x20);
+                        break;
+                    case ActivateFixture:
+                        SetForegroundWindow(Handle);
+                        break;
                     case CloseFixture:
                         BeginInvoke((Action)Close);
                         break;
@@ -634,6 +672,10 @@ static class PointerChecks
     [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32")] static extern bool LogicalToPhysicalPointForPerMonitorDPI(IntPtr window, ref System.Drawing.Point point);
     [DllImport("user32")] static extern bool SetWindowDisplayAffinity(IntPtr window, uint affinity);
+    [DllImport("user32")] static extern int SetWindowLongW(IntPtr window, int index, int value);
+    [DllImport("user32")] static extern int GetWindowLongW(IntPtr window, int index);
+    [DllImport("user32")] static extern bool SetLayeredWindowAttributes(IntPtr window, uint key, byte alpha, uint flags);
+    [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32")] static extern bool SetWindowPos(IntPtr window, IntPtr insert, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32", CharSet = CharSet.Unicode)]
     static extern IntPtr SendMessageTimeout(IntPtr window, int message,

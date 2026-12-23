@@ -1,13 +1,7 @@
-# RCEasyControl v1.3.6
+# RCEasyControl v1.3.7
 
-- 切换模型时先提交加密的主设置。即使两份备份都被占用或设为只读，也能保存切换结果。详细日志会分别记录暂缓轮换的备份。
-- 安装和升级会刷新桌面、开始菜单以及指向当前安装程序的任务栏固定图标，统一使用现有的 Mon3tr 图标。
+- **连续操作应用窗口。** 前台模式支持在分层窗口内核对画面落点。系统命中的控件、画面像素和窗口身份均核对通过后才会投递。落点校验失败时，剩余轮次允许的情况下会尝试从窗口现有控件继续规划。
+- **连续收音。** 安静环境下可以识别更轻的起句。增强听写异常后优先尝试可用的备用识别器，浮窗和详细日志能区分设备未提供采样、采样安静和已检测到说话的情况。
+- **安装与更新。** Windows x64 安装包及便携包均包含 RCG API，可从应用内检查更新。
 
-[安装版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.6/RCEasyControl-1.3.6-windows-x64-setup.exe) · [便携版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.6/RCEasyControl-1.3.6-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.6/SHA256SUMS.txt)
-
-适用于 Windows 10 2004 及以上或 Windows 11 x64，需要 .NET Framework 4.8。已安装的应用可从 **设置 → 软件更新** 获取。安装包未做 Authenticode 签名，应用内更新验证单独签名的更新清单和安装包摘要。
-
-## English
-
-- Commits encrypted primary settings before refreshing recovery copies. Locked or read-only recovery copies can be refreshed on a later save.
-- Refreshes the desktop, Start menu and matching taskbar pin icons when installing or upgrading.
+[安装版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.7/RCEasyControl-1.3.7-windows-x64-setup.exe) · [便携版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.7/RCEasyControl-1.3.7-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.7/SHA256SUMS.txt)

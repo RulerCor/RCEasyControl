@@ -342,10 +342,10 @@ sealed class Runbook
             approved.Add(p.Key, p.Value);
     }
     internal static bool PreviousMatch(Item a, Item b) => a != null && b != null && a.id == b.id && a.direct && b.direct && Desktop.SameItem(a, b);
-    async Task<Frame> Read(bool image, CancellationToken ct)
+    async Task<Frame> Read(bool image, CancellationToken ct, bool allowPoint = true)
     {
         Phase("读取窗口");
-        var f = await Scope.Read(image, image && Scope.Ocr, ct);
+        var f = await Scope.Read(image, image && Scope.Ocr, ct, allowPoint);
         ct.ThrowIfCancellationRequested();
         Show(f);
         return f;
@@ -476,7 +476,17 @@ sealed class Runbook
         }
         int count = ai ? ModelLimit : script.Length;
         string prior = null;
-        bool explainedLimit = false, reconsidered = false;
+        bool explainedLimit = false, reconsidered = false, retryWithControls = false;
+        async Task<Frame> ReadAfterMiss()
+        {
+            retryWithControls = true;
+            const string reason = "画面落点未通过核对，操作未发出。请根据现有控件重新规划，找不到可用控件时说明原因。";
+            history.Add(reason);
+            Note(reason);
+            prior = null;
+            TraceBook.Mark(TraceEvent.RetryRead);
+            return await Read(visual, ct, false).ConfigureAwait(false);
+        }
         for (int index = 0; index < count; index++)
         {
             ct.ThrowIfCancellationRequested();
@@ -581,7 +591,7 @@ sealed class Runbook
                     CanRequestView = adaptive && !visual && !frame.View.controlsOnly && !usedRoutine && !constrained && index + 1 < count,
                     ReferentId = referenced?.id ?? 0,
                     Directions = Model.Directions,
-                    AllowPoint = Scope.Points && frame.PointGrant,
+                    AllowPoint = Scope.Points && frame.PointGrant && !retryWithControls,
                     BackgroundOnly = Scope.Strict
                 };
                 if (PriorUserRequests?.Count > 0)
@@ -673,8 +683,8 @@ sealed class Runbook
                 frame = await Read(true, ct);
             if (point == null)
                 item = Desktop.ResolveSnapshot(frame.View, step);
-            else
-                await Task.Run(() => PilotPointer.Validate(frame.View, point), ct);
+            else if (Dry)
+                await Task.Run(() => PilotPointer.Validate(frame.View, point, Scope.ForegroundPoints), ct);
             string summary = item != null ? step.Summary(item) : Instruction.PointSummary(point);
             if (Dry)
             {
@@ -741,7 +751,15 @@ sealed class Runbook
                     return ask(review);
                 }, ct, verifyObservation: view => Referent.RevalidateForDispatch(view, DateTime.UtcNow), checkAfter: desired);
             }
-            else frame = await Scope.Act(frame, step, point, full, ask, ct);
+            else
+            {
+                try { frame = await Scope.Act(frame, step, point, full, ask, ct); }
+                catch (PilotPointer.PointerFailure) when (point != null && submitted && !retryWithControls && index + 1 < count)
+                {
+                    frame = await ReadAfterMiss();
+                    continue;
+                }
+            }
             ct.ThrowIfCancellationRequested();
             Steps++;
             Note(summary + "   ·   " + frame.Elapsed + " ms");

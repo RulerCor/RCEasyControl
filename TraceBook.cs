@@ -27,7 +27,8 @@ internal enum TraceEvent
     RetryRead, SwitchModel, SaveConflict, DataRecovery, DeviceStall, UiApplyFailure,
     LiveServiceError, VoiceRelease, NoControls, SelectionChanged, TaskRoute, TurnFailure, ModelAnswer,
     SurfaceIntent, IconInvoked, SurfaceMiss, SurfaceAmbiguous, SurfaceUncertain, LaunchRequested,
-    ActivateWindow, RestoreRequest, RestoreTimeout, TargetChanged, OlderBackupDeferred, BackupDeferred
+    ActivateWindow, RestoreRequest, RestoreTimeout, TargetChanged, OlderBackupDeferred, BackupDeferred,
+    PointStyle, VoicePcm, VoiceSignal, VoiceQuiet, SpeechOnset, VoiceInputFailure
 }
 
 internal static class TraceBook
@@ -363,6 +364,12 @@ internal static class TraceBook
         TraceEvent.RestoreRequest => "请求还原窗口",
         TraceEvent.RestoreTimeout => "等候还原超时",
         TraceEvent.TargetChanged => "目标身份已变化",
+        TraceEvent.PointStyle => "落点受窗口样式限制 · 样式位",
+        TraceEvent.VoicePcm => "收到首批麦克风采样",
+        TraceEvent.VoiceSignal => "检测到麦克风信号 · 峰值",
+        TraceEvent.VoiceQuiet => "暂未检测到声音 · 是否收到采样",
+        TraceEvent.SpeechOnset => "检测到语音起句",
+        TraceEvent.VoiceInputFailure => "麦克风读取异常",
         _ => what.ToString()
     };
     static bool Issue(Row row) =>

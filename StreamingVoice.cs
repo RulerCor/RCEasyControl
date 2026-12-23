@@ -81,6 +81,10 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
     internal const int HypothesesSignature = 0x52435632;
     internal const int BeginContinuousWithHypotheses = -4;
     private const string EngineError = "增强语音未能正常运行。请检查语音包，或在设置中改用 Windows 听写。";
+    internal sealed class DecoderFailure : InvalidOperationException
+    {
+        internal DecoderFailure(Exception cause) : base(EngineError, cause) { }
+    }
     private readonly object gate = new object();
     private readonly Func<PilotVoice.HoldAudioInput> open;
     private readonly CancellationTokenSource stop = new CancellationTokenSource();
@@ -262,7 +266,7 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                 }, token, segment != null)).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { }
-            catch (Exception) { failure = new InvalidOperationException(EngineError); }
+            catch (Exception error) { failure = new DecoderFailure(error); }
             finally
             {
                 lock (gate)
@@ -279,7 +283,11 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                     await producer.ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) { }
-                catch (Exception error) { failure = PilotVoice.AudioError(error); }
+                catch (Exception error)
+                {
+                    TraceBook.Mark(TraceEvent.VoiceInputFailure, failure: error);
+                    failure = PilotVoice.AudioError(error);
+                }
                 preview?.Reset();
                 lock (gate)
                 {

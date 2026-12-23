@@ -36,6 +36,7 @@ internal static class SpeechIntakeChecks
             (nameof(UnavailableResultWithoutLocalText), UnavailableResultWithoutLocalText),
             (nameof(FalseStarts), FalseStarts),
             (nameof(AdaptiveNoiseFloor), AdaptiveNoiseFloor),
+            (nameof(QuietSpeechAfterTyping), QuietSpeechAfterTyping),
             (nameof(PcmFramingAndTailLimit), PcmFramingAndTailLimit),
             (nameof(TextLimits), TextLimits),
             (nameof(TurnLimits), TurnLimits),
@@ -514,6 +515,39 @@ internal static class SpeechIntakeChecks
         Check(!f.Intake.Active && f.Turns.Single().FeedAttempts == 0, "An adapted noise floor must reject peaks that would trigger in quiet.");
         f.Frames(2, -1200);
         Check(f.Intake.Active && f.Pauses.Count == 1, "Speech above the adapted floor must still trigger onset.");
+    }
+
+    static void QuietSpeechAfterTyping()
+    {
+        using var f = new Fixture();
+        f.Intake.Warm();
+        f.Frames(24, 0);
+        f.Intake.Interrupt();
+        f.Intake.Hypothesis("上一次说的话");
+        Check(!f.Intake.Active, "A delayed hypothesis must not start audio after a typed turn.");
+        byte[] whisper = Pcm(185);
+        for (int i = 0; i < whisper.Length; i += 4)
+        {
+            whisper[i] = unchecked((byte)-185);
+            whisper[i + 1] = 255;
+        }
+        for (int i = 0; i < 3; i++)
+        {
+            f.Elapse(20);
+            f.Intake.Samples(whisper, 0, whisper.Length);
+        }
+        Check(!f.Intake.Active, "Brief low-level noises must not start a turn.");
+        f.Elapse(20);
+        f.Intake.Samples(whisper, 0, whisper.Length);
+        Check(f.Intake.Active && f.Pauses.Count == 1 && f.Turns.Last().FeedAttempts > 0,
+            "Sustained quiet speech should reopen audio and reach the real-time turn.");
+        f.Intake.Recognized(Save);
+        f.PollAfter(500);
+        var turn = f.Turns.Last();
+        Check(turn.Commits == 1, "Quiet speech should commit.");
+        f.Intake.Recognized("停");
+        f.ExpectPhrase(f.Intake.Epoch, "停");
+        Check(turn.Disposals == 1, "Local stop must withdraw the quiet turn.");
     }
 
     static void PcmFramingAndTailLimit()

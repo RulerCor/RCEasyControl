@@ -74,17 +74,36 @@ internal static class AuxVisualChecks
             bar.Show(37);
             var window = Field<Window>(bar, "surface");
             var shell = (Border)window.Content;
-            var meter = Field<Border>(bar, "meter");
+            var track = Field<Border>(bar, "track");
+            var meter = (FrameworkElement)track.Child;
+            var fill = Field<RectangleGeometry>(meter, "Shape");
             var state = Field<TextBlock>(bar, "state");
             var detail = Field<TextBlock>(bar, "detail");
             var handle = new WindowInteropHelper(window).Handle;
             const int styles = 0x080800A0; // NOACTIVATE | LAYERED | TOOLWINDOW | TRANSPARENT
             Require((GetWindowLong(handle, -20) & styles) == styles && !window.IsActive && !window.IsHitTestVisible &&
-                !window.ShowInTaskbar, "听写浮条的隔离窗口须穿透且不激活。");
+                !window.Focusable && !window.ShowActivated && !window.ShowInTaskbar,
+                "听写浮条的隔离窗口须穿透且不激活。");
             Require(state.FontSize >= 16 && detail.FontSize >= 16 && !detail.Text.Contains("37"), "状态与操作提示字号或编号错误。");
             Invoke(bar, "ApplyPalette", false);
-            await panel.AuxAudioLevels(bar, () => meter.Width);
+            var (quiet, loud, silence) = await panel.AuxAudioLevels(bar, () => fill.Rect.Width);
+            Require(quiet == SnapLevel(14) && loud == SnapLevel(42) && silence == 0,
+                $"合成 PCM 的听写电平不匹配: {quiet} / {loud} / {silence}");
+            await Layout(window);
+            var trackSize = track.RenderSize;
+            var statePosition = state.TranslatePoint(new Point(), shell);
+            bar.SetLevel(double.PositiveInfinity);
+            bar.SetLevel(double.NaN);
+            Require(fill.Rect.Width == SnapLevel(56), "最大电平应限制在轨道内并忽略 NaN。");
+            bar.SetLevel(-1);
+            Require(fill.Rect.Width == 0, "负电平应清空填充。");
             bar.SetLevel(41);
+            Require(meter.IsMeasureValid && meter.IsArrangeValid && track.IsMeasureValid && track.IsArrangeValid &&
+                window.IsMeasureValid && window.IsArrangeValid && track.RenderSize == trackSize &&
+                state.TranslatePoint(new Point(), shell) == statePosition,
+                "只更新电平填充不能触发布局或移动状态文字。");
+            Require(fill.Rect == new Rect(0, 0, SnapLevel(41), meter.ActualHeight) && fill.RadiusX == 2 && fill.RadiusY == 2,
+                "听写填充的宽度或圆角错误。");
             await Layout(window);
             var listen = Save(shell, "01-dictation-listening.png", backdrop: true);
             double min = Math.Min(Contrast(((SolidColorBrush)detail.Foreground).Color, Pixel(listen, 50, 44)),
@@ -93,15 +112,22 @@ internal static class AuxVisualChecks
             double stateHeight = state.ActualHeight;
             window.Width = 220;
             await Layout(window);
-            Require(state.ActualHeight <= stateHeight + 1 && Grid.GetRow(Field<Border>(bar, "track")) == 1,
+            Require(state.ActualHeight <= stateHeight + 1 && Grid.GetRow(track) == 1,
                 "窄浮条应把电平放到独立一行，给状态文字让出宽度。");
             Save(shell, "11-dictation-listening-220dip-200pct.png", scale: 2, backdrop: true);
+            Invoke(bar, "ApplyPalette", true);
+            await Layout(window);
+            Require(fill.Rect.Width == SnapLevel(41) && fill.RadiusX == 0 && fill.RadiusY == 0 &&
+                Same(Field<GeometryDrawing>(meter, "drawing").Brush, SystemColors.HighlightBrush),
+                "听写电平高对比填充应使用系统颜色和直角。");
+            Invoke(bar, "ApplyPalette", false);
             window.Width = 368;
             Console.WriteLine($"PASS 听写真窗口标志、合成 PCM 到电平、正文对比 ≥ {min:F2}:1");
 
             bar.Finish();
             bar.SetLevel(56);
-            Require(meter.Width == 0 && state.Text == "正在本机转写", "转写阶段不能继续显示录音电平。");
+            Require(fill.Rect.Width == 0 && track.Visibility == Visibility.Collapsed &&
+                state.Text == "正在本机转写", "转写阶段不能继续显示录音电平。");
             await Layout(window);
             Save(shell, "02-dictation-transcribing.png", backdrop: true);
             const string privateText = "Fixture transcript must never appear";
@@ -123,6 +149,12 @@ internal static class AuxVisualChecks
             await Task.Delay(2200);
             Require(!window.IsVisible, "结果提示应自动收起。");
             Console.WriteLine("PASS 处理、结束以及成功状态隔离正文，220 DIP／200% 高对比回切，自动关闭");
+
+            double SnapLevel(double width)
+            {
+                var dpi = VisualTreeHelper.GetDpi(meter).DpiScaleX;
+                return Math.Round(width * dpi) / dpi;
+            }
         }
         finally { bar.Close(); }
     }
@@ -317,7 +349,7 @@ internal static class AuxVisualChecks
 
 sealed partial class PanelUI
 {
-    internal async Task AuxAudioLevels(SpeechBar bar, Func<double> read)
+    internal async Task<(double Quiet, double Loud, double Silence)> AuxAudioLevels(SpeechBar bar, Func<double> read)
     {
         using var fixtureVoice = new PilotVoice(_ => throw new InvalidOperationException("测试禁止打开识别器。"), TimeSpan.FromSeconds(1));
         using var cancel = new CancellationTokenSource();
@@ -331,8 +363,7 @@ sealed partial class PanelUI
             double quiet = await Sample(new byte[] { 0, 8 });  // 2048 PCM gives a 25% peak.
             double loud = await Sample(new byte[] { 0, 72 });  // 18432 PCM gives a 75% peak.
             double silence = await Sample(new byte[] { 0, 0 });
-            if (quiet != 14 || loud != 42 || silence != 0)
-                throw new InvalidOperationException($"合成 PCM 的听写电平不匹配: {quiet} / {loud} / {silence}");
+            return (quiet, loud, silence);
         }
         finally
         {

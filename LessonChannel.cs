@@ -196,7 +196,7 @@ sealed class LessonChannel : IDisposable
             var encoded = await Task.Run(() =>
             {
                 token.ThrowIfCancellationRequested();
-                if (prior != null && !VisualDelta.Compare(prior, current, area, Meaningful, token).Changed)
+                if (prior != null && !VisualDelta.HasChanged(prior, current, area, Meaningful, token))
                     return null;
                 var chosen = Crop(current, area);
                 token.ThrowIfCancellationRequested();

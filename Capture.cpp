@@ -33,6 +33,21 @@ bool ValidSize(SizeInt32 size) {
         static_cast<size_t>(size.Width) * size.Height <= MaxPixels;
 }
 
+struct CaptureRegion {
+    SizeInt32 expected;
+    int left, top, width, height;
+
+    bool IsValid() const {
+        return ValidSize(expected) && left >= 0 && top >= 0 && width > 0 && height > 0 &&
+            left <= expected.Width - width && top <= expected.Height - height;
+    }
+
+    D3D11_BOX Box() const {
+        return {static_cast<UINT>(left), static_cast<UINT>(top), 0,
+            static_cast<UINT>(left + width), static_cast<UINT>(top + height), 1};
+    }
+};
+
 DWORD WindowIdentity(HWND window, DWORD& process) {
     return IsWindowVisible(window) && !IsIconic(window) && GetAncestor(window, GA_ROOT) == window
         ? GetWindowThreadProcessId(window, &process) : 0;
@@ -75,6 +90,12 @@ struct CaptureTarget {
         itemClosed = item.Closed(auto_revoke, [weakClosed](auto const&, auto const&) noexcept {
             if (auto event = weakClosed.lock()) SetEvent(event->get());
         });
+    }
+
+    bool IsCurrent() const {
+        DWORD currentProcess = 0;
+        return WaitForSingleObject(closed->get(), 0) == WAIT_TIMEOUT &&
+            WindowIdentity(window, currentProcess) == thread && currentProcess == process;
     }
 };
 
@@ -143,19 +164,20 @@ std::shared_ptr<CaptureDevice> GetDevice() {
     return cached;
 }
 
-PixelBuffer Readback(CaptureDevice& capture, const Direct3D11CaptureFrame& frame, SizeInt32 size) {
+PixelBuffer Readback(CaptureDevice& capture, const Direct3D11CaptureFrame& frame,
+    SizeInt32 size, const D3D11_BOX& region) {
     auto access = frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
     com_ptr<ID3D11Texture2D> gpu;
     check_hresult(access->GetInterface(__uuidof(ID3D11Texture2D), gpu.put_void()));
-    const auto width = static_cast<UINT>(size.Width);
-    const auto height = static_cast<UINT>(size.Height);
     D3D11_TEXTURE2D_DESC source{};
     gpu->GetDesc(&source);
-    if (source.Width < width || source.Height < height || source.Format != CaptureFormat ||
-        source.SampleDesc.Count != 1) {
+    if (source.Width < static_cast<UINT>(size.Width) || source.Height < static_cast<UINT>(size.Height) ||
+        source.Format != CaptureFormat || source.SampleDesc.Count != 1) {
         throw_hresult(E_BOUNDS);
     }
 
+    const UINT width = region.right - region.left;
+    const UINT height = region.bottom - region.top;
     const size_t stride = static_cast<size_t>(width) * 4;
     const size_t bytes = stride * height;
     PixelBuffer pixels{static_cast<BYTE*>(CoTaskMemAlloc(bytes)), CoTaskMemFree};
@@ -163,7 +185,6 @@ PixelBuffer Readback(CaptureDevice& capture, const Direct3D11CaptureFrame& frame
 
     const std::lock_guard lock(capture.readback);
     auto cpu = capture.StagingTexture(width, height, bytes);
-    const D3D11_BOX region{0, 0, 0, width, height, 1};
     capture.context->CopySubresourceRegion(cpu.get(), 0, 0, 0, 0, gpu.get(), 0, &region);
     D3D11_MAPPED_SUBRESOURCE mapped{};
     check_hresult(capture.context->Map(cpu.get(), 0, D3D11_MAP_READ, 0, &mapped));
@@ -184,28 +205,8 @@ PixelBuffer Readback(CaptureDevice& capture, const Direct3D11CaptureFrame& frame
     }
     return pixels;
 }
-}
 
-using namespace standard_capture;
-
-extern "C" __declspec(dllexport) void __stdcall RcReleaseCapture() noexcept {
-    HRESULT hr=RoInitialize(RO_INIT_MULTITHREADED);
-    if(hr==RPC_E_CHANGED_MODE)hr=RoInitialize(RO_INIT_SINGLETHREADED);
-    if(FAILED(hr))return;
-    const RuntimeCleanup runtime;
-    try{
-        Cache<CaptureTarget>::Reset();
-        Cache<CaptureDevice>::Reset();
-    }catch(...){}
-}
-
-// The caller owns the tightly packed BGRA buffer and frees it with CoTaskMemFree.
-extern "C" __declspec(dllexport) HRESULT __stdcall Take(HWND hwnd, BYTE** pixels, int* w, int* h) noexcept {
-    if (pixels) *pixels = nullptr;
-    if (w) *w = 0;
-    if (h) *h = 0;
-    if (!pixels || !w || !h) return E_POINTER;
-
+HRESULT CaptureWindow(HWND hwnd, const CaptureRegion* region, BYTE** pixels, SizeInt32& capturedSize) noexcept {
     DWORD process = 0;
     const DWORD thread = WindowIdentity(hwnd, process);
     if (!thread) return E_INVALIDARG;
@@ -217,7 +218,9 @@ extern "C" __declspec(dllexport) HRESULT __stdcall Take(HWND hwnd, BYTE** pixels
     try {
         if (!GraphicsCaptureSession::IsSupported()) return E_INVALIDARG;
         const auto target = GetTarget(hwnd, thread, process);
-        auto size = target->item.Size();
+        // The cached item's size can lag a resize. A region uses the expected pool size
+        // and checks the source geometry on the fresh frame before reading any pixels.
+        auto size = region ? region->expected : target->item.Size();
         if (!ValidSize(size)) return E_BOUNDS;
 
         const auto ready = std::make_shared<handle>(MakeEvent(false));
@@ -252,18 +255,16 @@ extern "C" __declspec(dllexport) HRESULT __stdcall Take(HWND hwnd, BYTE** pixels
                 resized = frame.value.ContentSize();
                 if (resized.Width <= 0 || resized.Height <= 0) continue;
                 if (resized.Width == size.Width && resized.Height == size.Height) {
-                    auto data = Readback(*device, frame.value, size);
-                    DWORD currentProcess = 0;
-                    if (WaitForSingleObject(target->closed->get(), 0) == WAIT_OBJECT_0 ||
-                        WindowIdentity(hwnd, currentProcess) != thread || currentProcess != process) {
-                        return E_INVALIDARG;
-                    }
+                    const auto box = region ? region->Box() : D3D11_BOX{0, 0, 0,
+                        static_cast<UINT>(size.Width), static_cast<UINT>(size.Height), 1};
+                    auto data = Readback(*device, frame.value, size, box);
+                    if (!target->IsCurrent()) return E_INVALIDARG;
                     *pixels = data.release();
-                    *w = size.Width;
-                    *h = size.Height;
+                    capturedSize = size;
                     return S_OK;
                 }
             }
+            if (region) return target->IsCurrent() ? E_BOUNDS : E_INVALIDARG;
             if (!ValidSize(resized)) return E_BOUNDS;
             pool.value.Recreate(direct3d, format, 2, resized);
             size = resized;
@@ -272,6 +273,47 @@ extern "C" __declspec(dllexport) HRESULT __stdcall Take(HWND hwnd, BYTE** pixels
         return to_hresult();
     }
 }
+}
+
+using namespace standard_capture;
+
+extern "C" __declspec(dllexport) void __stdcall RcReleaseCapture() noexcept {
+    HRESULT hr=RoInitialize(RO_INIT_MULTITHREADED);
+    if(hr==RPC_E_CHANGED_MODE)hr=RoInitialize(RO_INIT_SINGLETHREADED);
+    if(FAILED(hr))return;
+    const RuntimeCleanup runtime;
+    try{
+        Cache<CaptureTarget>::Reset();
+        Cache<CaptureDevice>::Reset();
+    }catch(...){}
+}
+
+// Both exports return tightly packed, top-down BGRA. The caller frees it with CoTaskMemFree.
+extern "C" __declspec(dllexport) HRESULT __stdcall Take(HWND hwnd, BYTE** pixels, int* w, int* h) noexcept {
+    if (pixels) *pixels = nullptr;
+    if (w) *w = 0;
+    if (h) *h = 0;
+    if (!pixels || !w || !h) return E_POINTER;
+
+    SizeInt32 size{};
+    const HRESULT hr = CaptureWindow(hwnd, nullptr, pixels, size);
+    *w = size.Width;
+    *h = size.Height;
+    return hr;
+}
+
+// The rectangle is in source pixels. A fresh frame with different dimensions returns E_BOUNDS.
+extern "C" __declspec(dllexport) HRESULT __stdcall TakeRegion(HWND hwnd, int expectedWidth, int expectedHeight,
+    int left, int top, int width, int height, BYTE** pixels) noexcept {
+    if (!pixels) return E_POINTER;
+    *pixels = nullptr;
+    const CaptureRegion region{{expectedWidth, expectedHeight}, left, top, width, height};
+    if (!region.IsValid()) return E_INVALIDARG;
+
+    SizeInt32 size{};
+    return CaptureWindow(hwnd, &region, pixels, size);
+}
+
 extern "C" __declspec(dllexport) void __stdcall RcShutdownCapture() noexcept {
     RcReleaseCapture();
     try { local_capture::Runtime::Instance().shutdown(); } catch(...) {}

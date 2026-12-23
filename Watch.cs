@@ -164,7 +164,7 @@ sealed partial class PanelUI
                 var a = previous.View.image;
                 var b = v.image;
                 changed = a.PixelWidth != b.PixelWidth || a.PixelHeight != b.PixelHeight ||
-                    VisualDelta.Compare(a, b, cancel: ct).Changed;
+                    VisualDelta.HasChanged(a, b, cancel: ct);
             }
             count++;
             if (changed)

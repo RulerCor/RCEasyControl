@@ -219,7 +219,7 @@ static class PhaseBench
         using (var child = Process.GetProcessById(target.Pid))
             target.Exe = child.ProcessName;
         var mode = args[4];
-        var standard = mode == "standard" || mode == "standard11";
+        bool standard = mode.StartsWith("standard", StringComparison.Ordinal);
         Environment.SetEnvironmentVariable("RCEASYCONTROL_CAPTURE", standard ? "standard" : "auto");
         if (GraphicsBridge.Enabled == standard)
             throw new InvalidOperationException("Incorrect route " + mode);
@@ -236,12 +236,17 @@ static class PhaseBench
                     var cols = line.Split(' ');
                     int id = int.Parse(cols[0]), w = int.Parse(cols[2]), h = int.Parse(cols[3]);
                     string cat = cols[1];
-                    bool exact = cat == "exact";
+                    bool crop = cat == "crop";
+                    bool exact = cat == "exact" || crop;
+                    const int cropW = 640, cropH = 160;
+                    var region = crop ? new System.Windows.Int32Rect((w - cropW) / 2, (h - cropH) / 2, cropW, cropH) :
+                        System.Windows.Int32Rect.Empty;
                     proc.Refresh();
                     var c = proc.TotalProcessorTime;
                     var g = GC.CollectionCount(0);
                     long begin = Stopwatch.GetTimestamp();
-                    var v = Desktop.Scan(target, true, None, exact, false);
+                    var v = Desktop.Scan(target, true, None, exact, false, region: region,
+                        expectedWidth: crop ? w : 0, expectedHeight: crop ? h : 0);
                     long encoded = Stopwatch.GetTimestamp();
                     var jpg = Native.Encode(v.image);
                     long finish = Stopwatch.GetTimestamp();
@@ -249,7 +254,10 @@ static class PhaseBench
                     var cpu = (proc.TotalProcessorTime - c).TotalMilliseconds;
                     if (jpg.Length < 128 || standard != (v.frameRoute == 0))
                         throw new InvalidOperationException("Fallback or empty JPEG");
-                    if (v.image.PixelWidth != Math.Min(w, 1440) || Math.Abs(v.image.PixelHeight - h * (double)Math.Min(w, 1440) / w) > 1)
+                    int outputWidth = crop ? cropW : Math.Min(w, 1440);
+                    double outputHeight = crop ? cropH : h * (double)outputWidth / w;
+                    if (v.image.PixelWidth != outputWidth || Math.Abs(v.image.PixelHeight - outputHeight) > (crop ? 0 : 1) ||
+                        crop && (v.sourceWidth != w || v.sourceHeight != h || v.crop != region))
                         throw new Exception("Unexpected dimensions " + v.image.PixelWidth + "x" + v.image.PixelHeight);
                     string status = "PASS";
                     try
@@ -359,7 +367,7 @@ static class PhaseBench
                 return 0;
             }
             if (args.Length < 5)
-                throw new Exception("N path.csv preview,exact 788,1920,2560,3840 standard=bin.exe [previous=bin.exe rcg=bin.exe]");
+                throw new Exception("N path.csv preview,exact,crop 788,1920,2560,3840 standard=bin.exe [standardBaseline=bin.exe rcg=bin.exe]");
             int rounds = int.Parse(args[0]);
             if (rounds < 1 || rounds > 1000)
                 throw new Exception("Invalid sample count");

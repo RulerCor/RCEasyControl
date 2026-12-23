@@ -238,5 +238,5 @@ sealed partial class LiveSession
 
     static bool PictureChanged(BitmapSource before, BitmapSource after, CancellationToken ct) =>
         before.PixelWidth != after.PixelWidth || before.PixelHeight != after.PixelHeight ||
-        VisualDelta.Compare(before, after, options: FollowDifference, cancel: ct).Changed;
+        VisualDelta.HasChanged(before, after, options: FollowDifference, cancel: ct);
 }

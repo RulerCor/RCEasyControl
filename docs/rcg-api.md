@@ -34,6 +34,8 @@ $trustedSha256 = Read-Host '输入可信发行清单上的 SHA-256'
 
 独立宿主按下文协商 ABI 和功能，记录加载错误、缺失导出、能力和实际路线，并自行决定降级路径。标准采集 DLL 对外提供 `Take`、`RcReleaseCapture` 和 `RcShutdownCapture`。
 
+从 1.5.2 起，标准采集 DLL 还提供 `HRESULT WINAPI TakeRegion(HWND, int expectedWidth, int expectedHeight, int left, int top, int width, int height, BYTE** pixels)`。坐标以原图左上角为原点，使用物理像素。入口只在实际帧的尺寸与预期相符时读回选区。返回 `S_OK` 时，像素为自上而下的紧密 BGRA8，调用方以 `CoTaskMemFree` 释放。失败时有效的输出指针清空。窗口尺寸不符返回 `E_BOUNDS`，应先更新选区的坐标基准。宿主在已初始化 WinRT 的调用线程上执行取帧与清理。[标准采集实现](../Capture.cpp)
+
 ## 协商能力与准备调用
 
 按绝对路径加载已确认来源且摘要匹配的 x64 DLL，限制依赖项搜索范围。解析 `RcgQueryV2`、`RcgReadV2` 和 `RcgCloseV2`。查询前将 `RcgInfo` 清零并填 `bytes = sizeof(RcgInfo)`。入口返回 `S_OK` 后核对返回的 `bytes` 和 `abi == 2`。每项可选功能都按自己的能力位和所需导出判断。记录实际能力值，交付构建的能力集合和上限可因版本而异。

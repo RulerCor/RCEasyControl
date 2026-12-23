@@ -40,7 +40,11 @@ static class VisualDeltaFastChecks
             Cleanup();
             Console.WriteLine("通过 · 完成、取消和复制故障后清零");
             if (args.Length == 2)
-                Benchmark(args[0], int.Parse(args[1], Invariant));
+            {
+                int pairs = int.Parse(args[1], Invariant);
+                Benchmark(args[0], pairs);
+                BenchmarkChanged(pairs);
+            }
             else if (args.Length != 0)
                 throw new ArgumentException("基准参数须为 CSV 目录和每个场景的配对次数。");
             return 0;
@@ -246,6 +250,7 @@ static class VisualDeltaFastChecks
     {
         var expected = VisualDeltaOriginal.Compare(before, after, roi, baseline);
         var actual = VisualDelta.Compare(before, after, roi, options);
+        Require(VisualDelta.HasChanged(before, after, roi, options) == expected.Changed, name + " 变化判定不一致。");
         Require(actual.Region == expected.Region && actual.Bounds == expected.Bounds &&
             actual.ChangedPixels == expected.ChangedPixels && actual.ChangedFraction == expected.ChangedFraction &&
             actual.Changed == expected.Changed && actual.Blocks.Count == expected.Blocks.Count, name + " 摘要差分失败。");
@@ -253,6 +258,42 @@ static class VisualDeltaFastChecks
             Require(actual.Blocks[i].Region == expected.Blocks[i].Region &&
                 actual.Blocks[i].ChangedPixels == expected.Blocks[i].ChangedPixels, name + " 分块差分失败。");
         return actual;
+    }
+
+    static void BenchmarkChanged(int pairs)
+    {
+        const int width = 1440, height = 810, stride = width * 4;
+        var pixels = new byte[stride * height];
+        new Random(325).NextBytes(pixels);
+        var before = Frame(width, height, PixelFormats.Bgra32, pixels, stride);
+        var options = new VisualDelta.Options();
+        foreach (string scenario in new[] { "identical", "top change", "bottom change", "full update" })
+        {
+            var changed = (byte[])pixels.Clone();
+            int start = scenario == "bottom change" ? changed.Length - 64 : 0;
+            int end = scenario == "full update" ? changed.Length : scenario == "identical" ? 0 : start + 64;
+            for (int i = start + 3; i < end; i += 4) changed[i] = (byte)(changed[i] ^ 128);
+            var after = Frame(width, height, PixelFormats.Bgra32, changed, stride);
+            Func<bool>[] methods = { () => VisualDelta.Compare(before, after, options: options).Changed,
+                () => VisualDelta.HasChanged(before, after, options: options) };
+            var times = new[] { new double[pairs], new double[pairs] };
+            for (int sample = -4; sample < pairs; sample++)
+            {
+                for (int pass = 0; pass < methods.Length; pass++)
+                {
+                    int method = (sample + pass) & 1;
+                    long begin = Stopwatch.GetTimestamp();
+                    bool result = methods[method]();
+                    long elapsed = Stopwatch.GetTimestamp() - begin;
+                    Require(result == (scenario != "identical"), "变化判定基准结果错误。");
+                    if (sample >= 0) times[method][sample] = 1000.0 * elapsed / Stopwatch.Frequency;
+                }
+            }
+            foreach (var data in times) Array.Sort(data);
+            int middle = (pairs - 1) / 2, tail = (int)Math.Ceiling(.95 * pairs) - 1;
+            Console.WriteLine("HasChanged {0}: full summary {1:F3}/{2:F3} ms, predicate {3:F3}/{4:F3} ms (P50/P95, {5} pairs)",
+                scenario, times[0][middle], times[0][tail], times[1][middle], times[1][tail], pairs);
+        }
     }
 
     readonly struct Sample

@@ -1,15 +1,17 @@
-# RCEasyControl v1.5.1
+# RCEasyControl v1.5.2
 
 ## 简体中文
 
-- 持续对话能检测更低音量的讲话。检测到持续的弱语音后，软件会适度提高送往实时语音服务的音量，浮窗仍显示麦克风的实际电平。
-- 实时语音不可用时，给本机识别留出更多时间返回完整句子。长时间没有检测到讲话时，浮窗会显示收音状态以及检查输入设备和音量的提示。
-- 英文详细日志增加起句来源、无起句时段的麦克风峰值，以及增强识别器超时的阶段。
+- Windows 标准采集现在能在 GPU 上裁切指定区域，再读回原始像素。已加载的 RCG 仍优先处理支持的请求，旧版标准采集组件继续兼容。
+- 本机 OCR 直接填充 Windows 识别器的灰度位图，减少每次识别的托管内存分配。原像素文字选区、行坐标和语言设置保持一致。
+- 画面监看在确认变化达到阈值后即可返回。需要完整变化范围和像素计数的操作仍生成完整结果。
+- 浮窗音量条随输入重绘时不再触发布局。主窗口的语音、分析、核对和执行动效复用绘制资源。
 
 ## English
 
-- Hands-free conversation detects quieter speech. When it detects sustained low-level speech, it raises the level sent to the realtime voice service while the floating bar displays the microphone's actual level.
-- Local recognition has more time to return a complete sentence when realtime audio is unavailable. When no speech is detected, the floating bar shows the input status and offers guidance on the input device and level.
-- English detailed logs include the speech onset source, peak microphone level before a no-speech warning, and the stage where the enhanced recognizer timed out.
+- Standard Windows capture can crop a requested region on the GPU before reading back its original pixels. RCG remains preferred for supported requests, and older standard capture components remain compatible.
+- Local OCR writes grayscale pixels directly into the Windows recognizer's bitmap, reducing managed allocations while preserving language selection and text coordinates.
+- Live monitoring can return once a change meets the configured threshold. Operations that request bounds and pixel counts still compute a full difference summary.
+- The floating microphone meter updates without triggering layout. Voice, analysis, verification, and action animations reuse drawing resources.
 
-[安装版 / Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.5.1/RCEasyControl-1.5.1-windows-x64-setup.exe) · [便携版 / Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.5.1/RCEasyControl-1.5.1-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.5.1/SHA256SUMS.txt)
+[安装版 / Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.5.2/RCEasyControl-1.5.2-windows-x64-setup.exe) · [便携版 / Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.5.2/RCEasyControl-1.5.2-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.5.2/SHA256SUMS.txt)

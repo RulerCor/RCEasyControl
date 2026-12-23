@@ -128,6 +128,18 @@ internal static class VisualDelta
     internal static Result Compare(BitmapSource before, BitmapSource after, Int32Rect? roi = null,
         Options options = null, CancellationToken cancel = default)
     {
+        Scan(before, after, roi, options, cancel, true, out var summary);
+        return summary;
+    }
+
+    internal static bool HasChanged(BitmapSource before, BitmapSource after, Int32Rect? roi = null,
+        Options options = null, CancellationToken cancel = default) =>
+        Scan(before, after, roi, options, cancel, false, out _);
+
+    static bool Scan(BitmapSource before, BitmapSource after, Int32Rect? roi, Options options, CancellationToken cancel,
+        bool summarize, out Result summary)
+    {
+        summary = null;
         cancel.ThrowIfCancellationRequested();
         CheckFrame(before, nameof(before));
         CheckFrame(after, nameof(after));
@@ -138,7 +150,10 @@ internal static class VisualDelta
         var region = Clip(roi, before.PixelWidth, before.PixelHeight);
         options = options ?? Defaults;
         if (ReferenceEquals(before, after))
-            return new Result(region, Int32Rect.Empty, 0, NoBlocks, options);
+        {
+            if (summarize) summary = new Result(region, Int32Rect.Empty, 0, NoBlocks, options);
+            return false;
+        }
 
         var first = new Pixels(before);
         var second = new Pixels(after);
@@ -151,7 +166,8 @@ internal static class VisualDelta
         var scratch = RentScratch(length, reuse);
         byte[] a = scratch.First, b = scratch.Second;
         int count = 0, left = region.Width, right = -1, top = -1, bottom = -1;
-        int size = options.BlockSize;
+        int size = summarize ? options.BlockSize : 0;
+        long area = (long)region.Width * region.Height;
         int columns = size == 0 ? 0 : (region.Width + size - 1) / size;
         int blockCount = size == 0 ? 0 : columns * ((region.Height + size - 1) / size);
         int[] blockCounts = null;
@@ -212,6 +228,12 @@ internal static class VisualDelta
                         top = y;
                     bottom = y;
                 }
+                if (!summarize && count >= options.MinimumChangedPixels &&
+                    (double)count / area >= options.MinimumChangedFraction)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    return true;
+                }
             }
 
             bounds = count == 0 ? Int32Rect.Empty :
@@ -233,7 +255,8 @@ internal static class VisualDelta
                 cachedScratch = scratch;
         }
         cancel.ThrowIfCancellationRequested();
-        return new Result(region, bounds, count, blocks, options);
+        if (summarize) summary = new Result(region, bounds, count, blocks, options);
+        return summary?.Changed ?? false;
     }
 
     static Scratch RentScratch(int length, bool reuse)

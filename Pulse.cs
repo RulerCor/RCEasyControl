@@ -31,7 +31,12 @@ sealed class Pulse : FrameworkElement
     static readonly Geometry Fault = Shape("M16,9 V17 M16,22 V22.2");
     static readonly Geometry Review = Shape("M13,12 A3.4,3.4 0 1 1 18,15 Q16,16 16,18 M16,22 V22.2");
     static readonly Geometry Orbit = Shape("M16,2 A14,14 0 0 1 28.7,10.1");
+    static readonly Transform SentOffset = Frozen(new TranslateTransform(2, 2));
 
+    Brush penBrush;
+    Pen outline, glyph;
+    Size viewportSize;
+    Transform viewport;
     double amplitude;
     bool reduced;
     internal Stage Current { get; private set; }
@@ -101,13 +106,28 @@ sealed class Pulse : FrameworkElement
         if (side <= 0) return;
         var brush = (Brush)GetValue(AccentProperty);
         if (brush == null) return;
+        if (!ReferenceEquals(penBrush, brush))
+        {
+            penBrush = brush;
+            outline = new Pen(brush, 1.2);
+            glyph = new Pen(brush, 1.8)
+            { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+            // A mutable accent can still change through the resource or its subproperties.
+            if (brush.IsFrozen)
+            {
+                outline.Freeze();
+                glyph.Freeze();
+            }
+        }
+        if (viewportSize != RenderSize)
+        {
+            viewportSize = RenderSize;
+            var scale = side / 32;
+            viewport = Frozen(new MatrixTransform(scale, 0, 0, scale,
+                (viewportSize.Width - side) / 2, (viewportSize.Height - side) / 2));
+        }
         var phase = (double)GetValue(PhaseProperty);
-        var scale = side / 32;
-        var outline = new Pen(brush, 1.2);
-        var glyph = new Pen(brush, 1.8)
-        { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
-        dc.PushTransform(new MatrixTransform(scale, 0, 0, scale,
-            (RenderSize.Width - side) / 2, (RenderSize.Height - side) / 2));
+        dc.PushTransform(viewport);
 
         dc.PushOpacity(.09);
         dc.DrawEllipse(brush, null, Center, 14, 14);
@@ -119,9 +139,10 @@ sealed class Pulse : FrameworkElement
         switch (Current)
         {
             case Stage.Listening:
+                var level = LevelValue;
                 for (int i = -2; i <= 2; i++)
                 {
-                    var half = 1.15 + (2 - Math.Abs(i)) * .65 + LevelValue * (6 - 1.65 * Math.Abs(i));
+                    var half = 1.15 + (2 - Math.Abs(i)) * .65 + level * (6 - 1.65 * Math.Abs(i));
                     var x = 16 + i * 3.4;
                     dc.DrawLine(glyph, new Point(x, 16 - half), new Point(x, 16 + half));
                 }
@@ -169,7 +190,7 @@ sealed class Pulse : FrameworkElement
                     dc.PushOpacity(1 - phase * .7);
                     dc.DrawEllipse(null, outline, new Point(12, 10), radius, radius);
                     dc.Pop();
-                    dc.PushTransform(new TranslateTransform(2, 2));
+                    dc.PushTransform(SentOffset);
                     dc.DrawGeometry(brush, null, PointerGlyph);
                     dc.Pop();
                 }
@@ -213,8 +234,12 @@ sealed class Pulse : FrameworkElement
 
     static Geometry Shape(string path)
     {
-        var geometry = Geometry.Parse(path);
-        geometry.Freeze();
-        return geometry;
+        return Frozen(Geometry.Parse(path));
+    }
+
+    static T Frozen<T>(T value) where T : Freezable
+    {
+        value.Freeze();
+        return value;
     }
 }

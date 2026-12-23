@@ -70,6 +70,10 @@ static class Native
     [DllImport("user32")] internal static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("RCEasyControl.Capture.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
     static extern int Take(IntPtr h, out IntPtr p, out int w, out int height);
+    [DllImport("RCEasyControl.Capture.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
+    static extern int TakeRegion(IntPtr window, int expectedWidth, int expectedHeight,
+        int left, int top, int width, int height, out IntPtr pixels);
+    static int standardRegionUnavailable;
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder buf, int size);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern uint RealGetWindowClass(IntPtr h, StringBuilder buf, uint size);
     [DllImport("user32")] static extern IntPtr GetWindow(IntPtr h, uint command);
@@ -941,6 +945,7 @@ static class Native
                 maximum, region, expectedWidth, expectedHeight, out pixels) : null;
             bool accelerated = mapped != null || graphics && GraphicsBridge.TryRead(t, exact, classic, burst, cancel,
                 out pixels, maximum, region, expectedWidth, expectedHeight);
+            bool standardCrop = false;
             if (accelerated)
             {
                 ptr = pixels.pixels;
@@ -953,22 +958,26 @@ static class Native
                 t.Check();
                 RequireVisibleFrame(t.H);
                 using var native = GraphicsBridge.Lifetime.EnterNative();
-                int hr = TakeStandard(t.H, out IntPtr standard, out w, out h);
+                int hr = TakeStandard(t.H, region, expectedWidth, expectedHeight,
+                    out IntPtr standard, out w, out h, out standardCrop);
                 if (hr == 0)
                     ptr = standard;
                 cancel.ThrowIfCancellationRequested();
+                if (standardCrop && hr == unchecked((int)0x8000000B))
+                    throw new CaptureUnavailable("窗口尺寸已改变，请重新选取区域。");
                 if (hr != 0)
                     throw StandardCaptureFailure(hr);
             }
             Desktop.Require((mapped != null || ptr != IntPtr.Zero) && w > 0 && h > 0 && (long)w * h <= 32000000, "单窗口画面尺寸无效。");
-            int sourceW = accelerated ? pixels.sourceWidth : w, sourceH = accelerated ? pixels.sourceHeight : h;
+            int sourceW = accelerated ? pixels.sourceWidth : standardCrop ? expectedWidth : w;
+            int sourceH = accelerated ? pixels.sourceHeight : standardCrop ? expectedHeight : h;
             if (partial)
                 Desktop.Require(sourceW == expectedWidth && sourceH == expectedHeight, "窗口尺寸已改变，请重新选取区域。");
             Desktop.CheckCapture(t, cancel);
             RequireVisibleFrame(t.H);
             cancel.ThrowIfCancellationRequested();
             BitmapSource image = mapped ?? BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, ptr, w * h * 4, w * 4);
-            if (partial && !accelerated)
+            if (partial && !accelerated && !standardCrop)
             {
                 image = new CroppedBitmap(image, region);
                 w = region.Width;
@@ -996,9 +1005,27 @@ static class Native
         finally { if (ptr != IntPtr.Zero) Marshal.FreeCoTaskMem(ptr); }
     }
 
-    static int TakeStandard(IntPtr window, out IntPtr pixels, out int width, out int height)
+    static int TakeStandard(IntPtr window, Int32Rect region, int expectedWidth, int expectedHeight,
+        out IntPtr pixels, out int width, out int height, out bool cropped)
     {
-        try { return Take(window, out pixels, out width, out height); }
+        cropped = false;
+        try
+        {
+            if (!region.IsEmpty && Volatile.Read(ref standardRegionUnavailable) == 0)
+            {
+                try
+                {
+                    int result = TakeRegion(window, expectedWidth, expectedHeight, region.X, region.Y,
+                        region.Width, region.Height, out pixels);
+                    width = region.Width;
+                    height = region.Height;
+                    cropped = true;
+                    return result;
+                }
+                catch (EntryPointNotFoundException) { Volatile.Write(ref standardRegionUnavailable, 1); }
+            }
+            return Take(window, out pixels, out width, out height);
+        }
         catch (DllNotFoundException) { throw new CaptureUnavailable("缺少单窗口画面组件。可以关闭画面，仅用控件。"); }
         catch (EntryPointNotFoundException) { throw new CaptureUnavailable("单窗口画面组件版本不兼容。可以关闭画面，仅用控件。"); }
         catch (BadImageFormatException) { throw new CaptureUnavailable("单窗口画面组件无法加载。可以关闭画面，仅用控件。"); }

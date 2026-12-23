@@ -23,11 +23,13 @@ sealed class SpeechBar
     static readonly Geometry Ended = Icon("M 4,5 L 14,15 M 4,15 L 14,5");
 
     readonly Window surface;
-    readonly Border shell, lens, track, meter;
+    readonly Border shell, lens, track;
+    readonly MeterFill meter;
     readonly Path glyph;
     readonly TextBlock state, detail;
     readonly DispatcherTimer timer;
     bool closed, listening;
+    double meterWidth;
 
     internal SpeechBar()
     {
@@ -65,7 +67,8 @@ sealed class SpeechBar
         Grid.SetColumn(stack, 1);
         content.Children.Add(stack);
 
-        meter = new Border { Width = 0, HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(2) };
+        meter = new MeterFill();
+        meter.SizeChanged += (s, e) => UpdateMeterFill(VisualTreeHelper.GetDpi(meter).DpiScaleX);
         track = new Border
         {
             Width = MaxLevelWidth + 2, Height = 8, VerticalAlignment = VerticalAlignment.Center,
@@ -103,6 +106,7 @@ sealed class SpeechBar
             if (e.HeightChanged)
                 surface.Top = Math.Max(work.Top, work.Bottom - surface.ActualHeight - 32);
         };
+        surface.DpiChanged += (s, e) => UpdateMeterFill(e.NewDpi.DpiScaleX);
         surface.SourceInitialized += (s, e) =>
         {
             var handle = new WindowInteropHelper(surface).Handle;
@@ -142,8 +146,20 @@ sealed class SpeechBar
 
     internal void SetLevel(double width)
     {
-        if (!closed && listening && !double.IsNaN(width))
-            meter.Width = Math.Max(0, Math.Min(MaxLevelWidth, width));
+        if (closed || !listening || double.IsNaN(width))
+            return;
+        width = Math.Max(0, Math.Min(MaxLevelWidth, width));
+        if (width == meterWidth)
+            return;
+        meterWidth = width;
+        UpdateMeterFill(VisualTreeHelper.GetDpi(meter).DpiScaleX);
+    }
+
+    void UpdateMeterFill(double dpiScale)
+    {
+        // Keep the filled edge on the same device pixel as the rounded layout.
+        double width = Math.Round(meterWidth * dpiScale) / dpiScale;
+        meter.Shape.Rect = new Rect(0, 0, width, meter.ActualHeight);
     }
 
     internal void Finish()
@@ -170,8 +186,8 @@ sealed class SpeechBar
 
     void EndMeter()
     {
+        SetLevel(0);
         listening = false;
-        meter.Width = 0;
         track.Visibility = Visibility.Collapsed;
     }
 
@@ -189,7 +205,7 @@ sealed class SpeechBar
     void ApplyPalette(bool contrast)
     {
         shell.CornerRadius = new CornerRadius(contrast ? 0 : 12);
-        meter.CornerRadius = new CornerRadius(contrast ? 0 : 2);
+        meter.Shape.RadiusX = meter.Shape.RadiusY = contrast ? 0 : 2;
         track.CornerRadius = new CornerRadius(contrast ? 0 : 4);
         Use(shell, Border.BackgroundProperty, FloatingGlass.Paper, SystemColors.WindowBrushKey);
         Use(shell, Border.BorderBrushProperty, FloatingGlass.Rim, SystemColors.WindowTextBrushKey);
@@ -198,7 +214,7 @@ sealed class SpeechBar
         Use(glyph, Shape.StrokeProperty, AudioInk, SystemColors.WindowTextBrushKey);
         Use(track, Border.BackgroundProperty, FloatingGlass.Rail, SystemColors.WindowBrushKey);
         Use(track, Border.BorderBrushProperty, AudioInk, SystemColors.WindowTextBrushKey);
-        Use(meter, Border.BackgroundProperty, AudioInk, SystemColors.HighlightBrushKey);
+        Use(meter, MeterFill.InkProperty, AudioInk, SystemColors.HighlightBrushKey);
 
         void Use(FrameworkElement element, DependencyProperty property, Brush brush, ResourceKey systemBrush)
         {
@@ -207,6 +223,30 @@ sealed class SpeechBar
             else
                 element.SetValue(property, brush);
         }
+    }
+
+    sealed class MeterFill : FrameworkElement
+    {
+        internal static readonly DependencyProperty InkProperty = DependencyProperty.Register(
+            "Ink", typeof(Brush), typeof(MeterFill), new PropertyMetadata(null,
+                (target, e) => ((MeterFill)target).drawing.Brush = (Brush)e.NewValue));
+
+        internal readonly RectangleGeometry Shape = new RectangleGeometry();
+        readonly DrawingVisual visual = new DrawingVisual();
+        readonly GeometryDrawing drawing;
+
+        internal MeterFill()
+        {
+            drawing = new GeometryDrawing(null, null, Shape);
+            // Updating the retained geometry does not invalidate the element's layout.
+            AddVisualChild(visual);
+            using (var dc = visual.RenderOpen())
+                dc.DrawDrawing(drawing);
+        }
+
+        protected override int VisualChildrenCount => 1;
+        protected override Visual GetVisualChild(int index) =>
+            index == 0 ? visual : throw new ArgumentOutOfRangeException(nameof(index));
     }
 
     static Geometry Icon(string data)

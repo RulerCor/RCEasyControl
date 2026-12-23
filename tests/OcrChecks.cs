@@ -64,10 +64,20 @@ internal static class OcrChecks
             // A caller may instead provide a frozen capture to a worker.
             Task.Run(() => CheckEnglish(sample, 267, english)).GetAwaiter().GetResult();
 
-            // The second line starts beyond the Windows OCR raster width limit.
-            var wide = Sample(3301, 353, 2720, "QUALITY CHECK", "BLUE WINDOW", "Segoe UI");
-            CheckEnglish(wide, 2720, english);
-            Console.WriteLine("PASS English OCR on STA, MTA and an oversized raster ({0} ms total).",
+            // An odd width exercises row padding in the WinRT Gray8 plane.
+            var gray = new FormatConvertedBitmap(sample, PixelFormats.Gray8, null, 0);
+            var colorLines = LocalOcr.Read(sample, english, CancellationToken.None, (151, 203));
+            var grayLines = LocalOcr.Read(gray, english, CancellationToken.None, (151, 203));
+            Require(colorLines.Length == 2 && grayLines.Length == colorLines.Length &&
+                colorLines.Zip(grayLines, (a, b) => a.text == b.text && a.x == b.x && a.y == b.y &&
+                    a.width == b.width && a.height == b.height).All(equal => equal),
+                "Gray8 input and on-demand conversion gave different text or mapped rectangles.");
+
+            int maximum = checked((int)Windows.Media.Ocr.OcrEngine.MaxImageDimension);
+            int secondX = maximum + 80;
+            var wide = Sample(maximum + 641, 353, secondX, "QUALITY CHECK", "BLUE WINDOW", "Segoe UI");
+            CheckEnglish(wide, secondX, english);
+            Console.WriteLine("PASS English OCR on STA, MTA, odd-width Gray8 and an oversized raster ({0} ms total).",
                 stopwatch.ElapsedMilliseconds);
         }
         else

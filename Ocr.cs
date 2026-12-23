@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Runtime.InteropServices.WindowsRuntime;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Media;
@@ -54,18 +54,36 @@ public static class LocalOcr
         ct.ThrowIfCancellationRequested();
         int width = image.PixelWidth;
         int height = image.PixelHeight;
-        var pixels = new byte[checked(width * height)];
-        image.CopyPixels(pixels, width, 0);
-        ct.ThrowIfCancellationRequested();
-
-        using (var bitmap = SoftwareBitmap.CreateCopyFromBuffer(
-            pixels.AsBuffer(), BitmapPixelFormat.Gray8, width, height, BitmapAlphaMode.Ignore))
+        using (var bitmap = new SoftwareBitmap(BitmapPixelFormat.Gray8, width, height, BitmapAlphaMode.Ignore))
         {
+            CopyToBitmap(image, bitmap);
             ct.ThrowIfCancellationRequested();
             var result = engine.RecognizeAsync(bitmap).AsTask(ct).GetAwaiter().GetResult();
             ct.ThrowIfCancellationRequested();
             return MapLines(result, outputSize?.Width ?? sourceWidth, outputSize?.Height ?? sourceHeight, width, height, ct);
         }
+    }
+
+    [ComImport, Guid("5B0D3235-4DBA-4D44-865E-8F1D0E4FD04D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IMemoryBufferByteAccess
+    {
+        void GetBuffer(out IntPtr pixels, out uint capacity);
+    }
+
+    private static void CopyToBitmap(BitmapSource image, SoftwareBitmap bitmap)
+    {
+        using var buffer = bitmap.LockBuffer(BitmapBufferAccessMode.Write);
+        using var reference = buffer.CreateReference();
+        ((IMemoryBufferByteAccess)reference).GetBuffer(out IntPtr pixels, out uint capacity);
+        var plane = buffer.GetPlaneDescription(0);
+        int width = image.PixelWidth;
+        int height = image.PixelHeight;
+        long bytes = (long)plane.Stride * (height - 1) + width;
+        if (pixels == IntPtr.Zero || plane.Width != width || plane.Height != height || plane.StartIndex < 0 ||
+            plane.Stride < width || bytes > int.MaxValue || plane.StartIndex + bytes > capacity)
+            throw new InvalidOperationException("Windows OCR 位图缓冲区无效。");
+
+        image.CopyPixels(Int32Rect.Empty, IntPtr.Add(pixels, plane.StartIndex), (int)bytes, plane.Stride);
     }
 
     private static OcrEngine CreateEngine(string language)

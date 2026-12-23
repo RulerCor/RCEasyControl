@@ -5,6 +5,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Collections.Generic;
 using System.Threading;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 sealed class Recipe
 {
@@ -329,12 +331,18 @@ sealed class LocalStore
     string BackupFile => FileName + ".bak";
     string OlderBackupFile => BackupFile + ".1";
     const uint MoveReplaceExisting = 1, MoveWriteThrough = 8;
-    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    const uint GenericWrite = 0x40000000, DeleteAccess = 0x10000, WriteThrough = 0x80000000;
+    const int FileRenameInfoEx = 22, RenameReplaceExisting = 1, RenamePosixSemantics = 2;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool MoveFileEx(string existing, string destination, uint flags);
 
-    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
-    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string path, uint access, FileShare share,
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFile(string path, uint access, FileShare share,
         IntPtr security, FileMode mode, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle handle, int informationClass, byte[] information, uint size);
 
     sealed class Snapshot
     {
@@ -646,57 +654,93 @@ sealed class LocalStore
     // Opening with DELETE access checks sharing permissions without changing either file.
     static int ProbeRenameAccess(string path)
     {
-        const uint deleteAccess = 0x10000;
-        using var handle = CreateFile(path, deleteAccess, FileShare.ReadWrite | FileShare.Delete,
+        using var handle = CreateFile(path, DeleteAccess, FileShare.ReadWrite | FileShare.Delete,
             IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero);
-        return handle.IsInvalid ? System.Runtime.InteropServices.Marshal.GetLastWin32Error() : 0;
+        return handle.IsInvalid ? Marshal.GetLastWin32Error() : 0;
+    }
+
+    static IOException FileError(string message, int code) =>
+        new IOException(message, unchecked((int)(0x80070000u | (uint)code)));
+
+    static byte[] RenameInformation(string path)
+    {
+        // FILE_RENAME_INFO: flags, aligned null root handle, byte length and UTF-16 name.
+        byte[] name = Encoding.Unicode.GetBytes(path);
+        int lengthOffset = 2 * IntPtr.Size;
+        int nameOffset = lengthOffset + sizeof(int);
+        var information = new byte[nameOffset + name.Length + sizeof(char)];
+        Buffer.BlockCopy(BitConverter.GetBytes(RenameReplaceExisting | RenamePosixSemantics), 0, information, 0, sizeof(int));
+        Buffer.BlockCopy(BitConverter.GetBytes(name.Length), 0, information, lengthOffset, sizeof(int));
+        Buffer.BlockCopy(name, 0, information, nameOffset, name.Length);
+        return information;
+    }
+
+    static bool RetryCommit(int code) => code is 5 or 32 or 33 or 1175;
+    static bool RenameUnsupported(int code) => code is 1 or 50 or 87 or 120;
+
+    static int Commit(Func<bool> rename, bool primary)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (int attempt = 1; ; attempt++)
+        {
+            if (rename()) return 0;
+            int code = Marshal.GetLastWin32Error();
+            if (primary)
+                TraceBook.Mark(TraceEvent.SettingsCommitRetry, attempt,
+                    FileError("Windows could not replace the settings file.", code), watch.ElapsedMilliseconds);
+            if (!primary || attempt == 5 || !RetryCommit(code)) return code;
+            Thread.Sleep(20 * attempt);
+        }
     }
 
     void WriteAtomically(string path, byte[] blob, Action<TraceEvent> step = null)
     {
         // Do not let an abandoned or locked .tmp file block all later saves.
         string staging = FileName + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        bool created = false, primary = step != null;
         try
         {
             step?.Invoke(TraceEvent.StageWrite);
-            using (var file = File.Open(staging, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            int code;
+            using (var handle = CreateFile(staging, GenericWrite | DeleteAccess, FileShare.None,
+                IntPtr.Zero, FileMode.CreateNew, WriteThrough, IntPtr.Zero))
             {
+                if (handle.IsInvalid)
+                    throw FileError("Windows could not create the settings staging file.", Marshal.GetLastWin32Error());
+                created = true;
+                using var file = new FileStream(handle, FileAccess.Write);
                 file.Write(blob, 0, blob.Length);
                 file.Flush(true);
+                step?.Invoke(TraceEvent.CommitFile);
+                var information = RenameInformation(path);
+                // Keep the original handle through the commit. POSIX replacement
+                // leaves readers that share DELETE attached to the previous bytes.
+                code = Commit(() => SetFileInformationByHandle(handle, FileRenameInfoEx, information,
+                    (uint)information.Length), primary);
             }
-            step?.Invoke(TraceEvent.CommitFile);
-            var commit = System.Diagnostics.Stopwatch.StartNew();
-            for (int attempt = 0; ; attempt++)
+            if (RenameUnsupported(code))
             {
-                if (MoveFileEx(staging, path, MoveReplaceExisting | MoveWriteThrough))
-                    break;
-                int code = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
-                // Retry transient contention on the primary. Recovery files can
-                // be refreshed at the next save without delaying model selection.
-                var failure = new IOException("Windows could not replace the settings file.", unchecked((int)(0x80070000u | (uint)code)));
-                if (step != null)
-                    TraceBook.Mark(TraceEvent.SettingsCommitRetry, attempt + 1, failure, commit.ElapsedMilliseconds);
-                if (step == null || attempt >= 4 || !(code is 5 or 32 or 33 or 1175))
-                {
-                    if (step != null && code is 5 or 32 or 33 or 1175)
-                    {
-                        int sourceAccess = ProbeRenameAccess(staging);
-                        int destinationAccess = ProbeRenameAccess(path);
-                        TraceBook.Mark(TraceEvent.SettingsCommitSource, sourceAccess);
-                        TraceBook.Mark(TraceEvent.SettingsCommitDestination, destinationAccess);
-                        if (sourceAccess is 32 or 33 || destinationAccess is 32 or 33)
-                            failure.Data[TraceEvent.SettingsCommitDestination] = true;
-                    }
-                    throw failure;
-                }
-                Thread.Sleep(20 * (attempt + 1));
+                if (primary) TraceBook.Mark(TraceEvent.SettingsCommitFallback, code);
+                code = Commit(() => MoveFileEx(staging, path, MoveReplaceExisting | MoveWriteThrough), primary);
             }
+            if (code == 0) return;
+            var failure = FileError("Windows could not replace the settings file.", code);
+            if (primary && RetryCommit(code))
+            {
+                int sourceAccess = ProbeRenameAccess(staging);
+                int destinationAccess = ProbeRenameAccess(path);
+                TraceBook.Mark(TraceEvent.SettingsCommitSource, sourceAccess);
+                TraceBook.Mark(TraceEvent.SettingsCommitDestination, destinationAccess);
+                if (sourceAccess is 32 or 33 || destinationAccess is 32 or 33)
+                    failure.Data[TraceEvent.SettingsCommitDestination] = true;
+            }
+            throw failure;
         }
         catch
         {
             try
             {
-                File.Delete(staging);
+                if (created) File.Delete(staging);
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }

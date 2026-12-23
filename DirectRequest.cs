@@ -96,19 +96,19 @@ sealed partial class PanelUI
         if (!string.IsNullOrEmpty(name))
         {
             if (!TargetResolver.Mentioned(words, name))
-                return new Resolution { Message = "请再说一次应用或文档名。" };
+                return new Resolution { Message = UiText.Text("请再说一次应用或文档名。") };
             var named = AppRequest.BrowserName(name) ? all.Where(AppRequest.IsBrowser).ToArray() : TargetResolver.Match(all, name);
             TraceBook.Mark(TraceEvent.TargetName, named.Length);
             if (named.Length == 1) return new Resolution { Match = named[0], Name = name };
             if (named.Length == 0)
             {
                 TraceBook.Mark(TraceEvent.TargetMissing);
-                return new Resolution { Name = name, Message = "没找到「" + name + "」。打开或还原它后再试。" };
+                return new Resolution { Name = name, Message = UiText.Format("没找到「{0}」。打开或还原它后再试。", name) };
             }
             TraceBook.Mark(TraceEvent.TargetAmbiguous, named.Length);
             var active = named.FirstOrDefault(t => SameAppWindow(t, focus));
             if (active != null) return new Resolution { Match = active, Name = name };
-            return new Resolution { Choices = named, Message = "有多个「" + name + "」。说出文档名，或点一下要操作的应用。" };
+            return new Resolution { Choices = named, Message = UiText.Format("有多个「{0}」。说出文档名，或点一下要操作的应用。", name) };
         }
         TraceBook.Mark(TraceEvent.TargetFocus);
         var preferred = retained ?? focus;
@@ -116,11 +116,11 @@ sealed partial class PanelUI
         {
             var match = all.FirstOrDefault(t => SameAppWindow(t, preferred));
             if (match != null) return new Resolution { Match = match };
-            return new Resolution { Message = "刚才的应用已关闭或最小化。请还原它，或直接说出另一个应用名。" };
+            return new Resolution { Message = UiText.Text("刚才的应用已关闭或最小化。请还原它，或直接说出另一个应用名。") };
         }
         if (all.Length == 1) return new Resolution { Match = all[0] };
-        return new Resolution { Choices = all, Message = all.Length == 0 ?
-            "没有可用的应用。打开要操作的应用后再试。" : "想在哪个应用里做？说出名字，或点一下应用。" };
+        return new Resolution { Choices = all, Message = UiText.Text(all.Length == 0 ?
+            "没有可用的应用。打开要操作的应用后再试。" : "想在哪个应用里做？说出名字，或点一下应用。") };
     }
     void BindAutomatic(Target target)
     {
@@ -161,8 +161,8 @@ sealed partial class PanelUI
         }
         if (!practiceOnly && W.WindowState == WindowState.Minimized) RevealPanel();
         var answer = new TextBox { Height = 40, MaxLength = 255, Padding = new Thickness(10,4,10,4),
-            Margin = new Thickness(0,6,0,12), ToolTip = "输入文档名或序号" };
-        System.Windows.Automation.AutomationProperties.SetName(answer,"输入文档名或序号");
+            Margin = new Thickness(0,6,0,12), ToolTip = UiText.Text("输入文档名或序号") };
+        System.Windows.Automation.AutomationProperties.SetName(answer,UiText.Text("输入文档名或序号"));
         System.Windows.Automation.AutomationProperties.SetAutomationId(answer,"ChooseByName");
         void ApplyName()
         {
@@ -178,7 +178,7 @@ sealed partial class PanelUI
         {
             if (!InSheet || sheetGeneration != sheetId) return false;
             int index = ChoiceIndex(result.Choices, words);
-            if (index < 0) { T("SheetTitle").Text = "请再确认名称或序号"; return false; }
+            if (index < 0) { T("SheetTitle").Text = UiText.Text("请再确认名称或序号"); return false; }
             var selected = result.Choices[index];
             Dismiss();
             if (!TargetStillAvailable(selected)) { Status("应用已关闭或最小化。",true); return false; }

@@ -1811,6 +1811,7 @@ public sealed class RealtimeLink : IDisposable
             var request = Encoding.ASCII.GetBytes("CONNECT " + authority + " HTTP/1.1\r\nHost: " + authority + "\r\n\r\n");
             await stream.WriteAsync(request, 0, request.Length, ct).ConfigureAwait(false);
             var lines = await ReadHeaderLines(stream, ct).ConfigureAwait(false);
+            TraceBook.Mark(TraceEvent.LiveProxyStatus, StatusCode(lines[0]));
             if (!ConnectSuccess.IsMatch(lines[0]))
                 throw new WireException("系统代理拒绝了实时连接的 CONNECT 请求。");
             ParseHeaders(lines);
@@ -1882,6 +1883,7 @@ public sealed class RealtimeLink : IDisposable
         static async Task CheckUpgrade(Stream stream, string nonce, CancellationToken ct)
         {
             var lines = await ReadHeaderLines(stream, ct).ConfigureAwait(false);
+            TraceBook.Mark(TraceEvent.LiveUpgradeStatus, StatusCode(lines[0]));
             if (!lines[0].StartsWith("HTTP/1.1 101 ", StringComparison.Ordinal))
                 throw new WireException("实时服务拒绝了 WebSocket 握手。");
             var headers = ParseHeaders(lines);
@@ -1894,6 +1896,16 @@ public sealed class RealtimeLink : IDisposable
                     headers.ContainsKey("Sec-WebSocket-Extensions") || headers.ContainsKey("Sec-WebSocket-Protocol"))
                     throw BadWire();
             }
+        }
+
+        static int StatusCode(string statusLine)
+        {
+            if (statusLine.Length < 12 || !(statusLine.StartsWith("HTTP/1.1 ", StringComparison.Ordinal) ||
+                statusLine.StartsWith("HTTP/1.0 ", StringComparison.Ordinal)) ||
+                statusLine.Length > 12 && statusLine[12] != ' ')
+                return 0;
+            return int.TryParse(statusLine.Substring(9, 3), NumberStyles.None, CultureInfo.InvariantCulture,
+                out int code) && code >= 100 && code <= 599 ? code : 0;
         }
 
         static bool ContainsHeaderToken(Dictionary<string, string> headers, string name, string token) =>

@@ -434,14 +434,14 @@ sealed partial class PanelUI : ITrayPanel
             foreach (var task in snapshot.Tasks.OrderByDescending(task => task.Id).Take(16))
             {
                 var phases = new StackPanel();
-                phases.Children.Add(PreferenceText("记录编号 " + task.Id, 14));
+                phases.Children.Add(PreferenceText(UiText.Format("记录编号 {0}", task.Id), 14));
                 if (task.Phases.Count == 0)
                     phases.Children.Add(PreferenceText("没有单独记录阶段用时。"));
                 foreach (var phase in task.Phases)
-                    phases.Children.Add(PreferenceText(ActivityJournal.PhaseLabel(phase.Kind) +
-                        "，" + phase.Count + " 次，合计 " + DiagnosticDuration(phase.Total)));
+                    phases.Children.Add(PreferenceText(UiText.Format("{0}，{1} 次，合计 {2}",
+                        ActivityJournal.PhaseLabel(phase.Kind), phase.Count, DiagnosticDuration(phase.Total))));
                 string category = ActivityJournal.TaskLabel(task.Kind);
-                string result = task.Succeeded ? "完成" : "中止";
+                string result = UiText.Choose(task.Succeeded ? "Completed" : "Stopped", task.Succeeded ? "完成" : "中止");
                 string elapsed = DiagnosticDuration(task.Elapsed);
                 var taskDetails = DetailDisclosure(category + "  ·  " + result + "  ·  " + elapsed,
                     phases, task.Succeeded ? "Ink" : "Error");
@@ -449,13 +449,13 @@ sealed partial class PanelUI : ITrayPanel
                 Body.Children.Add(taskDetails);
             }
             const string copyLabel = "复制匿名耗时摘要";
-            var copy = new Button { Content = copyLabel, FontSize = 15, MinHeight = 44, Margin = new Thickness(0, 8, 0, 0) };
+            var copy = new Button { Content = UiText.Text(copyLabel), FontSize = 15, MinHeight = 44, Margin = new Thickness(0, 8, 0, 0) };
             copy.SetResourceReference(FrameworkElement.StyleProperty, "Ghost");
             AutomationProperties.SetLiveSetting(copy, AutomationLiveSetting.Polite);
             copy.Click += (s, e) =>
             {
-                try { Clipboard.SetText(snapshot.ToSummaryText()); copy.Content = "已复制"; }
-                catch { copy.Content = "剪贴板被占用，再试一次"; }
+                try { Clipboard.SetText(snapshot.ToSummaryText()); copy.Content = UiText.Text("已复制"); }
+                catch { copy.Content = UiText.Text("剪贴板被占用，再试一次"); }
             };
             Body.Children.Add(copy);
         }
@@ -464,31 +464,31 @@ sealed partial class PanelUI : ITrayPanel
         if (displayed?.View.image != null)
         {
             var v = displayed.View;
-            stats.Children.Add(PreferenceText(GraphicsBridge.Route(v.frameRoute) + "  ·  " + v.sourceWidth + " × " + v.sourceHeight +
+            stats.Children.Add(PreferenceText(UiText.Text(GraphicsBridge.Route(v.frameRoute)) + "  ·  " + v.sourceWidth + " × " + v.sourceHeight +
                 " → " + v.image.PixelWidth + " × " + v.image.PixelHeight, 15, true));
             if (v.frameRoute != 0)
             {
                 string capture = v.token != null
-                    ? string.Format("准备 {0:F2} ms，取帧 {1:F2} ms，回读 {2:F2} ms", v.setupUs / 1000d, v.frameUs / 1000d, v.copyUs / 1000d)
-                    : string.Format("实时预览回读 {0:F2} ms", v.copyUs / 1000d);
+                    ? UiText.Format("准备 {0:F2} ms，取帧 {1:F2} ms，回读 {2:F2} ms", v.setupUs / 1000d, v.frameUs / 1000d, v.copyUs / 1000d)
+                    : UiText.Format("实时预览回读 {0:F2} ms", v.copyUs / 1000d);
                 stats.Children.Add(PreferenceText(capture));
             }
         }
         foreach (var group in snapshot.Groups)
         {
-            var heading = PreferenceText(ActivityJournal.TaskLabel(group.Kind) + "，" + group.Total.Count +
-                " 条记录，" + group.Total.Succeeded + " 次完成", 16, true);
+            var heading = PreferenceText(UiText.Format("{0}，{1} 条记录，{2} 次完成",
+                ActivityJournal.TaskLabel(group.Kind), group.Total.Count, group.Total.Succeeded), 16, true);
             heading.Margin = new Thickness(0, 10, 0, 3);
             stats.Children.Add(heading);
-            stats.Children.Add(PreferenceText("总耗时  " + DiagnosticPercentiles(group.Total, true)));
+            stats.Children.Add(PreferenceText(UiText.Format("总耗时  {0}", DiagnosticPercentiles(group.Total, true))));
             foreach (var phase in group.Phases)
-                stats.Children.Add(PreferenceText(ActivityJournal.PhaseLabel(phase.Kind) + "，" + phase.Latency.Count +
-                    " 次  " + DiagnosticPercentiles(phase.Latency, false)));
+                stats.Children.Add(PreferenceText(UiText.Format("{0}，{1} 次  {2}", ActivityJournal.PhaseLabel(phase.Kind),
+                    phase.Latency.Count, DiagnosticPercentiles(phase.Latency, false))));
         }
         if (snapshot.Groups.Count > 0)
         {
-            var legend = PreferenceText("P50 表示一半样本在该时间内结束，P95 和 P99 分别对应 95% 和 99%。显示这些数值分别需要至少 " +
-                ActivityJournal.MinP50Samples + "、" + ActivityJournal.MinP95Samples + "、" + ActivityJournal.MinP99Samples + " 个样本。");
+            var legend = PreferenceText(UiText.Format("P50 表示一半样本在该时间内结束，P95 和 P99 分别对应 95% 和 99%。显示这些数值分别需要至少 {0}、{1}、{2} 个样本。",
+                ActivityJournal.MinP50Samples, ActivityJournal.MinP95Samples, ActivityJournal.MinP99Samples));
             legend.Margin = new Thickness(0, 8, 0, 0);
             stats.Children.Add(legend);
             stats.Children.Add(PreferenceText("任务总耗时包含等待确认的时间。图形回读单独计时，各阶段可能重叠。"));
@@ -515,13 +515,14 @@ sealed partial class PanelUI : ITrayPanel
             arrow.SetResourceReference(TextBlock.ForegroundProperty, "Secondary");
     }
     static string DiagnosticDuration(TimeSpan? duration) => duration.HasValue
-        ? duration.Value.TotalMilliseconds.ToString("0.##") + " ms" : "样本不足";
+        ? duration.Value.TotalMilliseconds.ToString("0.##", UiText.Culture) + " ms" : UiText.Text("样本不足");
 
     static string DiagnosticPercentiles(ActivityJournal.LatencyStatistics stats, bool includeP99)
     {
         if (!stats.P50.HasValue)
-            return "样本不足";
-        string summary = "P50 " + DiagnosticDuration(stats.P50) + "，P95 " + DiagnosticDuration(stats.P95);
-        return includeP99 ? summary + "，P99 " + DiagnosticDuration(stats.P99) : summary;
+            return UiText.Text("样本不足");
+        var separator = UiText.Choose(", ", "，");
+        string summary = "P50 " + DiagnosticDuration(stats.P50) + separator + "P95 " + DiagnosticDuration(stats.P95);
+        return includeP99 ? summary + separator + "P99 " + DiagnosticDuration(stats.P99) : summary;
     }
 }

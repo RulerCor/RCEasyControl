@@ -30,6 +30,7 @@ internal static class SpeechTurnChecks
             ("setup gate / destination gate / ordered copied and batched audio", PumpFlow),
             ("open timeout", () => SetupTimeout(blockOpen: true)),
             ("setup confirmation timeout", () => SetupTimeout(blockOpen: false)),
+            ("slow setup within the new deadline", SlowSetup),
             ("destination acknowledgement timeout", DestinationTimeout),
             ("blocked send timeout", WriteTimeout),
             ("committed result timeout", ResultTimeout),
@@ -178,15 +179,31 @@ internal static class SpeechTurnChecks
 
     static async Task SetupTimeout(bool blockOpen)
     {
-        var wire = new Wire { OpenGate = blockOpen ? Signal<bool>().Task : null };
+        var wire = new Wire { OpenGate = blockOpen ? Signal<bool>().Task : null, ReadFailsOnCancellation = !blockOpen };
         using var turn = Turn(wire, setupMs: 300);
         await Within(wire.Opened.Task, "Open started");
         if (!blockOpen) await wire.Reads.At(0);
         Check(turn.Feed(new byte[MinAudio]), "PCM is accepted before setup timeout");
         var copies = PendingCopies(turn);
         await Finished(turn, wire, null);
+        var stage = blockOpen ? "[LiveConnect]" : "[LiveSetupSent]";
+        Check(TraceBook.Report().Split('\n').Any(line => line.Contains(stage) && line.Contains("Timeout 0x")),
+            "Setup cancellation did not report a timeout in its original phase");
         Check(copies.Length == 1 && Cleared(copies[0]) && PendingCopies(turn).Length == 0 &&
             wire.Sends.Count == (blockOpen ? 0 : 1), "Setup timeout scrubs its queue with no audio write");
+    }
+
+    static async Task SlowSetup()
+    {
+        var wire = new Wire();
+        using var turn = new SpeechTurn(Route(), _ => Task.CompletedTask, null, () => wire, new Codec());
+        await Within(wire.Opened.Task, "Open started");
+        await wire.Reads.At(0);
+        await Task.Delay(5700);
+        Check(!turn.Completion.IsCompleted, "A slow but active setup hit the old deadline");
+        await Ready(wire);
+        await wire.Reads.At(1);
+        Check(turn.Ready && !turn.Completion.IsCompleted, "Late setup confirmation did not enable realtime voice");
     }
 
     static async Task DestinationTimeout()
@@ -740,7 +757,7 @@ internal static class SpeechTurnChecks
         internal readonly Trace<bool> ReadExits = new Trace<bool>();
         internal Task OpenGate;
         internal Func<string, Task> BeforeSend;
-        internal bool FailCleanup;
+        internal bool FailCleanup, ReadFailsOnCancellation;
         internal int ActiveReads, ActiveWrites, Aborts, Disposals;
         internal volatile bool Overlap;
 
@@ -772,6 +789,10 @@ internal static class SpeechTurnChecks
                 await arrivals.WaitAsync(token);
                 Check(frames.TryDequeue(out var next), "Signalled fake socket frame exists");
                 return await next;
+            }
+            catch (OperationCanceledException) when (ReadFailsOnCancellation)
+            {
+                throw new IOException("Fixture socket closed", new ObjectDisposedException("fixture socket"));
             }
             finally
             {

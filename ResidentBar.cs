@@ -586,11 +586,13 @@ internal sealed class ResidentBar : IDisposable
         }
 
         var capture = UiText.Text(audioPaused ? "" : CapturingAudio ? "收音中" : "未收音");
-        var text = capture.Length == 0 ? audioCaption : capture + " · " + audioCaption;
+        var caption = UiText.Text(audioCaption);
+        var text = capture.Length == 0 ? caption : capture + " · " + caption;
         if (audioText.Text == text) return;
         audioText.Text = text;
-        var spokenRoute = audioCaption.Replace(" → ", "发送至 ").Replace(" · ", "，");
-        AutomationProperties.SetName(audioText, capture.Length == 0 ? spokenRoute : capture + "，" + spokenRoute);
+        string separator = UiText.Choose(", ", "，");
+        var spokenRoute = caption.Replace(" → ", UiText.Choose(" to ", "发送至 ")).Replace(" · ", separator);
+        AutomationProperties.SetName(audioText, capture.Length == 0 ? spokenRoute : capture + separator + spokenRoute);
         RaiseLiveRegion(audioText);
     }
 

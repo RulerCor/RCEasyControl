@@ -27,12 +27,14 @@ sealed partial class PanelUI
         Visible("PracticeLine", false);
         Visible("Mic", false);
         Visible("Foot", false);
-        T("PickerPrompt").Text = "跟随当前应用";
+        B("UseCurrent").SetResourceReference(ContentControl.ContentProperty, "Ui.FollowCurrentApp");
+        B("TargetDrag").SetResourceReference(FrameworkElement.ToolTipProperty, "Ui.PinWindowByDragging");
+        Get<TextBlock>("TargetPickerHelp").Visibility = Visibility.Visible;
         T("Reason").SetResourceReference(TextBlock.ForegroundProperty, "Error");
         input.VerticalContentAlignment = VerticalAlignment.Center;
         input.Padding = new Thickness(4,7,3,7);
-        input.ToolTip = "按 Enter 发送，Shift + Enter 换行";
-        AutomationProperties.SetName(input,"输入任务");
+        input.SetResourceReference(FrameworkElement.ToolTipProperty, "Ui.EnterToSend");
+        input.SetResourceReference(AutomationProperties.NameProperty, "Ui.EnterTask");
         Click("UnpinTarget", () =>
         {
             picker.SelectedItem = null;
@@ -60,12 +62,7 @@ sealed partial class PanelUI
         });
         Click("NewWorkspace", () => ClickControl("Parallel"));
         Click("AllTools", () => OpenFromBar(TaskOptions, "AllTools"));
-        Click("UseCurrent", () =>
-        {
-            picker.SelectedItem = null;
-            SetBar(false);
-            input.Focus();
-        });
+        Click("UseCurrent", () => ClickControl("UnpinTarget"));
         W.PreviewMouseDown += (s,e) =>
         {
             if (InSheet || picker.IsDropDownOpen || Get<DockPanel>("Foot").IsMouseOver ||
@@ -154,7 +151,7 @@ sealed partial class PanelUI
         send.Height = 48;
         send.Margin = new Thickness(6,0,0,0);
         bool ready = ModelReady;
-        string name = !ready ? "连接模型" : Guided ? "指给我看" : "发送任务";
+        string name = UiText.Text(!ready ? "连接模型" : Guided ? "指给我看" : "发送任务");
         AutomationProperties.SetName(send, name);
         send.ToolTip = name + "   Enter";
         bool hasText = !string.IsNullOrWhiteSpace(input.Text);
@@ -169,14 +166,17 @@ sealed partial class PanelUI
         }
         bool pinned = !AutomaticContext && picker.SelectedItem is Target;
         Visible("UnpinTarget", pinned);
+        Visible("UseCurrent", pinned);
         var target = pinned ? (Target)picker.SelectedItem : null;
         string label = target == null ? UiText.Text("跟随当前应用") :
             string.IsNullOrWhiteSpace(target.Title) ? target.Exe : target.Title;
         T("PinnedTarget").Text = label;
-        B("TargetPrefs").ToolTip = label + " · " + UiText.Text("选择目标应用");
-        AutomationProperties.SetName(B("TargetPrefs"), "选择目标应用，当前为" + label);
-        B("UnpinTarget").ToolTip = "取消固定 " + label;
-        AutomationProperties.SetName(B("UnpinTarget"), "取消固定 " + label);
+        string choose = UiText.Text("选择目标窗口");
+        B("TargetPrefs").ToolTip = choose;
+        AutomationProperties.SetName(B("TargetPrefs"), choose + " · " + label);
+        string follow = UiText.Text("取消固定应用，自动跟随");
+        B("UnpinTarget").ToolTip = follow;
+        AutomationProperties.SetName(B("UnpinTarget"), follow);
         FitEditor();
     }
     void AdaptComposer(bool tight, bool minimal, bool shortPage, double width)
@@ -186,7 +186,6 @@ sealed partial class PanelUI
             "Read","PracticeLine","Placeholder","Detail","Diagnostics","SignalLight","State","Route","Access"})
             Visible(name,false);
         Visible("TargetRow", showApplications);
-        Visible("UseCurrent",true);
         Visible("ModelChoice",true);
         Visible("Foot",barOpen);
         int margin = tight ? 5 : 8;

@@ -33,7 +33,7 @@ static class StorageChecks
 
             string scratch = Path.GetFullPath(args[1]);
             Action<string>[] checks = { FirstUse, Recovery, Retention, SavedConnections, Validation, Legacy,
-                BusyOlderBackup, ReadOnlyBackups, ReplaceFailure, ConcurrentSaves };
+                BusyOlderBackup, ReadOnlyBackups, ReplaceWithOpenReader, ReplaceFailure, ConcurrentSaves };
             foreach (var check in checks)
             {
                 string root = Path.Combine(scratch, "storage-checks-" + Guid.NewGuid().ToString("N"));
@@ -348,11 +348,33 @@ static class StorageChecks
         CheckBackup(Newest(root), 1);
     }
 
+    static void ReplaceWithOpenReader(string root)
+    {
+        var store = new LocalStore(root);
+        var old = new Preferences();
+        SaveTask(store, old, "committed");
+        var previous = File.ReadAllBytes(Primary(root));
+        var update = old.Copy();
+        using (var reader = File.Open(Primary(root), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+        {
+            SaveTask(store, update, "new");
+            using var oldBytes = new MemoryStream();
+            reader.CopyTo(oldBytes);
+            Require(oldBytes.ToArray().SequenceEqual(previous), "An open reader saw a partial or overwritten snapshot.");
+            Read(new LocalStore(root), "committed", "new");
+        }
+        Reject<InvalidOperationException>(() => store.Save(old));
+        CheckBackup(Newest(root), 1);
+        Require(!Directory.EnumerateFiles(root, "*.tmp").Any(), "Successful replacement left a staging file behind.");
+    }
+
     static void ReplaceFailure(string root)
     {
         var store = new LocalStore(root);
         var old = new Preferences();
         SaveTask(store, old, "committed");
+        var original = File.ReadAllBytes(Primary(root));
+        string revision = old.StoreRevision;
         var update = old.Copy();
         update.Recipes.Add(RecipeNamed("pending"));
         using (File.Open(Primary(root), FileMode.Open, FileAccess.Read, FileShare.Read))
@@ -361,7 +383,9 @@ static class StorageChecks
             Read(store, "committed");
         }
         Require(!File.Exists(Newest(root)), "Failed primary write rotated a backup.");
-        Require(!File.Exists(Primary(root) + ".tmp"), "Failed replacement left a staging file behind.");
+        Require(File.ReadAllBytes(Primary(root)).SequenceEqual(original) && update.StoreRevision == revision,
+            "Failed replacement changed the persisted snapshot or caller revision.");
+        Require(!Directory.EnumerateFiles(root, "*.tmp").Any(), "Failed replacement left a staging file behind.");
         store.Save(update);
         Read(store, "committed", "pending");
     }

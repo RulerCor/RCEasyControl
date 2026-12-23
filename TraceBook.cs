@@ -29,7 +29,8 @@ internal enum TraceEvent
     SurfaceIntent, IconInvoked, SurfaceMiss, SurfaceAmbiguous, SurfaceUncertain, LaunchRequested,
     ActivateWindow, RestoreRequest, RestoreTimeout, TargetChanged, OlderBackupDeferred, BackupDeferred,
     PointStyle, VoicePcm, VoiceSignal, VoiceQuiet, SpeechOnset, VoiceInputFailure,
-    SettingsLockRetry, SettingsCommitRetry, SettingsCommitSource, SettingsCommitDestination
+    SettingsLockRetry, SettingsCommitRetry, SettingsCommitSource, SettingsCommitDestination,
+    SettingsCommitFallback, LiveConnect, LiveSetupSent, LiveProxyStatus, LiveUpgradeStatus
 }
 
 internal static class TraceBook
@@ -113,7 +114,7 @@ internal static class TraceBook
 
     internal static void Mark(TraceEvent what, int value = 0, Exception failure = null, long ms = 0)
     {
-        if (what < TraceEvent.Start || what > TraceEvent.SettingsCommitDestination) return;
+        if (what < TraceEvent.Start || what > TraceEvent.LiveUpgradeStatus) return;
         var row = new Row { Utc = DateTime.UtcNow.Ticks, Run = run, Id = current.Value, Event = what, Version = version,
             Elapsed = (int)Math.Max(0, Math.Min(int.MaxValue, ms)), Value = value, Failure = Classify(failure),
             Error = failure?.HResult ?? 0, Cause = failure?.InnerException?.HResult ?? 0 };
@@ -274,6 +275,14 @@ internal static class TraceBook
         TraceEvent.SettingsCommitRetry => "Settings file replacement failed · attempt",
         TraceEvent.SettingsCommitSource => "Staging file delete access · Win32 result",
         TraceEvent.SettingsCommitDestination => "Destination file delete access · Win32 result",
+        TraceEvent.SettingsCommitFallback => "Handle replacement unavailable · Win32 result",
+        TraceEvent.LiveConnect => "Opening realtime WebSocket",
+        TraceEvent.LiveSetup => "Waiting for realtime session setup",
+        TraceEvent.LiveSetupSent => "Waiting for realtime session confirmation",
+        TraceEvent.LiveReady => "Realtime session ready",
+        TraceEvent.LiveDown => "Fell back to local transcription",
+        TraceEvent.LiveProxyStatus => "Realtime proxy CONNECT · HTTP status",
+        TraceEvent.LiveUpgradeStatus => "Realtime WebSocket upgrade · HTTP status",
         _ => what.ToString()
     };
 
@@ -392,6 +401,8 @@ internal static class TraceBook
     static bool Issue(Row row) =>
         row.Failure != Failure.None && row.Failure != Failure.Cancel ||
         row.Event == TraceEvent.HttpResponse && row.Value >= 400 ||
+        row.Event == TraceEvent.LiveProxyStatus && row.Value / 100 != 2 ||
+        row.Event == TraceEvent.LiveUpgradeStatus && row.Value != 101 ||
         row.Event == TraceEvent.LiveDown || row.Event == TraceEvent.DeviceStall ||
         row.Event == TraceEvent.SurfaceUncertain || row.Event == TraceEvent.TargetMissing ||
         row.Event == TraceEvent.RestoreTimeout || row.Event == TraceEvent.SaveConflict ||
@@ -424,7 +435,7 @@ internal static class TraceBook
                 lastVersion = row.Version;
             }
             output.Append(local.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture))
-                .Append("  ").Append(Label(row.Event));
+                .Append("  ").Append(EnglishLogLabel(row.Event));
             if (row.Value != 0 || IsRenameProbe(row.Event)) output.Append("  ").Append(row.Value);
             if (row.Elapsed > 0) output.Append("  ").Append(row.Elapsed).Append(" ms");
             if (row.Failure != Failure.None)
@@ -435,7 +446,7 @@ internal static class TraceBook
             output.Append("  [").Append(row.Event).AppendLine("]");
             ++count;
         }
-        return count == 0 ? (onlyIssues ? UiText.Choose("No issues recorded.", "没有异常记录。") : UiText.Choose("No log entries yet.", "还没有日志。")) : output.ToString();
+        return count == 0 ? (onlyIssues ? "No issues recorded." : "No log entries yet.") : output.ToString();
     }
     internal static string Report(int limit = Capacity, bool latestFirst = false)
     {

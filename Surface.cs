@@ -284,8 +284,9 @@ sealed partial class PanelUI
     }
     void UpdateRoute()
     {
-        T("RouteName").Text = (Guided ? "指引" : SelectedRoute == InputPolicy.Background ? "后台" :
-            SelectedRoute == InputPolicy.Automatic ? "自动" : "前台") + (Is("Picture") ? " · 画面" : "");
+        T("RouteName").Text = UiText.Text(Guided ? "指引" : SelectedRoute == InputPolicy.Background ? "后台" :
+            SelectedRoute == InputPolicy.Automatic ? "自动" : "前台") +
+            (Is("Picture") ? UiText.Choose(" · Screen", " · 画面") : "");
         B("Route").Background = Is("Picture") || Get<StackPanel>("Access").Visibility == Visibility.Visible ? ColorOf("Tint") : Brushes.Transparent;
     }
     void UpdateModelFace()
@@ -340,7 +341,7 @@ sealed partial class PanelUI
         T("Reason").Text = UiText.Text(hint ?? copy);
         T("Reason").Visibility = next == Pulse.Stage.Fault && !string.IsNullOrWhiteSpace(T("Reason").Text)
             ? Visibility.Visible : Visibility.Collapsed;
-        AutomationProperties.SetHelpText(T("Heading"), next == Pulse.Stage.Idle ? "" : hint ?? copy);
+        AutomationProperties.SetHelpText(T("Heading"), next == Pulse.Stage.Idle ? "" : UiText.Text(hint ?? copy));
         ShowActivity();
         if (changed && !InSheet && !hasAnswer) Settle(T("Heading"), 3, 130);
     }

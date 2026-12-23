@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows.Input;
 
 // Drag from the selector. Normal WPF mouse capture ends on release, Esc or capture loss.
@@ -35,21 +36,28 @@ sealed partial class PanelUI
                 Status("没有选择窗口。");
                 return;
             }
-            var local = revision;
-            await Refresh();
-            if (working || InSheet || local != revision)
-                return;
-            var matched = picker.Items.OfType<Target>().FirstOrDefault(t => t.H == h);
-            if (matched == null)
-            {
-                Status("请选择其他应用的普通窗口。", true);
-                return;
-            }
-            picker.SelectedItem = matched;
-            Status("已选中  " + matched.Exe + "，尚未读取。");
+            await CompleteTargetPick(h);
         };
         button.LostMouseCapture += (s, e) => { if (selecting) CancelTargetPicker(); };
         button.Click += (s, e) => { if (!selecting && !working && !InSheet) { picker.Focus(); picker.IsDropDownOpen = true; } };
+    }
+
+    async Task CompleteTargetPick(IntPtr handle)
+    {
+        var local = revision;
+        await Refresh();
+        if (working || InSheet || local != revision)
+            return;
+        var matched = picker.Items.OfType<Target>().FirstOrDefault(t => t.H == handle);
+        if (matched == null)
+        {
+            Status("请把准星拖到另一个应用的窗口上再松开。", true);
+            return;
+        }
+        automaticTarget = null;
+        picker.SelectedItem = matched;
+        if (ConsumerMode) UpdateModelFace();
+        Status("已选择 {0} 作为目标窗口。", false, matched.Exe);
     }
     void CancelTargetPicker()
     {

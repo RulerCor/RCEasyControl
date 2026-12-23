@@ -57,6 +57,8 @@ sealed partial class PanelUI
     readonly Func<List<Target>> enumerate;
     readonly bool practiceOnly;
     bool statusProblem;
+    string statusSource;
+    object[] statusValues;
     bool escHeld;
     PilotVoice voice;
     CancellationTokenSource voiceCancel;
@@ -484,17 +486,25 @@ sealed partial class PanelUI
             if (on && CanAddWhileRunning && W.IsActive && !InSheet && room == null) nextInput.Focus();
         }
     }
-    void Status(string text, bool problem = false)
+    void Status(string text, bool problem = false, params object[] values)
     {
         statusProblem = problem;
-        string display = UiText.Text(text);
-        T("State").Text = display;
-        T("State").ToolTip = display;
+        statusSource = text;
+        statusValues = values;
+        RefreshStatusText();
         RefreshCompanion();
         Get<Border>("SignalLight").Background = ColorOf(problem ? "Error" : working || voice != null ? "Signal" : "Success");
-        T("ProgressLabel").Text = display;
         if (ConsumerMode) ReflectStatus(text, problem);
         if (ConsumerMode && working && !problem) RefreshIndicator(text);
+    }
+
+    void RefreshStatusText()
+    {
+        if (statusSource == null) return;
+        string display = statusValues.Length == 0 ? UiText.Text(statusSource) : UiText.Format(statusSource, statusValues);
+        T("State").Text = display;
+        T("State").ToolTip = display;
+        T("ProgressLabel").Text = display;
     }
     public void Recover(string msg)
     {

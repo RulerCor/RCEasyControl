@@ -45,6 +45,8 @@ internal static class UiText
         text != null && englishByChinese.TryGetValue(text, out string english) ? english : text;
 
     internal static string Text(string text) => IsEnglish ? EnglishText(text) : text;
+    internal static string Format(string template, params object[] values) =>
+        string.Format(Culture, Text(template), values);
 
     internal static IEnumerable<KeyValuePair<string, string>> Resources()
     {

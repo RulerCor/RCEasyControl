@@ -651,7 +651,7 @@ sealed class Mcp
                         serverInfo = new
                         {
                             name = "RCEasyControl",
-                            version = "1.4.0"
+                            version = typeof(Mcp).Assembly.GetName().Version.ToString(3)
                         }
                     });
                     break;

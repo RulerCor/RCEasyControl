@@ -663,6 +663,7 @@ static class ConsumerChecks
         string backup = Path.Combine(h.Profile, "preferences.bin.bak");
         var recent = File.ReadAllBytes(backup);
         var older = File.ReadAllBytes(backup + ".1");
+        using (File.Open(Path.Combine(h.Profile, "preferences.bin"), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
         using (File.Open(backup, FileMode.Open, FileAccess.Read, FileShare.None))
         using (File.Open(backup + ".1", FileMode.Open, FileAccess.Read, FileShare.None))
             Choose(2, openAi, sol, Key, "fast");

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
@@ -57,6 +58,7 @@ sealed partial class PanelUI
         AutomationProperties.SetAutomationId(preview, "TracePreview");
         var view = new WrapPanel { Margin = new Thickness(0, 0, 0, 5) };
         var transfer = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
+        var actions = compact ? view : transfer;
         bool onlyIssues = false;
         Button copy = null, export = null;
         const string copyLabel = "复制全部", exportLabel = "导出文本";
@@ -104,14 +106,30 @@ sealed partial class PanelUI
         view.Children.Add(refresh);
         copy = PreferenceButton(copyLabel, "TraceCopy", async (sender, e) =>
         {
-            Reset((Button)sender, copyLabel);
-            try { Clipboard.SetText(TraceBook.Report()); }
-            catch { PreferenceStatus(feedback, "剪贴板暂时不可用，可以导出文本文件。", true); return; }
+            var button = (Button)sender;
+            Reset(button, copyLabel);
+            button.IsEnabled = false;
+            try
+            {
+                var data = new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.UnicodeText, TraceBook.Report());
+                for (int attempt = 0; ; attempt++)
+                {
+                    try { System.Windows.Forms.Clipboard.SetDataObject(data, true, 0, 0); break; }
+                    catch (ExternalException) when (attempt < 4 && button.IsLoaded) { await Task.Delay(100); }
+                }
+            }
+            catch (ExternalException)
+            {
+                PreferenceStatus(feedback, "剪贴板暂时不可用，可以导出文本文件。", true);
+                feedback.BringIntoView();
+                return;
+            }
+            finally { button.IsEnabled = true; }
             PreferenceStatus(feedback, "");
-            await Acknowledge((Button)sender, copyLabel, "已复制");
+            await Acknowledge(button, copyLabel, "已复制");
         });
         copy.MinWidth = 92;
-        transfer.Children.Add(copy);
+        actions.Children.Add(copy);
         export = PreferenceButton(exportLabel, "TraceExport", async (sender, e) =>
         {
             Reset((Button)sender, exportLabel);
@@ -128,10 +146,15 @@ sealed partial class PanelUI
             await Acknowledge((Button)sender, exportLabel, "已导出");
         });
         export.MinWidth = 92;
-        transfer.Children.Add(export);
+        actions.Children.Add(export);
         parent.Children.Add(notice);
+        if (compact)
+        {
+            view.Margin = new Thickness(0, 5, 0, 0);
+            parent.Children.Add(preview);
+        }
         parent.Children.Add(view);
-        parent.Children.Add(transfer);
+        if (!compact) parent.Children.Add(transfer);
         parent.Children.Add(feedback);
         if (!compact)
         {
@@ -165,7 +188,7 @@ sealed partial class PanelUI
             transfer.Children.Add(clear);
             parent.Children.Add(confirmation);
         }
-        parent.Children.Add(preview);
+        if (!compact) parent.Children.Add(preview);
         var privacy = PreferenceText("日志记录步骤、耗时和错误码。密钥、接口地址、任务原文、语音及画面不会写入。", 14);
         privacy.Margin = new Thickness(0, 7, 0, 0);
         parent.Children.Add(privacy);

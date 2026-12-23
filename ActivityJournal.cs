@@ -15,8 +15,17 @@ internal sealed class ActivityJournal
         Step, QueueWait, Read, Control, ReadBack, Model, Consent, Voice, Graphics, Recognition
     }
 
-    static readonly string[] TaskLabels = { "任务脚本", "读取", "控件操作", "观察", "听写", "语音指令", "其他" };
-    static readonly string[] PhaseLabels = { "步骤", "队列等待", "读取", "控件执行", "回读", "模型", "同意确认", "语音", "图形", "识别" };
+    static readonly (string English, string Chinese)[] TaskLabels =
+    {
+        ("Runbook", "任务脚本"), ("Read", "读取"), ("Control actions", "控件操作"), ("Observation", "观察"),
+        ("Dictation", "听写"), ("Voice commands", "语音指令"), ("Other", "其他")
+    };
+    static readonly (string English, string Chinese)[] PhaseLabels =
+    {
+        ("Step", "步骤"), ("Queue wait", "队列等待"), ("Read", "读取"), ("Control execution", "控件执行"),
+        ("Readback", "回读"), ("Model", "模型"), ("Approval", "同意确认"), ("Voice", "语音"),
+        ("Graphics", "图形"), ("Recognition", "识别")
+    };
 
     internal const int HistoryLimit = 256;
     internal const int ActiveLimit = 64;
@@ -238,19 +247,19 @@ internal sealed class ActivityJournal
         internal string ToSummaryText()
         {
             var text = new StringBuilder();
-            text.AppendLine("任务耗时汇总（毫秒）");
-            text.AppendFormat(CultureInfo.InvariantCulture, "保留的已结束任务 {0}，进行中 {1}，满载时跳过记录 {2}",
+            text.AppendLine("Task timing summary (milliseconds)");
+            text.AppendFormat(CultureInfo.InvariantCulture, "Retained finished tasks {0}, in progress {1}, skipped at capacity {2}",
                 Tasks.Count, ActiveTasks, SkippedTasks).AppendLine();
-            text.AppendLine("任务样本来自保留的历史。阶段样本按任务类别和阶段保留最近的上报，包含进行中的任务。");
+            text.AppendLine("Task samples come from retained history. Phase samples include recent reports by task type and phase, including tasks in progress.");
             text.AppendFormat(CultureInfo.InvariantCulture,
-                "成功与失败均计入分布。P50、P95、P99 分别从 {0}、{1}、{2} 个样本起显示，— 表示样本不足。",
+                "Samples include successes and failures. P50, P95, and P99 require {0}, {1}, and {2} samples respectively. — means insufficient samples.",
                 MinP50Samples, MinP95Samples, MinP99Samples).AppendLine();
             foreach (var group in Groups)
             {
-                text.AppendLine(TaskLabel(group.Kind));
-                AppendStatistics(text, "任务总耗时", group.Total);
+                text.AppendLine(TaskLabels[(int)group.Kind].English);
+                AppendStatistics(text, "Total task time", group.Total);
                 foreach (var phase in group.Phases)
-                    AppendStatistics(text, PhaseLabel(phase.Kind), phase.Latency);
+                    AppendStatistics(text, PhaseLabels[(int)phase.Kind].English, phase.Latency);
             }
             return text.ToString();
         }
@@ -258,7 +267,7 @@ internal sealed class ActivityJournal
         static void AppendStatistics(StringBuilder text, string label, LatencyStatistics stats)
         {
             text.AppendFormat(CultureInfo.InvariantCulture,
-                "  {0} 样本 {1}，成功 {2}，失败 {3}，P50 {4}，P95 {5}，P99 {6}",
+                "  {0} samples {1}, succeeded {2}, failed {3}, P50 {4}, P95 {5}, P99 {6}",
                 label, stats.Count, stats.Succeeded, stats.Failed, Milliseconds(stats.P50), Milliseconds(stats.P95), Milliseconds(stats.P99))
                 .AppendLine();
         }
@@ -267,8 +276,8 @@ internal sealed class ActivityJournal
             elapsed.HasValue ? elapsed.Value.TotalMilliseconds.ToString("0.###", CultureInfo.InvariantCulture) : "—";
     }
 
-    internal static string TaskLabel(TaskKind kind) => TaskLabels[(int)kind];
-    internal static string PhaseLabel(PhaseKind kind) => PhaseLabels[(int)kind];
+    internal static string TaskLabel(TaskKind kind) => UiText.Choose(TaskLabels[(int)kind].English, TaskLabels[(int)kind].Chinese);
+    internal static string PhaseLabel(PhaseKind kind) => UiText.Choose(PhaseLabels[(int)kind].English, PhaseLabels[(int)kind].Chinese);
 
     internal sealed class TaskSummary
     {

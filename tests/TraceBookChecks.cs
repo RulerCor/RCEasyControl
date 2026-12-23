@@ -44,7 +44,7 @@ static class TraceBookChecks
     {
         var checks = new (string Name, Action<string> Run)[]
         {
-            ("privacy", Privacy), ("grouping", Grouping), ("capacity", Capacity),
+            ("privacy", Privacy), ("english-preview", EnglishPreview), ("grouping", Grouping), ("capacity", Capacity),
             ("concurrency", Concurrency), ("restart-write", RestartWrite), ("restart-read", RestartRead),
             ("same-process-restart", SameProcessRestart), ("corruption", Corruption),
             ("invalid-event-write", InvalidEventWrite), ("invalid-event-read", InvalidEventRead),
@@ -220,6 +220,23 @@ static class TraceBookChecks
 
     static bool Has(Row[] rows, int value) => rows.Any(row => row.Value == value);
     static bool NoStages(string folder) => !Directory.EnumerateFiles(folder, "recent.events.*.tmp").Any();
+
+    static void EnglishPreview(string folder)
+    {
+        UiText.Select(UiText.Chinese);
+        Require(TraceBook.Preview(10, false) == "No log entries yet." &&
+            TraceBook.Preview(10, true) == "No issues recorded.", "English log placeholder changed with the interface");
+        TraceBook.Mark(TraceEvent.SettingsCommitRetry, 1, new IOException("文件占用"));
+        TraceBook.Mark(TraceEvent.LiveDown);
+        var preview = TraceBook.Preview(10, false);
+        var report = TraceBook.Report();
+        Require(preview.Contains("Settings file replacement failed") &&
+            preview.Contains("Fell back to local transcription") && !Regex.IsMatch(preview + report, @"\p{IsCJKUnifiedIdeographs}"),
+            "Preview or export contained localized diagnostic text");
+        UiText.Select(UiText.English);
+        Require(preview == TraceBook.Preview(10, false) && report == TraceBook.Report(),
+            "Changing the interface language changed diagnostic text");
+    }
 
     static void Privacy(string folder)
     {

@@ -13,7 +13,7 @@ sealed partial class PanelUI
         (route, announce, preview) => new SpeechTurn(route, announce, preview);
 
     static string AudioCaption(SpeechRoute route) =>
-        route == null ? "本机转写" : "音频 → " + route.Provider;
+        route == null ? "本机转写" : UiText.Format("音频 → {0}", route.Provider);
 
     static void RefreshRoomAudio(VoiceRoom r)
     {
@@ -25,8 +25,8 @@ sealed partial class PanelUI
         r.DisplayedAudio = state;
         string caption = state switch
         {
-            SpeechAudioState.Connecting => r.AudioProvider.Provider + " 实时连接中",
-            SpeechAudioState.Ready => r.AudioProvider.Provider + " 实时已就绪",
+            SpeechAudioState.Connecting => UiText.Format("正在连接 {0} 实时语音", r.AudioProvider.Provider),
+            SpeechAudioState.Ready => UiText.Format("{0} 实时语音已就绪", r.AudioProvider.Provider),
             SpeechAudioState.Sending => AudioCaption(r.AudioProvider),
             SpeechAudioState.Fallback => "本机转写 · 实时不可用",
             _ => "本机转写"
@@ -42,9 +42,9 @@ sealed partial class PanelUI
         bool running = room != null;
         string label = running || route == null ? "" : UiText.Choose("Audio → ", "音频 → ") + route.Provider;
         if (!Equals(button.Tag as string, label)) button.Tag = label;
-        string help = running ? "结束对话和收音" : route == null ?
-            "说话。在本机转写，文字由所选模型理解。按住 F8 只说一句。" :
-            "说话。音频会发送至 " + route.Label + "，可能计费。连接失败时在本机转写。可在语音设置中选择仅本机转写。";
+        string help = running ? UiText.Text("结束对话和收音") : route == null ?
+            UiText.Text("说话。在本机转写，文字由所选模型理解。按住 F8 只说一句。") :
+            UiText.Format("说话。音频会发送至 {0}，可能计费。连接失败时在本机转写。可在语音设置中选择仅本机转写。", route.Label);
         button.ToolTip = help;
         Get<System.Windows.Controls.Grid>("PulseSpot").ToolTip = help;
         AutomationProperties.SetName(button, running ? UiText.Text("结束对话") :

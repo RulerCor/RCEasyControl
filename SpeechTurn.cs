@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.WebSockets;
@@ -112,7 +113,7 @@ internal sealed class SpeechTurn : ISpeechTurn
     public Task<SpeechDecision> Completion { get; }
 
     internal SpeechTurn(SpeechRoute route, Func<CancellationToken, Task> beforeFirstAudio, Action<string> preview,
-        Func<ISpeechSocket> create = null, ISpeechProtocol protocol = null, int setupMs = 5500, int resultMs = 5000)
+        Func<ISpeechSocket> create = null, ISpeechProtocol protocol = null, int setupMs = 12000, int resultMs = 5000)
     {
         this.route = route;
         this.preview = preview;
@@ -227,7 +228,9 @@ internal sealed class SpeechTurn : ISpeechTurn
         ISpeechSocket socket = null;
         SpeechDecision result = null;
         using var trace = TraceBook.Begin(route.Google ? TraceEvent.GoogleLive : TraceEvent.OpenAiLive);
-        TraceEvent stage = route.UseSystemProxy ? TraceEvent.HttpProxy : TraceEvent.HttpDirect;
+        var elapsed = Stopwatch.StartNew();
+        TraceEvent stage = TraceEvent.LiveConnect;
+        void Enter(TraceEvent next) => TraceBook.Mark(stage = next, ms: elapsed.ElapsedMilliseconds);
         var ct = stop.Token;
         try
         {
@@ -245,10 +248,16 @@ internal sealed class SpeechTurn : ISpeechTurn
             }
             Check();
             stop.CancelAfter(setupMs);
-            TraceBook.Mark(stage);
+            TraceBook.Mark(route.UseSystemProxy ? TraceEvent.HttpProxy : TraceEvent.HttpDirect);
+            Enter(TraceEvent.LiveConnect);
             await socket.Open(route, ct).ConfigureAwait(false);
-            stage = TraceEvent.LiveSetup;
-            await Send(codec.Start(Planner.AudioRoutingPolicy)).ConfigureAwait(false);
+            Enter(TraceEvent.LiveSetup);
+            var setup = codec.Start(Planner.AudioRoutingPolicy);
+            if (setup != null)
+            {
+                await Send(setup).ConfigureAwait(false);
+                Enter(TraceEvent.LiveSetupSent);
+            }
             bool ready = false, active = false, committed = false;
             int frames = 0;
             Task settle = null;
@@ -312,13 +321,17 @@ internal sealed class SpeechTurn : ISpeechTurn
                 var signal = codec.Read(frame, committed);
                 Check();
                 if (signal.Withdrawn) return SpeechDecision.Withdrawn;
-                if (signal.Reply != null) await Send(signal.Reply).ConfigureAwait(false);
+                if (signal.Reply != null)
+                {
+                    await Send(signal.Reply).ConfigureAwait(false);
+                    if (stage == TraceEvent.LiveSetup) Enter(TraceEvent.LiveSetupSent);
+                }
                 if (signal.Ready)
                 {
                     if (ready) throw new InvalidDataException();
                     ready = true;
                     configured = true;
-                    TraceBook.Mark(stage = TraceEvent.LiveReady);
+                    Enter(TraceEvent.LiveReady);
                     stop.CancelAfter(Timeout.Infinite);
                 }
                 if (ready && active && !committed && signal.Preview?.Length > 0 && signal.Preview.Length <= 320)
@@ -334,10 +347,18 @@ internal sealed class SpeechTurn : ISpeechTurn
         }
         catch (Exception ex)
         {
-            lock (gate) if (!aborted) TraceBook.Mark(stage, failure: ex);
-            // No transport messages or recognition text in logs, even on bad credentials.
-            // Null tells the owner to use its still-running local transcript once.
-            lock (gate) return aborted || result != null ? SpeechDecision.Withdrawn : null;
+            lock (gate)
+            {
+                if (!aborted)
+                {
+                    // Deadline cancellation aborts the socket. The read may then
+                    // throw an I/O error before it observes the cancellation token.
+                    var failure = ct.IsCancellationRequested
+                        ? new TimeoutException("Realtime speech deadline expired.", ex) : ex;
+                    TraceBook.Mark(stage, failure: failure, ms: elapsed.ElapsedMilliseconds);
+                }
+                return aborted || result != null ? SpeechDecision.Withdrawn : null;
+            }
         }
         finally
         {

@@ -124,6 +124,8 @@ static class SpeechTransportChecks
         Write(client.GetStream(), "HTTP/1.1 407 Proxy Authentication Required\r\nX-Echo: " + Key + "\r\n\r\n");
         CheckFailure<InvalidOperationException>(opening);
         Check(transport.Socket == null && !proxy.Pending, "代理拒绝后关闭且不再请求代理");
+        var report = TraceBook.Report();
+        Check(report.Contains("[LiveProxyStatus]  n=407") && !report.Contains(Key), "CONNECT status must be logged without proxy headers");
         Closed(client);
         cases++;
     }

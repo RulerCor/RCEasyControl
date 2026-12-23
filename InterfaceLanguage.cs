@@ -22,6 +22,7 @@ sealed partial class PanelUI
             SelectedIndex = UiText.IsEnglish ? 1 : 0
         };
         AutomationProperties.SetName(language, UiText.Text("界面语言"));
+        AutomationProperties.SetAutomationId(language, "PreferenceInterfaceLanguage");
         if (!BeginPreferenceChoices("界面语言",
             updated => updated.InterfaceLanguage = language.SelectedIndex == 1 ? UiText.English : UiText.Chinese,
             onSaved: updated =>
@@ -31,6 +32,8 @@ sealed partial class PanelUI
                 {
                     ApplyInterfaceLanguage(desk.W);
                     if (desk.companion != null) ApplyInterfaceLanguage(desk.companion);
+                    desk.RefreshStatusText();
+                    if (desk.statusProblem) desk.SetMoment(Pulse.Stage.Fault);
                     desk.UpdateModelFace();
                     desk.RefreshCompanion();
                     desk.Adapt();

@@ -58,15 +58,16 @@ sealed partial class PanelUI
             SaveModel = true, Remember = true, Key = "fake-navigation-only", ReduceMotion = true };
         saved.RememberChoice(new Preferences());
         store.Save(saved);
-        var panel = new PanelUI(false, store, true, () => new List<Target>(), true);
+        var windows = new List<Target>();
+        var panel = new PanelUI(false, store, true, () => windows, true);
         panel.W.ShowInTaskbar = false;
         panel.W.Height = 540;
         panel.W.Show();
-        try { await panel.CheckPages(); }
+        try { await panel.CheckPages(windows); }
         finally { panel.W.Close(); }
     }
 
-    async Task CheckPages()
+    async Task CheckPages(List<Target> windows)
     {
         int checkedCount = 0;
         void Require(bool ok, string why)
@@ -279,6 +280,39 @@ sealed partial class PanelUI
         Page("设置");
         Click("Dismiss");
         Require(!InSheet && input.Text == "", "Local navigation didn't consume the submitted command");
+
+        void SetLanguage(int language)
+        {
+            Click("Settings");
+            Click("InterfaceLanguage");
+            SheetItem<ComboBox>("PreferenceInterfaceLanguage").SelectedIndex = language;
+            Click("Accept");
+            Click("Dismiss");
+        }
+        SetLanguage(1);
+        Require(store.Load(out failed).InterfaceLanguage == UiText.English && !failed, "English was not persisted");
+        Click("TargetPrefs");
+        Require(T("PinnedTarget").Text == "Follow active app" && T("PickerPrompt").Text == "Choose a window" &&
+            T("TargetPickerHelp").Text.Contains("drag the crosshair") && !B("UseCurrent").IsVisible,
+            "English target menu should explain the two ways to pin a window");
+        await CompleteTargetPick(new IntPtr(71));
+        Require(T("Heading").Text == "Needs your attention" &&
+            T("Reason").Text == "Drop the crosshair on another app's window.",
+            "Invalid target feedback must follow the current language");
+        var fixture = new Target { H = new IntPtr(72), Title = "窗口名称", Exe = "fixture-app", Pid = 1, Start = 1 };
+        windows.Add(fixture);
+        await CompleteTargetPick(fixture.H);
+        Require(!AutomaticContext && T("PinnedTarget").Text == fixture.Title &&
+            T("State").Text == "Selected fixture-app as the target window." &&
+            Equals(B("UseCurrent").Content, "Follow active app"),
+            "Pinning must keep the real window title and show an English way to resume following");
+        if (!Get<Grid>("TargetRow").IsVisible) Click("TargetPrefs");
+        Click("UseCurrent");
+        Require(AutomaticContext && T("PinnedTarget").Text == "Follow active app", "Resume following did not clear the pinned target");
+        SetLanguage(0);
+        Require(store.Load(out failed).InterfaceLanguage == UiText.Chinese && !failed &&
+            T("PinnedTarget").Text == "跟随当前应用" && T("PickerPrompt").Text == "选择窗口",
+            "Target controls did not update when switching back to Chinese");
         Console.WriteLine("PASS navigation (" + checkedCount + " checks)");
     }
 }

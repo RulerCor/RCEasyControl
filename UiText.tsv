@@ -49,6 +49,222 @@ ChooseTargetWindow	Choose target window	选择目标窗口
 ChooseWindow	Choose a window	选择窗口
 DragSelectWindow	Drag to select a window	拖动选取目标窗口
 DragTargetHint	Drag the crosshair to the target window	把准星拖到想操作的窗口
+PinWindowByDragging	Drag the crosshair onto another app's window and release to pin it.	将准星拖到另一个应用的窗口上，松开后固定该窗口。
+TargetPickerHelp	Choose a window from the list or drag the crosshair onto it to pin it. With no window pinned, tasks follow the active app unless you name an app in your request.	从列表选择窗口，或把准星拖到该窗口上，即可固定。未固定时，任务跟随当前应用，也可以在任务里指定应用。
+TargetDragInProgress	Release over the target window. Press Esc to cancel.	拖到目标窗口后松开。按 Esc 取消。
+TargetDragInvalid	Drop the crosshair on another app's window.	请把准星拖到另一个应用的窗口上再松开。
+TargetDragEmpty	No window selected.	没有选择窗口。
+TargetDragCancelled	Window selection canceled.	已取消选择。
+TargetDragSelected	Selected {0} as the target window.	已选择 {0} 作为目标窗口。
+TargetListUnavailable	Could not get the window list.	无法获取窗口列表。
+SpeechAudioDestination	Audio → {0}	音频 → {0}
+SpeechConnecting	Connecting to {0} realtime voice	正在连接 {0} 实时语音
+SpeechConnected	{0} realtime voice is ready	{0} 实时语音已就绪
+SpeechLocalTranscription	Local transcription	本机转写
+SpeechLocalFallback	Local transcription · Realtime voice unavailable	本机转写 · 实时不可用
+SpeechPaused	Voice paused	语音已暂停
+SpeechResuming	Resuming microphone	正在恢复收音
+SpeechStopHelp	End the conversation and stop recording.	结束对话和收音
+SpeechLocalHelp	Speak to transcribe locally. The selected model interprets the text. Hold F8 to dictate once.	说话。在本机转写，文字由所选模型理解。按住 F8 只说一句。
+SpeechRemoteHelp	Audio is sent to {0} and may incur charges. If the connection fails, transcription continues locally. Choose local-only transcription in Voice settings.	说话。音频会发送至 {0}，可能计费。连接失败时在本机转写。可在语音设置中选择仅本机转写。
+ObserveTimeLimit	This observation has reached its 10-minute limit.	本次观察已满 10 分钟。
+MarkShown	Markers are visible. Switching windows clears them.	标注已显示，切换窗口后清除。
+ConversationEndedActions	Conversation ended. Actions already sent cannot be undone here.	持续对话已结束。已发出的操作无法撤回。
+ConversationStarted	Conversation started. Say “end session” or press Esc twice to exit.	持续对话已开启。说“结束对话”或连按两次 Esc 退出。
+ConversationStoppedCheck	Conversation stopped. Check the contents of the window.	持续对话已停止。请核对窗口中的内容。
+ObservingLocal	Observing the local window.	持续观察中，仅读取本地窗口。
+WindowOrSessionChanged	The window or session changed. Check it and submit again.	窗口或会话已改变，请核对后重新提交。
+LiveWindowClosed	The window changed or closed. Live collaboration disconnected.	窗口已改变或关闭，实时协作已断开。
+SharingWindowClosed	Sharing stopped because the window closed, minimized, or changed.	窗口已关闭、最小化或改变，共享已停止。
+UnverifiedCoordinates	Screen coordinates are unverified. Allow screen actions and read the window again.	此画面尚未通过坐标校验。请启用画面操作并重新读取。
+RemovedModelElsewhere	Another task window removed or changed this model.	此模型已在另一个任务窗口移除或更换。
+BackgroundNeedsAccessibility	Background operation is paused because this control requires accessibility support.	当前控件需要辅助功能，后台模式将暂停。
+LiveNoCommand	Send an instruction to start a new turn.	当前没有可补充的文字指令。请用「发送指令」开始新一轮。
+MarksUnavailableHere	Name the control directly, or choose Continue previous task in model mode to use the local mark.	当前模式无法沿用本机标记。请明确指定控件，或在模型模式中先选「继续上次」。
+NoActiveWindow	Choose a target window from the list. The active app has no selectable window.	当前应用没有可选择的普通窗口。请手动选择目标。
+WaitingForActionApproval	Waiting for you to approve the action.	等待你确认操作。
+ConversationBarFailed	The conversation bar could not display. Conversation ended.	浮窗显示异常，持续对话已结束。
+ConversationBarStopped	The conversation bar could not display. Conversation stopped.	浮窗显示异常，已停止对话。
+CandidateExpired	The suggested control is no longer available. Read the window again.	候选已失效，请重新读取窗口。
+ClipboardRetry	The clipboard is busy. Try again.	剪贴板忙，请重试。
+SuggestedPositionExpired	The suggested position is no longer available. Submit the instruction again.	建议位置已失效，请重新提交指令。
+ContinueOrType	Keep speaking or type a new request.	接着说，或输入新的要求。
+CheckPreviousActions	The previous task stopped. Check for actions already sent.	旧任务已停止。请先核对是否已有操作送达。
+TypeAfterPause	You can keep typing. Resume recording and screen following manually.	可以继续输入。收音和画面跟随需手动恢复。
+ControlChanged	This control changed or is unavailable. Read the window again.	控件已变化或不可用，请重新读取窗口。
+NarrationFailedStatus	Reading aloud failed. Check the selected text and Windows speech settings.	朗读未完成，请检查选区与 Windows 语音设置。
+AllTaskWindowsUsed	All six task windows have content. Select a task or close a window you no longer need.	六个任务窗口都有内容。请先选择一个任务，或关闭不再需要的窗口。
+MicrophonePermissionUnavailable	The microphone is unavailable. Check Windows microphone permissions.	麦克风不可用，请先检查系统权限。
+MicrophoneMutedStatus	The microphone is muted.	麦克风已静音。
+MicrophoneMutedInTray	Resume recording from the system tray.	麦克风已在托盘静音。请先取消静音。
+ReferenceMissingName	Describe the location directly. There is no name to reference.	没有可引用的名称，请直接描述这个位置。
+DictationTryAgain	Could not hear that. Hold F8 and try again.	没有听清。按住 F8 再说一次。
+SharingNoValidRequest	Start a new sharing request in the client.	没有有效的共享请求。请在客户端重新发起。
+ConversationTargetUnavailable	The target window is unavailable. Conversation ended.	目标窗口已不可用，已结束持续对话。
+TargetIsForeground	The target app is now in the foreground.	目标应用已切到前台。
+ShortenTask	Shorten the task before trying again.	内容过长，请先缩短任务。
+OtherWindowDictating	Another task window is using dictation.	其他任务窗口正在听写。
+RereadWindowWithImage	Read the whole window again with screen sharing enabled.	请带画面重新读取完整窗口。
+ConfirmAppBeforeSharing	Confirm the app before sharing.	请核对应用，确认后才会共享
+CheckMicSettings	Check microphone permission, the mute switch, and other tasks using the microphone.	请检查麦克风授权、静音开关和其他任务。
+ResolveOtherDictation	End other dictation, unmute the microphone, or finish the current draft.	请结束其他听写、取消静音或处理当前草稿。
+SelectLargerArea	Select a larger area.	请框选一个较大的区域。
+RequestCancelledStatus	Request canceled	请求已取消
+SharingRequestExpired	The request expired. No window is shared.	请求已失效，没有共享窗口。
+WaitForSharingRequest	The request expired. Waiting for the client to request sharing again.	请求已失效。等待客户端重新请求共享。
+NarrationWhileRecording	Stop recording before reading the selection aloud.	请先结束收音，再朗读选区。
+EndVoiceFirst	End the active voice session first.	请先结束正在使用的语音。
+EndVoiceOrWalkthroughFirst	End the active voice session or walkthrough first.	请先结束正在使用的语音或讲解。
+ChooseWindowBeforeAction	Choose a window first.	请先选择窗口。
+ChooseTargetBeforeAction	Choose a target window first.	请先选择目标窗口。
+ChooseTextBeforeNarration	Select the text to read aloud.	请先选择要朗读的文字。
+AskForOneLocation	Ask for one location at a time, such as “Where is the Search button?”	请一次指定一个位置。例如，查询按钮在哪？
+DragPreviewArea	Drag across an area of the preview.	请在画面中拖出一块区域。
+ChooseFromMatches	Choose one of the matching results.	请在匹配结果中选择。
+RereadFullWindowImage	Read the complete window image again.	请重新读取完整窗口画面。
+ShortenTaskReference	Shorten the task before referencing it.	任务内容过长，请先缩短再引用。
+StartNewConversationRequest	The previous conversation ended. Say a new request.	上次对话已结束，请直接说新的要求。
+ObserveTimerFallback	Live observation is unavailable. Switching to timed reads.	实时观察暂不可用，正在改用定时读取。
+LiveNameControl	Name the control in your instruction. Use Add context to continue this turn or Review suggestion to inspect an action.	实时指令请写明控件名称。可用「补充说明」续接本轮文字，或用「核对建议」查看可执行的建议。
+DictationExample	Try “Set the destination to Shanghai, then click Search.”	试试输入「把目的地填成上海，然后点击查询」。
+ShortenDraft	Shorten the existing draft first.	输入过长，请先缩短现有文字。
+EnterTaskBeforeSaving	Enter a task before saving.	输入任务后再保存。
+DictationUnclear	The steps are unclear. Try “Enter Shanghai in Destination, then click Search.”	无法明确拆分这句话。可改用「在目的地输入上海，然后点击查询」。
+SelectUnmatchedWindow	The window could not be matched. Select it in the main panel.	无法匹配刚才的窗口。请在主面板手动选择。
+ShortcutEnableFailed	The saved shortcut could not be enabled. Pick a new shortcut in Settings.	无法启用已保存的快捷键，请打开设置重新选择。
+FollowImageFailed	Screen following could not be changed. Check the window permissions for this session.	无法切换画面跟随，请检查本次窗口授权。
+ConversationBarUnavailable	The conversation bar is unavailable. Recording stopped.	无法显示持续对话浮窗，已停止收音。
+SharingIdleTimeout	Sharing ended after five minutes of inactivity.	闲置超过五分钟，共享已关闭。
+FollowupNeedsNewText	Enter a new instruction to continue. Shorten it and remove sensitive fields, or submit it as a separate request.	续接需要一条新输入的要求。请缩短文字并移除敏感字段，或取消沿用后单独提交。
+LiveWindowUnavailable	The selected window closed, minimized, or changed. Live collaboration disconnected.	选定窗口已关闭、最小化或改变，实时协作已断开。
+NarrationLimit	Read up to 2,000 characters at a time.	一次最多朗读 2000 字符。
+KeepPanelMarks	Markers retained in the panel.	已保留面板标注。
+KeepPanelPreview	Preview retained in the panel.	已保留面板预览。
+PreviewMarkAdded	Marker added to the preview. Remove it with the × or the Remove selected marker command.	已标在预览中。可点左上角的 ×，或用「工具 → 删除指定标注」删除。
+CandidateUsed	Suggestion applied. You can keep editing the draft.	已采用候选，草稿可继续编辑。
+MarkUndone	Last mark undone.	已撤回上一笔。
+ScreenAccessRevoked	Screen access revoked.	已撤销画面授权。
+ConversationRequestLimit	The request limit was reached. Conversation ended.	已达到本次请求上限，持续对话已结束。
+NewRequestCheckSent	Interrupted. The new request is kept. Check actions already sent before submitting it.	已打断，保留新要求。请先核对已送达的动作，再提交。
+NewRequestAfterInterrupt	Interrupted. The new request is kept. Check the window before choosing Do it for me or Show me where.	已打断，保留新要求。请先确认现状，再点「帮我做」或「指给我看」。
+LiveDisconnected	Live collaboration disconnected.	已断开实时协作。
+CopiedToClipboardStatus	Copied to the clipboard.	已复制到剪贴板。
+OriginalDictationRestored	Original dictation restored.	已还原听写原话。
+OriginalWordsRestored	Original words restored. Edit them or try cleaning up the dictation again.	已还原原话，可编辑后再次整理。
+AddedToTaskStatus	Added to the task. It has not run yet.	已加入任务，尚未执行。
+ConversationEndedStatus	Conversation ended.	已结束持续对话。
+ObservationEnded	Observation or collaboration ended. You can restart it after resuming.	已结束观察或协作。恢复后可重新开启。
+CollaborationEnded	Collaboration ended.	已结束协作。
+VoiceAndLiveEnded	Voice and live collaboration ended.	已结束语音和实时协作。
+LiveConnectedStatus	Connected. Type a message or speak using the audio option you approved.	已连接。输入文字或按你授权的方式开始说话。
+MarksClearedStatus	Markers cleared.	已清除标记。
+DictationStartCancelled	Dictation startup canceled. Release the shortcut to try again or keep typing.	已取消启动听写。释放后可重试，也可直接输入。
+DictationCancelledDraftKept	Dictation canceled. The original draft is intact.	已取消听写，原草稿未变。
+StoppedSentOperations	Stopped. Actions already sent cannot be undone here.	已停止，已发送的操作无法撤销。
+StoppedCheckSent	Stopped. Check actions already sent.	已停止，已送达的动作请先核对。
+StoppedStatus	Stopped.	已停止。
+StoppedActionsSent	Stopped. Actions already sent cannot be undone here.	已停止。已发出的动作无法撤回。
+TaskStoppedCheck	Task stopped. Check actions already sent.	已停止本任务。请核对已送达的动作。
+SharingStoppedStatus	Sharing stopped	已停止共享
+SharingStoppedSentence	Sharing stopped.	已停止共享。
+ObservationStoppedStatus	Observation stopped.	已停止观察。
+NextActionsStopped	Further actions stopped. Check actions already sent.	已停止后续操作，已送达的动作请先核对。
+PreviousTaskStopped	Previous task stopped. Say a new request.	已停止旧任务。请说出新的要求。
+ScreenToolsClosed	Screen tools closed.	已退出画面工具。
+PreviewOcrMarked	Recognized text is marked in the preview.	已在本次预览标出识别文字。
+SuggestedPositionMarked	The suggested position is marked in the target window. You can act there directly.	已在目标窗口标出建议位置。请自行操作。
+TargetPositionMarked	The position is marked in the target window.	已在目标窗口标出位置。
+SuggestedControlSelected	The main panel shows the suggested control. Act directly in the target window.	已在主面板选中建议控件。请在目标窗口自行操作。
+LiveTurnPaused	Turn paused. The connection and draft are still open.	已暂停本轮，保留连接和输入草稿。
+TaskPausedCheck	Task paused. Check the window after reopening it.	已暂停任务，重新打开后请核对。
+MicrophonePausedStatus	Recording paused.	已暂停收音。
+DictationCleanedUp	Dictation cleaned up. Review the instructions before running them.	已整理口语。请核对指令后执行。
+ConversationEndedModelOrApp	The app or model changed. Conversation ended.	应用或模型已变更，对话已结束。
+AppClosedOrMinimized	The app is closed or minimized.	应用已关闭或最小化。
+PreviousWindowUnavailable	The original window is unavailable. Choose another window.	原窗口不可用，请重新选择。
+ResubmitAfterProxyChange	Proxy settings changed for this model. Submit the request again.	这个模型的代理设置已更新，请重新发送要求。
+RequestedAppClosed	This app is closed or minimized.	这个应用已关闭或最小化。
+RestateControlName	The request may contain a negation, multiple actions, or an ambiguous location. Try again with the full button name.	这句话可能包含否定、多个动作或不明确的位置。请用完整按钮名称重新指定。
+VoicePackInstallingStatus	Installing the voice pack. Dictation will be available when it finishes.	正在安装语音包，完成后即可听写。
+DictatingLocallyStatus	Dictating locally. Press Esc to cancel.	正在本机听写。按 Esc 取消。
+FindingSuggestedPosition	Finding the suggested location in the window.	正在窗口中查找建议位置。
+ReviewFinishing	Review is finishing. Wait before sending.	正在结束核对，请稍后发送。
+LiveSendingAudioStatus	Sending audio to the realtime service.	正在向实时服务发送语音。
+DesktopGuideDismissed	Desktop guide dismissed. Choose Show me where to open it again.	桌面指引已收起。可再次点「指给我看」。
+MarkerCountLimit	Up to 48 markers are allowed. Undo or clear a marker first.	最多添加 48 个标记。请先撤回或清除。
+WindowsSessionInterrupted	The Windows session was interrupted. Conversation ended.	Windows 会话已中断，已结束对话。
+SaveToTaskLibraryTitle	Save to task library	保存到任务库
+TraceKeep	Keep log	保留日志
+ThisWindowModelProvider	Model provider for this window	本窗口的模型服务商
+LocalInstructionsTitle	Local instructions	本地指令
+ExecutablePath	Program path	程序路径
+OpenReleasePage	Open release page	打开发布页
+ReportProblem	Report a problem	反馈问题
+ProxyProviderSelection	Selected providers follow the Windows system proxy. Other providers connect directly.	勾选的服务商跟随 Windows 系统代理，其余服务商直连。
+TimingAndTaskHistory	Timings and task history	耗时与任务记录
+TimingRecord	Record {0}	记录编号 {0}
+ConfirmNarration	Read this text aloud?	朗读以下文字？
+NoStageTiming	No individual stage timings were recorded.	没有单独记录阶段用时。
+ConfirmLogDeletion	Clearing the local log is permanent.	清空本机日志后无法恢复。
+ConfirmClearLog	Clear log	确认清空
+TimingSummaryHelp	Total task time includes approval waits. Visual readback is timed separately. Stages can overlap.	任务总耗时包含等待确认的时间。图形回读单独计时，各阶段可能重叠。
+LogPrivacyHelp	Logs include stages, timings, and error codes. Keys, service URLs, task text, audio, and screenshots are excluded.	日志记录步骤、耗时和错误码。密钥、接口地址、任务原文、语音及画面不会写入。
+LiveCollaborationTitle	Live collaboration	实时协作
+SelectedWindowTitle	Selected window	所选窗口
+AddStickyNote	Add a sticky note	添加便签
+ChooseMarkPosition	Choose where to mark	选择要标记的位置
+ChooseAppForTask	Which app should handle this task?	在哪个应用里做？
+TargetRepeatName	Say the app or document name again.	请再说一次应用或文档名。
+TargetNameNotFound	Could not find “{0}”. Open or restore it and try again.	没找到「{0}」。打开或还原它后再试。
+TargetMultipleNamed	Several windows match “{0}”. Say the document name or select a window.	有多个「{0}」。说出文档名，或点一下要操作的应用。
+TargetPreviousAppClosed	The previous app is closed or minimized. Restore it or name another app.	刚才的应用已关闭或最小化。请还原它，或直接说出另一个应用名。
+TargetNoApps	Open the app you want to use and try again.	没有可用的应用。打开要操作的应用后再试。
+TargetChooseByName	Which app should handle this task? Say its name or select it.	想在哪个应用里做？说出名字，或点一下应用。
+TargetDocumentOrNumber	Enter a document name or number	输入文档名或序号
+TargetConfirmNameOrNumber	Confirm the name or number	请再确认名称或序号
+TargetChooseByText	Enter a name or number, or select a window below.	输入名称或序号，也可以直接点选。
+TargetChooseByVoice	Say a name or number, such as “the second one.”	说出名称或序号，例如“第二个”。
+UpdateCheckHelp	Automatic checks read GitHub release metadata. You approve installation.	自动检查只读取 GitHub 的发布信息。安装由你确认。
+TotalTiming	Total time  {0}	总耗时  {0}
+CodexIntegration	Codex integration	Codex 接入
+TimingPercentiles	Half of all samples finish within P50. P95 and P99 cover 95% and 99% of samples. These percentiles require {0}, {1}, and {2} samples respectively.	P50 表示一半样本在该时间内结束，P95 和 P99 分别对应 95% 和 99%。显示这些数值分别需要至少 {0}、{1}、{2} 个样本。
+TimingPhaseTotal	{0}, {1} samples, {2} total	{0}，{1} 次，合计 {2}
+TimingTaskCounts	{0}, {1} records, {2} completed	{0}，{1} 条记录，{2} 次完成
+TimingPhaseCounts	{0}, {1} samples  {2}	{0}，{1} 次  {2}
+TimingCapture	Setup {0:F2} ms, capture {1:F2} ms, readback {2:F2} ms	准备 {0:F2} ms，取帧 {1:F2} ms，回读 {2:F2} ms
+TimingLiveReadback	Live preview readback {0:F2} ms	实时预览回读 {0:F2} ms
+TimingSamplesLow	Insufficient samples	样本不足
+TimingStats	Statistics and graphics details	统计与图形明细
+TimingCopy	Copy anonymous timing summary	复制匿名耗时摘要
+TimingClipboardBusy	The clipboard is busy. Try again.	剪贴板被占用，再试一次
+TimingLogLink	View or export local diagnostics	查看或导出本机故障记录
+TimingTaskRunning	Timings will appear after the task finishes.	任务正在运行，结束后会显示用时。
+TimingTaskEmpty	Complete a task or an offline practice session to see timings here.	还没有任务记录。完成一次任务或离线练习后可在这里查看。
+TimingRetention	Timing history is kept for this run only. It excludes task text, window names, audio, and screenshots.	耗时记录仅在本次运行中保留。不记录任务原文、窗口名称、音频或截图。
+TimingCaptureOriginal	RCG · Original image	RCG · 原图
+TimingCaptureGpuScale	RCG · GPU scaling	RCG · GPU 缩放
+TimingCaptureNativeWindow	RCG · Native window	RCG · 原生窗口
+TimingCaptureGpuSample	RCG · Direct GPU sampling	RCG · GPU 直接采样
+TimingCaptureOriginalCrop	RCG · Original crop	RCG · 局部原图
+TimingCaptureScaledCrop	RCG · Scaled crop	RCG · 局部缩放
+TimingCapturePreviewRegion	RCG · Preview region	RCG · 预览选区
+TimingCaptureNativeScaled	RCG · Native form scaling	RCG · 原生表单缩放
+TimingCaptureWindows	Standard Windows capture	Windows 标准采集
+SpeechStillListening	Still listening	还在听
+SpeechUnsent	Not sent	未发送
+SpeechHeard	Heard you	听到了
+SpeechPleaseWait	One moment	请稍候
+SpeechPleaseRepeat	Say that again	请再说一遍
+SpeechNeedsApp	Confirm the app	需要确认应用
+SpeechWaitingReview	Waiting for your confirmation	等你确认
+SpeechLimitReached	Request limit reached	已到请求上限
+SpeechActionStopped	Actions stopped	已停止操作
+SpeechNextActionPaused	Next action paused	已暂停下一步
+SpeechTargetChanged	The app changed	应用已变化
+SpeechTargetClosed	The app closed	应用已关闭
+SpeechCheckPriorStep	Check the previous step	先核对上一步
+SpeechTurnNotHandled	This turn could not be processed	这句没处理
+SpeechPreparingMic	Preparing the microphone	准备收音
 AccessAndRoute	Operation mode and screen access	操作方式和画面权限
 Background	Background	后台
 Foreground	Foreground	前台

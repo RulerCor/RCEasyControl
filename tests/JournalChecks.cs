@@ -300,12 +300,18 @@ static class JournalChecks
         finally { Thread.CurrentThread.CurrentCulture = culture; }
 
         Require(summary.Split(new[] { Environment.NewLine }, StringSplitOptions.RemoveEmptyEntries).Length == 4 + kinds.Length * (2 + phases.Length), "导出只包含固定的汇总行");
-        foreach (var kind in kinds)
-            Require(summary.Contains(Environment.NewLine + Journal.TaskLabel(kind) + Environment.NewLine), "导出全部任务类别标签");
-        foreach (var phase in phases)
-            Require(summary.Contains("  " + Journal.PhaseLabel(phase) + " 样本 "), "导出全部阶段标签");
-        Require(summary.Contains("读取 样本 5，成功 1，失败 4，P50 1.25，P95 —，P99 —"), "汇总含单位、成功失败、稳定小数和样本不足标记");
-        Require(new Journal().GetSnapshot().ToSummaryText().Contains("已结束任务 0"), "空日志可导出");
+        UiText.Select(UiText.English);
+        try
+        {
+            foreach (var kind in kinds)
+                Require(summary.Contains(Environment.NewLine + Journal.TaskLabel(kind) + Environment.NewLine), "导出全部任务类别标签");
+            foreach (var phase in phases)
+                Require(summary.Contains("  " + Journal.PhaseLabel(phase) + " samples "), "导出全部阶段标签");
+            Require(summary == journal.GetSnapshot().ToSummaryText(), "Timing summary language changed with the interface");
+        }
+        finally { UiText.Select(UiText.Chinese); }
+        Require(summary.Contains("Read samples 5, succeeded 1, failed 4, P50 1.25, P95 —, P99 —"), "汇总含单位、成功失败、稳定小数和样本不足标记");
+        Require(new Journal().GetSnapshot().ToSummaryText().Contains("finished tasks 0"), "空日志可导出");
     }
 
     static int Main()
@@ -323,7 +329,7 @@ static class JournalChecks
             CompletionRace();
             Console.WriteLine("通过 上报和结束竞态");
             Export();
-            Console.WriteLine("通过 中文汇总导出");
+            Console.WriteLine("PASS English timing summary");
             return 0;
         }
         catch (Exception error)

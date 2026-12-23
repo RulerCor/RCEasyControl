@@ -36,6 +36,7 @@ static class MixedWindowChecks
     const string PasswordValue = "mixed-password-value-713";
     const string DeleteLabel = "删除练习记录";
     const string EditTask = "请把目的地改为杭州，然后核对结果。";
+    const string FilterTask = "请把目的地改为杭州，勾选「只看直达」，核对结果。";
     const string VisualTask = "请描述窗口右侧图案的颜色。";
     const string ViewAction = "{\"op\":\"view\",\"id\":0,\"text\":\"\"}";
     static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
@@ -99,6 +100,10 @@ static class MixedWindowChecks
             }),
             ("手动控件模式写入并回读", () => Edit(target, owner, visual: false)),
             ("默认任务写入并回读", () => Edit(target, owner)),
+            ("带只看字样的复选框名称不阻止同一任务内填写", () =>
+                Edit(target, owner, request: FilterTask)),
+            ("复选框名称以外的只读要求禁止写入", () => RejectAction(target,
+                turn => turn.SetOwnedEdit(), "超出了你说的范围", "只看当前值，不要修改「只看直达」。")),
             ("默认任务遇到混合窗口仍可写入并说明画面限制", () => Edit(target, owner, requestView: true)),
             ("模型请求画面前加入外部控件，仍可写入并回读", async () =>
             {
@@ -190,9 +195,9 @@ static class MixedWindowChecks
     }
 
     static async Task Edit(Target target, Child owner, bool visual = true, bool startVisual = false, bool requestView = false,
-        Action beforeView = null)
+        Action beforeView = null, string request = EditTask)
     {
-        using var run = new Attempt(target, EditTask, visual, startVisual);
+        using var run = new Attempt(target, request, visual, startVisual);
         string priorToken = null;
         bool triedView = false, issuedWrite = false, readBack = false;
         run.Model.Respond = turn =>
@@ -253,9 +258,9 @@ static class MixedWindowChecks
         run.CheckNoWrite();
     }
 
-    static async Task RejectAction(Target target, Func<Turn, string> respond, string diagnostic)
+    static async Task RejectAction(Target target, Func<Turn, string> respond, string diagnostic, string request = EditTask)
     {
-        using var run = new Attempt(target, EditTask);
+        using var run = new Attempt(target, request);
         run.Model.Respond = respond;
         var failure = await run.Start();
         Check(failure?.Message.Contains(diagnostic) == true && run.Model.Requests == 1,
@@ -319,7 +324,7 @@ static class MixedWindowChecks
                     }
                     else
                     {
-                        Check(task == EditTask && review.Pointer == null && review.Control?.name == EditName &&
+                        Check((task == EditTask || task == FilterTask) && review.Pointer == null && review.Control?.name == EditName &&
                             review.Control.IsDirect("set") && Scope.IsActingOn(review.Snapshot) &&
                             ReferenceEquals(review.Snapshot.View.target, target),
                             "仅允许向当前有效观察中的自有目的地编辑框投递。");

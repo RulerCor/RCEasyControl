@@ -224,7 +224,11 @@ sealed class Runbook
         // including a pointer gesture with no control label.
         string words = (request ?? "").Normalize(System.Text.NormalizationForm.FormKC);
         const RegexOptions options = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase;
-        if (Regex.IsMatch(words, @"(?:只|仅)(?:需要?|用|要|允许|帮我|给我)?(?:查看|看一?下|看|读取|读出?|告诉我|说明|解释|分析|描述|回答|总结|核对)|(?:不(?:要|用|可|必|许)|禁止|别|勿)(?:做任何|做|进行)?(?:修改|改动|更改|变更|写入|输入|覆盖|操作|点击)|\b(?:read[- ]only|(?:only|just) (?:read|tell|describe|explain|inspect|summarize)|(?:do not|don't|never) (?:modify|change|edit|click|write|type))\b",
+        // “勾选「只看直达」” names a checkbox. Only skip the label's leading “只”;
+        // an independent “只看” or “不要修改” still applies to the full request.
+        string limits = Regex.Replace(words, @"((?<!不|别|勿|禁止|不要|不用|不可|不许|不必|无需)(?:勾选|选中)(?:[ \t]*[「“""])?)只(?=看)", "$1",
+            options, TimeSpan.FromMilliseconds(80));
+        if (Regex.IsMatch(limits, @"(?:只|仅)(?:需要?|用|要|允许|帮我|给我)?(?:查看|看一?下|看|读取|读出?|告诉我|说明|解释|分析|描述|回答|总结|核对)|(?:不(?:要|用|可|必|许)|禁止|别|勿)(?:做任何|做|进行)?(?:修改|改动|更改|变更|写入|输入|覆盖|操作|点击)|\b(?:read[- ]only|(?:only|just) (?:read|tell|describe|explain|inspect|summarize)|(?:do not|don't|never) (?:modify|change|edit|click|write|type))\b",
             options, TimeSpan.FromMilliseconds(80)))
             throw new InvalidOperationException("这一步超出了你说的范围，已停止。");
         if (item == null || step == null || (step.op != "press" && step.op != "toggle")) return;

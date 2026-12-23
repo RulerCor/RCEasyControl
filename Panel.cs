@@ -697,6 +697,14 @@ sealed partial class PanelUI
             return;
         }
         if (fromRoom && (!handsFreeTurn || !RoomMatches(room))) return;
+        if (ConsumerMode && !read && !demo && !fromRoom && dialog == null && overrideText == null &&
+            !companionGuide.HasValue && previewOnly != true && LocalFeatureCommand(input.Text, ModelReady) is string feature)
+        {
+            if (!CanSubmitSpeech(input)) return;
+            input.Clear();
+            await OpenFeature(feature);
+            return;
+        }
         if (!routed && !fromRoom && ConsumerMode && !demo && dialog == null && overrideText == null && AutomaticContext)
         {
             await DirectRequest(input, read, previewOnly);

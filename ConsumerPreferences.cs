@@ -64,11 +64,14 @@ sealed partial class PanelUI
         {
             routeNotice.Text = audio.SelectedIndex == 1 || route == null ?
                 "音频留在本机。转写文字可交给所选模型。" :
-                "音频发给 " + route.Label + "，可能计费。连接失败时改用本机转写。";
+                "与当前模型共用 " + route.Provider + " 的 API 密钥。音频发给 " + route.Label +
+                    "，可能计费。连接失败时使用本机转写。";
         }
         audio.SelectionChanged += (s,e) => ExplainAudio();
         ExplainAudio();
         Body.Children.Add(routeNotice);
+        LinkRow("模型与 API 密钥", "打开当前连接的服务商、密钥和代理设置",
+            () => EditModel(false, null, true), "VoiceModelSettings", OpenVoiceChoices);
         var advanced = ConsumerDetails(null, "更多语音设置", "PreferenceVoiceDetails", out var details);
         speech = ConsumerLanguage(details, "本机听写语言", "PreferenceVoiceLanguage", prefs.Voice, languages,
             AutomaticVoiceLabel);
@@ -239,7 +242,7 @@ sealed partial class PanelUI
 
             onSaved?.Invoke(updated);
             prefs = updated;
-            Dismiss();
+            BackSheet();
             Status("设置已保存。");
             afterClose?.Invoke();
         });

@@ -238,8 +238,10 @@ internal static class SpeechTurnChecks
             Interlocked.Increment(ref prompted);
             return Task.CompletedTask;
         }, setupMs: 600);
+        Check(!turn.Ready, "Transport cannot report ready before the setup acknowledgement");
         await Ready(wire);
         await wire.Reads.At(1);
+        Check(turn.Ready, "The provider setup acknowledgement must report readiness");
         await Task.Delay(850);
         Check(!turn.Completion.IsCompleted && prompted == 0 && wire.Sends.Count == 1,
             "Warm setup wait is disabled once ready, with no destination prompt or silent audio");

@@ -83,6 +83,7 @@ internal static class ListeningChecks
                 ("实时任务栏指令、浮条打字和新发音取消投递", SpokenTaskbar),
                 ("实时听取、预选窗口、结束前不读窗口、只规划一次", LiveVoice),
                 ("实时连接失败后本机接续、文字模型只收一份", LiveFallback),
+                ("模型暂时不可用时继续收音，下一句话可以正常处理", ModelFailureKeepsVoice),
                 ("原始声音抢停和静音清理", LocalPreemption),
                 ("自定义网关只接收本机转写", LocalPrivateGateway),
                 ("设备中断后重新连接、旧回调隔离、退出阻止重开", Reconnect),
@@ -391,6 +392,7 @@ internal static class ListeningChecks
         internal FakeTurn(Func<CancellationToken, Task> before, Action<string> preview)
         { Before = before; Preview = preview; }
         public Task<SpeechDecision> Completion => Answer.Task;
+        public bool Ready { get; set; } = true;
         public bool Feed(byte[] pcm)
         {
             Must(!Committed && !Disposed && pcm.Length == 640, "错误的实时语音帧");
@@ -401,7 +403,7 @@ internal static class ListeningChecks
         public void Dispose() { Disposed = true; }
     }
 
-    static List<FakeTurn> StubAudio(Rig rig, bool google)
+    static List<FakeTurn> StubAudio(Rig rig, bool google, bool ready = true)
     {
         var turns = new List<FakeTurn>();
         rig.Panel.ChooseSpeechRoute = (model, localOnly) =>
@@ -415,7 +417,7 @@ internal static class ListeningChecks
         rig.Panel.OpenSpeechTurn = (route, before, preview) =>
         {
             Must(route.Google == google && route.UseSystemProxy, "实时模型未继承所选服务代理");
-            var turn = new FakeTurn(before, preview);
+            var turn = new FakeTurn(before, preview) { Ready = ready };
             turns.Add(turn);
             return turn;
         };
@@ -479,10 +481,13 @@ internal static class ListeningChecks
         rig.Candidates.Add(rig.Target);
         rig.Candidates.Add(chat);
         rig.Picker.SelectedItem = null;
-        var turns = StubAudio(rig, true);
+        var turns = StubAudio(rig, true, ready: false);
         var input = await rig.Start();
         var turn = turns.Single();
-        Must(turn.Received == 0 && AudioLabel(rig).Contains("本机转写"), "连接空闲期不应发音频");
+        Must(turn.Received == 0 && AudioLabel(rig).Contains("实时连接中"), "握手期间应显示连接状态");
+        turn.Ready = true;
+        await Until(() => AudioLabel(rig).Contains("Gemini 实时已就绪"), "握手完成后没有显示实时就绪");
+        Must(turn.Received == 0 && !AudioLabel(rig).Contains("音频 →"), "连接空闲期不应发音频");
         const string words = "在微 信里查看目的地";
         input.Pcm(true);
         await turn.Before(CancellationToken.None);
@@ -500,7 +505,7 @@ internal static class ListeningChecks
         var read = await rig.Server.Next();
         read.CheckWindow(words, 0, "等待查询");
         await rig.CheckTarget(chat, read);
-        Must(turn.Disposed && AudioLabel(rig).Contains("本机转写"), "意图结束后浮条仍提示音频上传中");
+        Must(turn.Disposed && !AudioLabel(rig).Contains("音频 →"), "意图结束后浮条仍提示音频上传中");
         read.Step("done", text: "在正确的窗口里读取了目的地。");
         await Until(() => !rig.Working && rig.Answer.Contains("正确"), "实时定位的只读任务未完成");
         Must(rig.Server.Count == 1 && rig.OpenCount == 1 && rig.Reviews == 0,
@@ -636,16 +641,34 @@ internal static class ListeningChecks
         rig.Picker.SelectedItem = null;
         rig.Panel.OpenRoomInput = _ => throw new InvalidOperationException("模拟无可用识别器");
         rig.ClickTalk();
-        await Until(() => rig.InSheet && rig.Get<TextBlock>("SheetTitle").Text == "暂时无法收音", "缺少输入设备的就地恢复");
+        await Until(() => rig.RoomState == "已静音" && rig.Panel.TestRoomDetail.Contains("暂时无法收音"),
+            "缺少输入设备时没有显示收音状态");
         Must(rig.Server.Count == 0 && rig.Panel.TestRoomOpen && !rig.Panel.TestRoomListening, "麦克风启动失败应静音且不提交数据");
-        Must(Find<Button>(rig.Get<StackPanel>("SheetBody"), "RepairInput").IsVisible, "没有检查语音入口");
-        Click(rig.Get<Button>("Accept"));
+        Must(!rig.InSheet && rig.Reviews == 0, "麦克风启动失败不应挡住文字输入");
         rig.SubmitResidentText("能继续打字吗");
         var query = await rig.Server.Next();
         query.Answer("可以。");
         await Until(() => rig.Answer == "可以。" && !rig.Working, "收音失败后仍可文字对话");
         Click(Find<Button>(rig.Bar,"ResidentEnd"));
         await Until(() => rig.Panel.TestRoomResourcesReleased, "收音失败后的会话未释放");
+    }
+    static async Task ModelFailureKeepsVoice(Rig rig)
+    {
+        int requests = 0;
+        rig.Panel.ListenDecision = (_, words, __, ___, ____) =>
+            ++requests <= 2 ? Task.FromException<ListeningIntent>(new IOException("模拟模型连接失败")) :
+                Task.FromResult(new ListeningIntent("answer", words));
+        var input = await rig.Start();
+        for (int i = 1; i <= 2; i++)
+        {
+            input.Emit("网络出错时的这句要求 " + i);
+            await Until(() => requests == i && rig.RoomState == "这句没处理", "模型失败后没有显示本句状态");
+            Must(rig.Panel.TestRoomListening && rig.OpenCount == 1 && !rig.InSheet && !rig.Working,
+                "单次请求失败不应中断收音或开始任务");
+        }
+        input.Emit("服务恢复后的回复");
+        await Until(() => rig.Answer == "服务恢复后的回复", "服务恢复后同一收音会话没有接收新要求");
+        Must(requests == 3 && rig.OpenCount == 1 && input.Disposals == 0, "异常时重开收音或重试了旧语句");
     }
     static async Task ResidentDraft(Rig rig)
     {
@@ -1001,7 +1024,9 @@ internal static class ListeningChecks
         budget.SelectedIndex = 1;
         Click(rig.Get<Button>("Accept"));
         var saved = rig.Store.Load(out bool failed);
-        Must(!failed && saved.ListeningBudget == 20 && !rig.InSheet, "请求上限未保存在当前语音设置中");
+        Must(!failed && saved.ListeningBudget == 20 && rig.InSheet &&
+            rig.Get<TextBlock>("SheetTitle").Text == "设置", "语音设置保存后未返回上一级");
+        Click(rig.Get<Button>("Accept"));
         int settingsSheets = rig.Reviews;
 
         await rig.SelectPractice();

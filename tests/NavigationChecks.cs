@@ -132,6 +132,11 @@ sealed partial class PanelUI
         Require(!store.Load(out bool failed).ProxyProviders.Contains("openai") && !failed, "Cancel saved proxy changes");
         Click("VoiceOptions");
         Page("听写与语音", "设置");
+        Click("VoiceModelSettings");
+        Page("模型与速度", "听写与语音");
+        Require(SheetItem<PasswordBox>("ApiKey").Password == "fake-navigation-only", "Voice key setup didn't use the current model");
+        Click("Dismiss");
+        Page("听写与语音", "设置");
         await Flush();
         var combo = SheetItem<ComboBox>("PreferenceAudioRoute");
         combo.Focus();
@@ -227,8 +232,8 @@ sealed partial class PanelUI
         Click("ProxyOptions");
         SheetItem<CheckBox>("Proxy_openai").IsChecked = true;
         Click("Accept");
-        Require(!InSheet && store.Load(out failed).ProxyProviders.Contains("openai") && !failed, "Explicit save failed");
-        Click("Settings");
+        Page("设置");
+        Require(store.Load(out failed).ProxyProviders.Contains("openai") && !failed, "Explicit save failed");
         Click("Models");
         Stop("测试停止");
         Require(!InSheet && input.Text == "保留原来的草稿" && sheetParent == null, "Stop restored an old sheet");
@@ -263,6 +268,17 @@ sealed partial class PanelUI
         Require(!T("CopyIssue").IsVisible && (string)B("CopyAnswer").Content == "已复制" && copied == message.Text, "Missing inline copy feedback");
         Click("AnswerDismiss");
         Require(!hasAnswer && (string)B("CopyAnswer").Content == "复制", "Prior copy state leaked into next answer");
+        TextDecision = (_, __, ___, ____, _____) => throw new Exception("On-device navigation contacted the task model");
+        input.Text = "查看 RCEasyControl 日志";
+        await Local(false, false);
+        Page("详细日志");
+        Click("Dismiss");
+        prefs = new Preferences { ReduceMotion = true };
+        input.Text = "打开设置";
+        await Local(false, false);
+        Page("设置");
+        Click("Dismiss");
+        Require(!InSheet && input.Text == "", "Local navigation didn't consume the submitted command");
         Console.WriteLine("PASS navigation (" + checkedCount + " checks)");
     }
 }

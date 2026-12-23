@@ -720,6 +720,7 @@ internal static class SpeechIntakeChecks
         internal readonly List<byte[]> Audio = new List<byte[]>();
         internal int FeedAttempts, Commits, Disposals;
         internal bool AcceptAudio = true;
+        public bool Ready => true;
         public Task<SpeechDecision> Completion => completion.Task;
 
         internal FakeTurn(Func<CancellationToken, Task> announce, Action<string> preview, List<string> events)

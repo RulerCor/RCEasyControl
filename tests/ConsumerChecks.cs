@@ -267,7 +267,6 @@ static class ConsumerChecks
             saved.ProxyProviders.Contains("openai") && saved.ProxyProviders.Contains("gemini") &&
             !Other().Options().UseSystemProxy && Other().Key == Key && Other().Model == Model,
             "代理变更未同步、串用了身份或影响未选中的服务。");
-        Click(panel, "Settings");
         Click(Id<Button>(panel, "ProxyOptions"));
         Id<CheckBox>(panel, "Proxy_openai").IsChecked = false;
         Click(panel, "Decline");
@@ -1188,6 +1187,7 @@ static class ConsumerChecks
         Click(panel, "Accept");
         var saved = h.Store.Load(out bool failed);
         Check(!failed && saved.LocalSpeechOnly && saved.ListeningBudget == 50, "语音请求上限未写入临时设置。");
+        Click(panel, "Accept");
 
         var recognition = new SyntheticRecognition();
         int inputOpens = 0;

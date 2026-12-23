@@ -116,6 +116,8 @@ internal sealed class SpokenPhrase
     }
 }
 
+internal enum SpeechAudioState { Local, Connecting, Ready, Sending, Fallback }
+
 // The same 16 kHz microphone feeds local recognition and this short rolling
 // buffer. Speech onset can close the dispatch gate from the capture thread.
 // Only Poll (on the owner dispatcher) can publish a finished non-local turn.
@@ -146,6 +148,16 @@ internal sealed class SpeechIntake : IDisposable
     internal int Epoch { get { lock (gate) return epoch; } }
     internal bool Active { get { lock (gate) return active; } }
     internal bool LocalOnly { get { lock (gate) return open == null || cloudUnavailable; } }
+    internal SpeechAudioState AudioState(out int utterance)
+    {
+        lock (gate)
+        {
+            utterance = active ? epoch : 0;
+            if (open == null) return SpeechAudioState.Local;
+            if (cloudUnavailable) return SpeechAudioState.Fallback;
+            return connection?.Ready == true ? SpeechAudioState.Ready : SpeechAudioState.Connecting;
+        }
+    }
     string Transcript => final.Length == 0 || prior.Length == 0 ? final : prior + " " + final;
 
     internal SpeechIntake(Func<Func<CancellationToken, Task>, Action<string>, ISpeechTurn> open,

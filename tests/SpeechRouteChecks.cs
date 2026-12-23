@@ -256,6 +256,7 @@ static class SpeechRouteChecks
         readonly Func<SpeechDecision> reply;
         readonly TaskCompletionSource<SpeechDecision> result = new TaskCompletionSource<SpeechDecision>();
         internal FixtureTurn(Func<SpeechDecision> reply) { this.reply = reply; }
+        public bool Ready => true;
         public Task<SpeechDecision> Completion => result.Task;
         public bool Feed(byte[] _) => true;
         public void Commit()

@@ -15,6 +15,25 @@ sealed partial class PanelUI
     static string AudioCaption(SpeechRoute route) =>
         route == null ? "本机转写" : "音频 → " + route.Provider;
 
+    static void RefreshRoomAudio(VoiceRoom r)
+    {
+        if (!r.Listening || r.Muted || r.Intake == null || r.Bar == null) return;
+        var state = r.Intake.AudioState(out int epoch);
+        if (state == SpeechAudioState.Ready && epoch != 0 && r.AudioEpoch == epoch)
+            state = SpeechAudioState.Sending;
+        if (r.DisplayedAudio == state) return;
+        r.DisplayedAudio = state;
+        string caption = state switch
+        {
+            SpeechAudioState.Connecting => r.AudioProvider.Provider + " 实时连接中",
+            SpeechAudioState.Ready => r.AudioProvider.Provider + " 实时已就绪",
+            SpeechAudioState.Sending => AudioCaption(r.AudioProvider),
+            SpeechAudioState.Fallback => "本机转写 · 实时不可用",
+            _ => "本机转写"
+        };
+        r.Bar.AudioRoute(caption, state == SpeechAudioState.Sending);
+    }
+
     void SpeakFace()
     {
         if (!ConsumerMode || initializing) return;
@@ -35,6 +54,9 @@ sealed partial class PanelUI
     SpeechIntake MakeIntake(VoiceRoom r, int generation)
     {
         var route = ChooseSpeechRoute(r.Model, prefs.LocalSpeechOnly);
+        r.AudioProvider = route;
+        r.AudioEpoch = 0;
+        r.DisplayedAudio = null;
         int correctionPreview = 0;
         bool Current() => room == r && generation == Volatile.Read(ref r.Generation) &&
             !r.Locked && r.Online && !r.Muted && !Muted;
@@ -74,12 +96,15 @@ sealed partial class PanelUI
                 if (!Same(id) || !RoomMatches(r) || r.AtLimit || !r.Listening || InSheet ||
                     r.Bar == null || prefs.LocalSpeechOnly || route == null)
                     throw new OperationCanceledException();
-                r.Bar.AudioRoute(AudioCaption(route), true);
+                if (r.Intake.AudioState(out int utterance) != SpeechAudioState.Ready || utterance != id)
+                    throw new OperationCanceledException();
+                r.AudioEpoch = id;
+                RefreshRoomAudio(r);
             }, DispatcherPriority.Normal, ct).Task;
         void RouteLocal(bool failed) => Queue(() =>
         {
             if (failed) TraceBook.Mark(TraceEvent.LiveDown);
-            r.Bar?.AudioRoute(failed ? "本机转写 · 实时不可用" : "本机转写", false);
+            RefreshRoomAudio(r);
         });
         void Preview(int id, string words)
         {

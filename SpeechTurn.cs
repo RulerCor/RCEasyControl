@@ -85,6 +85,7 @@ internal interface ISpeechTurn : IDisposable
 {
     bool Feed(byte[] pcm);
     void Commit();
+    bool Ready { get; }
     Task<SpeechDecision> Completion { get; }
 }
 
@@ -106,6 +107,8 @@ internal sealed class SpeechTurn : ISpeechTurn
     TaskCompletionSource<bool> wake;
     int waitingBytes, total;
     bool finishing, ended, aborted;
+    volatile bool configured;
+    public bool Ready => configured;
     public Task<SpeechDecision> Completion { get; }
 
     internal SpeechTurn(SpeechRoute route, Func<CancellationToken, Task> beforeFirstAudio, Action<string> preview,
@@ -314,6 +317,7 @@ internal sealed class SpeechTurn : ISpeechTurn
                 {
                     if (ready) throw new InvalidDataException();
                     ready = true;
+                    configured = true;
                     TraceBook.Mark(stage = TraceEvent.LiveReady);
                     stop.CancelAfter(Timeout.Infinite);
                 }

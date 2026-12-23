@@ -370,6 +370,21 @@ sealed partial class PanelUI
         await Start(result.Match);
     }
 
+    static string LocalFeatureCommand(string text, bool modelReady)
+    {
+        string words = text.Trim().TrimEnd('。', '！', '.', '!').TrimEnd().ToLowerInvariant();
+        return words switch
+        {
+            "打开 rceasycontrol 设置" or "打开rceasycontrol设置" => "settings",
+            "查看 rceasycontrol 日志" or "查看rceasycontrol日志" => "logs",
+            "打开设置" or "设置" when !modelReady => "settings",
+            "查看详细日志" or "详细日志" when !modelReady => "logs",
+            "软件更新" or "打开软件更新" when !modelReady => "update",
+            "连接模型" or "切换模型" when !modelReady => "model",
+            _ => null
+        };
+    }
+
     async Task OpenFeature(string feature)
     {
         if (working || InSheet || closingPanel) return;

@@ -26,6 +26,9 @@ sealed partial class PanelUI
         internal string HintName = "", Hypothesis = "";
         internal Task<Target[]> EarlyCandidates;
         internal SpeechIntake Intake;
+        internal SpeechRoute AudioProvider;
+        internal SpeechAudioState? DisplayedAudio;
+        internal int AudioEpoch;
         int speechBlock;
         internal bool NewSpeech => Volatile.Read(ref speechBlock) != 0;
         // A shell query can still be resolving an icon or launcher when the
@@ -95,7 +98,7 @@ sealed partial class PanelUI
         }
         internal string State, Detail, Tail = "";
         internal long LastSegment, LastTargetCheck, LastVoiceLevel;
-        internal int Generation, Turn, Errors;
+        internal int Generation, Turn;
         internal int Limit, RequestsStarted;
         internal long StartedAt;
         internal bool AtLimit => Limit > 0 && Volatile.Read(ref RequestsStarted) >= Limit;
@@ -309,7 +312,11 @@ sealed partial class PanelUI
         }
         r.Bar?.Usage((now - r.StartedAt) / 1000, Volatile.Read(ref r.RequestsStarted), r.Limit);
         if (Muted && !r.Muted) MuteRoom(r);
-        if (r.Listening && !r.Muted) r.Intake?.Poll();
+        if (r.Listening && !r.Muted)
+        {
+            r.Intake?.Poll();
+            RefreshRoomAudio(r);
+        }
         if (r.Microphone != null && !r.Muted && r.Listening)
         {
             var meter = r.Microphone.Meter;
@@ -425,8 +432,8 @@ sealed partial class PanelUI
                 r.LastVoiceLevel = 0;
                 r.LastReady = stopwatch.ElapsedMilliseconds;
                 r.Starting = false;
-                r.Bar.AudioRoute("本机转写", false);
                 intake.Warm();
+                RefreshRoomAudio(r);
                 Status("持续对话已开启。说“结束对话”或连按两次 Esc 退出。");
                 if (!working) SetMoment(Pulse.Stage.Listening, "持续对话已开启。可以随时说话。");
                 RoomMessage(r,"正在听","");
@@ -441,22 +448,8 @@ sealed partial class PanelUI
             if (Current()) TraceBook.Mark(TraceEvent.VoiceLost, failure: problem);
             if (!Current() || await RecoverInput(r, problem) || !Current()) return;
             MuteRoom(r);
-            if (r.Listened)
-            {
-                RoomMessage(r, "已静音", "收音中断。点麦克风重试，也可以继续打字。");
-                return;
-            }
-            if (!practiceOnly && W.WindowState == WindowState.Minimized) RevealPanel();
-            const string fallback = "暂时无法收音。可以继续打字，或检查麦克风和本机语音。";
-            RoomMessage(r,"已静音",fallback);
-            if (!working && !InSheet)
-            {
-                BeginSheet("暂时无法收音", "继续打字", () => { Dismiss(); input.Focus(); });
-                Visible("Decline", false);
-                Line(fallback);
-                LinkRow("检查语音输入", "结束本次收音并打开语音选项", () => _ = OpenFeature("voice"), "RepairInput");
-                W.UpdateLayout();
-            }
+            RoomMessage(r, "已静音", (r.Listened ? "收音中断。" : "暂时无法收音。") +
+                "点麦克风重试，也可以直接打字。");
         }
     }
     static async Task ReleaseRoomInput(OpenListening microphone)
@@ -659,7 +652,6 @@ sealed partial class PanelUI
             if (!Valid()) return;
             decision = DirectIntent(decision, words);
             r.Tail = "";
-            r.Errors = 0;
             if (decision.Kind == "end" || decision.Kind == "stop" || decision.Kind == "mute")
             {
                 RoomCommand(r,decision.Kind);
@@ -754,12 +746,7 @@ sealed partial class PanelUI
             if (r.Holding && working) current?.Cancel();
             r.Release(false);
             r.Deciding = null;
-            if (++r.Errors >= 2)
-            {
-                MuteRoom(r);
-                Status("连续两次无法判断语音，已静音。请检查模型连接。",true);
-            }
-            else RoomMessage(r,"这句没处理","无法得到有效回复，没有开始新任务。");
+            RoomMessage(r, "这句没处理", "模型暂时没有给出可用回复。可以继续说或打字。");
         }
         finally
         {

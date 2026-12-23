@@ -1,7 +1,7 @@
-# RCEasyControl v1.3.7
+# RCEasyControl v1.3.8
 
-- **连续操作应用窗口。** 前台模式支持在分层窗口内核对画面落点。系统命中的控件、画面像素和窗口身份均核对通过后才会投递。落点校验失败时，剩余轮次允许的情况下会尝试从窗口现有控件继续规划。
-- **连续收音。** 安静环境下可以识别更轻的起句。增强听写异常后优先尝试可用的备用识别器，浮窗和详细日志能区分设备未提供采样、采样安静和已检测到说话的情况。
-- **安装与更新。** Windows x64 安装包及便携包均包含 RCG API，可从应用内检查更新。
+- **实时语音状态。** 浮条区分连接中、实时已就绪、音频正在发送和本机转写回退。语音设置可直达当前连接的服务商、API 密钥和代理设置。实时语音与当前模型共用同一家官方服务的密钥。
+- **收音故障时继续使用。** 麦克风无法启动时，可直接在浮条打字或点麦克风重试。模型暂时无法判断一句话时，收音继续。
+- **更顺手的设置。** 保存语音、系统代理、操作和显示偏好后，返回打开它的页面。模型未连接时，可以打字打开设置、详细日志和软件更新。
 
-[安装版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.7/RCEasyControl-1.3.7-windows-x64-setup.exe) · [便携版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.7/RCEasyControl-1.3.7-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.7/SHA256SUMS.txt)
+[安装版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.8/RCEasyControl-1.3.8-windows-x64-setup.exe) · [便携版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.8/RCEasyControl-1.3.8-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.8/SHA256SUMS.txt)

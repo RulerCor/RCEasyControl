@@ -623,7 +623,7 @@ sealed partial class PanelUI
     private static string VoiceWarmthText(VoiceModelState state) => state switch
     {
         VoiceModelState.Warming => "正在加载增强语音",
-        VoiceModelState.Ready => "增强语音已就绪",
+        VoiceModelState.Ready => "本机增强听写已就绪",
         VoiceModelState.Installing => "正在更新增强语音包",
         VoiceModelState.Failed => "增强语音加载失败，可重试或切换听写语言",
         _ => "开始听写时加载增强语音"

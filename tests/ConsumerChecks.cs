@@ -661,7 +661,15 @@ static class ConsumerChecks
         Save(2, Key);
 
         OpenSaved(3);
-        Choose(2, openAi, sol, Key, "fast");
+        string backup = Path.Combine(h.Profile, "preferences.bin.bak");
+        var recent = File.ReadAllBytes(backup);
+        var older = File.ReadAllBytes(backup + ".1");
+        using (File.Open(backup, FileMode.Open, FileAccess.Read, FileShare.None))
+        using (File.Open(backup + ".1", FileMode.Open, FileAccess.Read, FileShare.None))
+            Choose(2, openAi, sol, Key, "fast");
+        Check(File.ReadAllBytes(backup).SequenceEqual(recent) && File.ReadAllBytes(backup + ".1").SequenceEqual(older),
+            "切换模型改动了无法更新的备份。");
+        Check(TraceBook.Report().Contains("[BackupDeferred]"), "最近备份被占用时没有记录暂缓事件。");
         await Reopen();
         DraftReturned();
         Stored(openAi.Endpoint, openAi.Responses, sol, "fast", Key);

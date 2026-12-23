@@ -33,7 +33,7 @@ static class StorageChecks
 
             string scratch = Path.GetFullPath(args[1]);
             Action<string>[] checks = { FirstUse, Recovery, Retention, SavedConnections, Validation, Legacy,
-                BusyOlderBackup, ReplaceFailure, ConcurrentSaves };
+                BusyOlderBackup, ReadOnlyBackups, ReplaceFailure, ConcurrentSaves };
             foreach (var check in checks)
             {
                 string root = Path.Combine(scratch, "storage-checks-" + Guid.NewGuid().ToString("N"));
@@ -360,6 +360,7 @@ static class StorageChecks
             Reject<IOException>(() => store.Save(update));
             Read(store, "committed");
         }
+        Require(!File.Exists(Newest(root)), "Failed primary write rotated a backup.");
         Require(!File.Exists(Primary(root) + ".tmp"), "Failed replacement left a staging file behind.");
         store.Save(update);
         Read(store, "committed", "pending");
@@ -401,6 +402,35 @@ static class StorageChecks
         Read(store, "first", "second", "third", "fourth");
         Require(!Directory.EnumerateFiles(root, "preferences.bin.*.tmp").Any(),
             "Backup failure left a staging file behind.");
+    }
+
+    static void ReadOnlyBackups(string root)
+    {
+        var store = new LocalStore(root);
+        var prefs = Read(store);
+        SaveTask(store, prefs, "first");
+        SaveTask(store, prefs, "second");
+        SaveTask(store, prefs, "third");
+        string[] backups = { Newest(root), Older(root) };
+        var before = backups.Select(File.ReadAllBytes).ToArray();
+        var attributes = backups.Select(File.GetAttributes).ToArray();
+        try
+        {
+            for (int i = 0; i < backups.Length; i++)
+                File.SetAttributes(backups[i], attributes[i] | FileAttributes.ReadOnly);
+            SaveTask(store, prefs, "fourth");
+            Read(new LocalStore(root), "first", "second", "third", "fourth");
+        }
+        finally
+        {
+            for (int i = 0; i < backups.Length; i++)
+                File.SetAttributes(backups[i], attributes[i]);
+        }
+        for (int i = 0; i < backups.Length; i++)
+            Require(File.ReadAllBytes(backups[i]).SequenceEqual(before[i]), "A read-only backup was overwritten.");
+        SaveTask(store, prefs, "fifth");
+        CheckBackup(Newest(root), 4);
+        CheckBackup(Older(root), 2);
     }
 
     static void ConcurrentSaves(string root)

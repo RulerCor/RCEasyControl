@@ -327,6 +327,9 @@ sealed class LocalStore
     string FileName => Path.Combine(root, "preferences.bin");
     string BackupFile => FileName + ".bak";
     string OlderBackupFile => BackupFile + ".1";
+    const uint MoveReplaceExisting = 1, MoveWriteThrough = 8;
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    static extern bool MoveFileEx(string existing, string destination, uint flags);
 
     sealed class Snapshot
     {
@@ -433,8 +436,8 @@ sealed class LocalStore
                 At(TraceEvent.ReadPrimary);
                 var main = Read(FileName, out _);
                 At(TraceEvent.ReadBackups);
-                var newest = Read(BackupFile, out _);
-                var older = main != null && newest != null ? null : Read(OlderBackupFile, out _);
+                var newest = Read(BackupFile, out _, allowUnavailable: main != null);
+                var older = main != null && newest != null ? null : Read(OlderBackupFile, out _, allowUnavailable: main != null);
                 var current = main ?? newest ?? older;
                 At(TraceEvent.CompareRevision);
                 if (copy.StoreRevision != (current == null ? null : Revision(current.Blob)))
@@ -443,24 +446,13 @@ sealed class LocalStore
                     throw new InvalidOperationException("本地设置或任务库已被其他实例更新。请重新打开应用后再保存。");
                 }
 
-                // A corrupt primary never becomes a backup.
-                At(TraceEvent.RotateOlder);
-                if (main != null && newest != null)
-                {
-                    try { UpdateBackup(OlderBackupFile, newest, true); }
-                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-                    {
-                        // The primary and the recent backup are readable. The next step
-                        // still writes a fresh recovery copy before replacing the primary.
-                        TraceBook.Mark(TraceEvent.OlderBackupDeferred, failure: ex, ms: watch.ElapsedMilliseconds);
-                    }
-                }
-                else
-                    UpdateBackup(OlderBackupFile, older, false);
-                At(TraceEvent.RotateBackup);
-                UpdateBackup(BackupFile, main ?? newest, main != null);
                 WriteAtomically(FileName, blob, At);
                 p.StoreRevision = revision;
+                // The primary is durable. An unavailable recovery copy must not turn
+                // a committed save into a failed save or block a valid settings file.
+                bool rotate = main != null && newest != null;
+                UpdateBackup(OlderBackupFile, rotate ? newest : older, rotate, TraceEvent.RotateOlder, TraceEvent.OlderBackupDeferred);
+                UpdateBackup(BackupFile, main ?? newest, main != null, TraceEvent.RotateBackup, TraceEvent.BackupDeferred);
             }
             At(TraceEvent.Saved);
         }
@@ -600,13 +592,9 @@ sealed class LocalStore
             return Convert.ToBase64String(hash.ComputeHash(blob));
     }
 
-    void UpdateBackup(string path, Snapshot snapshot, bool replace)
+    void UpdateBackup(string path, Snapshot snapshot, bool replace, TraceEvent started, TraceEvent deferred)
     {
-        if (snapshot == null)
-        {
-            File.Delete(path);
-            return;
-        }
+        if (snapshot == null) return;
         var p = snapshot.Value;
         if (!replace && string.IsNullOrEmpty(p.ConnectionId) && p.SavedModels.Count == 0 && !p.AskForKey && !p.SaveModel && !p.Remember && !p.Responses &&
             string.IsNullOrEmpty(p.Url) && string.IsNullOrEmpty(p.Model) && string.IsNullOrEmpty(p.Key))
@@ -615,7 +603,13 @@ sealed class LocalStore
         p.SaveModel = false;
         p.SavedModels.Clear();
         ApplyRetention(p);
-        WriteAtomically(path, Encode(p));
+        TraceBook.Mark(started);
+        try { WriteAtomically(path, Encode(p)); }
+        catch (Exception error) when (error is IOException || error is UnauthorizedAccessException ||
+            error is CryptographicException || error is InvalidDataException || error is System.Security.SecurityException)
+        {
+            TraceBook.Mark(deferred, failure: error);
+        }
     }
 
     FileStream AcquireLock(Action<TraceEvent> step = null)
@@ -654,20 +648,14 @@ sealed class LocalStore
             step?.Invoke(TraceEvent.CommitFile);
             for (int attempt = 0; ; attempt++)
             {
-                try
-                {
-                    if (File.Exists(path))
-                        File.Replace(staging, path, null);
-                    else
-                        File.Move(staging, path);
+                if (MoveFileEx(staging, path, MoveReplaceExisting | MoveWriteThrough))
                     break;
-                }
-                catch (IOException error) when (attempt < 4 && File.Exists(staging) &&
-                    ((error.HResult & 0xffff) is 32 or 33 or 1175))
-                {
-                    // A scanner may have opened the target without delete sharing.
-                    Thread.Sleep(20 * (attempt + 1));
-                }
+                int code = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+                // Retry transient contention on the primary. Recovery files can
+                // be refreshed at the next save without delaying model selection.
+                if (step == null || attempt >= 4 || !(code is 5 or 32 or 33 or 1175))
+                    throw new IOException("Windows 无法替换设置文件。", unchecked((int)(0x80070000u | (uint)code)));
+                Thread.Sleep(20 * (attempt + 1));
             }
         }
         catch

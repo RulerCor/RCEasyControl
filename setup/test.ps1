@@ -20,6 +20,7 @@ $work = Join-Path $workParent ('t-' + [Guid]::NewGuid().ToString('N').Substring(
 $build = Join-Path $PSScriptRoot 'build.ps1'
 $captureName = 'RCEasyControl.Capture.dll'
 $graphicsName = 'RCEasyControl.Graphics.dll'
+$brandName = 'RCEasyControl.Brand.ico'
 $uninstallerName = 'RCEasyControl-Uninstall.exe'
 $maxUninstallerPath = 252
 $timings = [Collections.Generic.List[object]]::new()
@@ -133,6 +134,7 @@ $secondGraphicsHash = (Get-FileHash -LiteralPath $secondGraphics).Hash
 [IO.File]::WriteAllText((Join-Path $firstPayload 'README.md'), 'RCEasyControl release fixture 1.0.0')
 [IO.File]::WriteAllText((Join-Path $secondPayload 'README.md'), 'RCEasyControl release fixture 1.0.1')
 [IO.File]::WriteAllText((Join-Path $secondPayload 'THIRD-PARTY-NOTICES.txt'), 'License fixture')
+Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'RCEasyControl.ico') -Destination (Join-Path $secondPayload $brandName)
 [IO.File]::WriteAllText((Join-Path $firstPayload 'Connect-Codex.cmd'), '@rem RCEasyControl fixture')
 [IO.File]::WriteAllText((Join-Path $firstPayload 'ignore.bin'), 'Unlisted fixture')
 [IO.File]::WriteAllText((Join-Path $firstPayload 'RCEasyControl.Graphics.pdb'), 'Unlisted graphics companion fixture')
@@ -148,7 +150,7 @@ $secondWithGraphics = Join-Path $work 'RCEasyControl-Setup-1.0.1-graphics-x64.ex
 $artworkHash = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'assets/strata.jpg')).Hash
 Assert-Resources $first @('RCEasyControl.exe', $captureName, $graphicsName, 'README.md', 'Connect-Codex.cmd')
 Assert-Resources $standard @('RCEasyControl.exe', $captureName)
-Assert-Resources $second @('RCEasyControl.exe', $captureName, 'README.md', 'THIRD-PARTY-NOTICES.txt')
+Assert-Resources $second @('RCEasyControl.exe', $captureName, $brandName, 'README.md', 'THIRD-PARTY-NOTICES.txt')
 Assert-Resources $secondWithGraphics @('RCEasyControl.exe', $captureName, $graphicsName)
 $bytes = [IO.File]::ReadAllBytes($first)
 $pe = [BitConverter]::ToInt32($bytes, 60)
@@ -170,6 +172,9 @@ $sandbox = New-TestRoot 'rt & cfg'
 $app = Get-AppRoot $sandbox
 $start = Join-Path $sandbox 'RCEasyControl-Isolated\StartMenu\Programs\RCEasyControl.lnk'
 $desktop = Join-Path $sandbox 'RCEasyControl-Isolated\Desktop\RCEasyControl.lnk'
+$pinned = (New-Item -ItemType Directory -Path (Join-Path $sandbox 'RCEasyControl-Isolated\TaskBar') -Force).FullName
+$pin = Join-Path $pinned 'RCEasyControl pinned.lnk'
+$foreignPin = Join-Path $pinned 'Windows Notepad.lnk'
 $hive = Join-Path $sandbox 'RCEasyControl-Isolated\Uninstall.xml'
 $uninstaller = Join-Path $app $uninstallerName
 $settings = Join-Path $app 'settings.keep'
@@ -182,14 +187,26 @@ Assert ((Test-Path -LiteralPath $start) -and (Test-Path -LiteralPath $desktop)) 
 Assert (!(Test-Path -LiteralPath (Join-Path $app 'ignore.bin'))) 'An unlisted file was installed.'
 Assert (!(Test-Path -LiteralPath (Join-Path $app 'RCEasyControl.Graphics.pdb'))) 'An unlisted graphics companion was installed.'
 Assert ((Get-FileHash -LiteralPath $uninstaller).Hash -eq (Get-FileHash -LiteralPath $first).Hash) 'Wrong uninstall image.'
-$shell = New-Object -ComObject WScript.Shell
-try {
-    foreach ($path in @($start, $desktop)) {
-        $link = $shell.CreateShortcut($path)
-        try { Assert ($link.TargetPath -ieq (Join-Path $app 'RCEasyControl.exe')) 'Wrong shortcut target.' }
+function Use-Link([string]$Path, [scriptblock]$Call) {
+    $shell = New-Object -ComObject WScript.Shell
+    try {
+        $link = $shell.CreateShortcut($Path)
+        try { & $Call $link }
         finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($link) }
+    } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) }
+}
+function Assert-LinkIcon([string]$Path, [string]$Name) {
+    Use-Link $Path { param($link)
+        Assert ($link.TargetPath -ieq (Join-Path $app 'RCEasyControl.exe')) 'Wrong shortcut target.'
+        Assert (($link.IconLocation -replace ',\s*0$', '') -ieq (Join-Path $app $Name)) "Wrong icon for $Path."
+        if ($Path -eq $pin) { Assert ($link.Description -eq 'My pinned RCEasyControl') 'Pin metadata changed.' }
     }
-} finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($shell) }
+}
+foreach ($path in @($start, $desktop)) { Assert-LinkIcon $path 'RCEasyControl.exe' }
+Copy-Item -LiteralPath $start -Destination $pin
+Use-Link $pin { param($link) $link.Description = 'My pinned RCEasyControl'; $link.Save() }
+Use-Link $foreignPin { param($link) $link.TargetPath = (Join-Path $env:WINDIR 'notepad.exe'); $link.Save() }
+$foreignPinHash = (Get-FileHash -LiteralPath $foreignPin).Hash
 [IO.File]::WriteAllText($settings, 'RCEasyControl user settings fixture')
 
 [IO.File]::Delete($graphics)
@@ -217,6 +234,9 @@ Assert-Graphics $sandbox
 Assert (!(Test-Path -LiteralPath (Join-Path $app 'Connect-Codex.cmd'))) 'Stale optional file survived the update.'
 Assert ([IO.File]::ReadAllText((Join-Path $app 'THIRD-PARTY-NOTICES.txt')) -ceq 'License fixture') 'The update lost the third-party notice.'
 Assert (Test-Path -LiteralPath $desktop) 'Update changed desktop choice.'
+foreach ($path in @($start, $desktop, $pin)) { Assert-LinkIcon $path $brandName }
+Assert ((Get-FileHash -LiteralPath $foreignPin).Hash -eq $foreignPinHash) 'Update changed an unrelated taskbar pin.'
+Assert ((Get-Registration $sandbox).DisplayIcon -eq ('"{0}",0' -f (Join-Path $app $brandName))) 'Wrong uninstall entry icon.'
 Invoke-Isolated $first $sandbox '' 4 'Reject accidental downgrade'
 Invoke-Isolated $second $sandbox '--no-desktop' 0 'Same-version repair without desktop shortcut'
 Assert (!(Test-Path -LiteralPath $desktop)) 'Desktop shortcut was not removed.'
@@ -232,6 +252,7 @@ Assert-Graphics $sandbox $graphicsHash
 Assert (Test-Path -LiteralPath (Join-Path $app 'Connect-Codex.cmd')) 'Rollback did not restore the optional file.'
 Assert (!(Test-Path -LiteralPath (Join-Path $app 'THIRD-PARTY-NOTICES.txt'))) 'Rollback kept a notice from a different build.'
 Assert (!(Test-Path -LiteralPath $desktop)) 'Rollback changed desktop choice.'
+foreach ($path in @($start, $pin)) { Assert-LinkIcon $path 'RCEasyControl.exe' }
 Invoke-Isolated $second $sandbox '--rollback' 0 'Swap back to version 1.0.1'
 Assert-AppVersion $sandbox '1.0.1'
 Assert-Graphics $sandbox
@@ -243,7 +264,7 @@ $wrongRoot = New-TestRoot 'wrong-root'
 Invoke-Isolated $uninstaller $wrongRoot '' 4 'Reject installed uninstaller in a different isolation scope'
 Invoke-Isolated $uninstaller $sandbox '' 0 'Uninstall from installed executable'
 foreach ($expectedGone in @($start, $desktop, $hive, $uninstaller, (Join-Path $app 'RCEasyControl.exe'),
-        (Join-Path $app $captureName), $graphics, (Join-Path $app 'README.md'), (Join-Path $app '.setup\current.xml'),
+        (Join-Path $app $captureName), $graphics, (Join-Path $app $brandName), (Join-Path $app 'README.md'), (Join-Path $app '.setup\current.xml'),
         (Join-Path $app '.setup\previous\manifest.xml'))) {
     Assert (!(Test-Path -LiteralPath $expectedGone)) "Uninstall left $expectedGone"
 }

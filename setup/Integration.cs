@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -10,7 +11,7 @@ namespace Setup
 {
     sealed class Locations
     {
-        internal readonly string Root, Control, Start, Desktop, TestRoot, TestHive;
+        internal readonly string Root, Control, Start, Desktop, PinnedFolder, TestRoot, TestHive;
         internal string App
         {
             get
@@ -46,6 +47,8 @@ namespace Setup
                 Desktop = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory,
                     Environment.SpecialFolderOption.DoNotVerify),
                     Installer.Product + ".lnk");
+                PinnedFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar");
             }
             else
             {
@@ -56,6 +59,7 @@ namespace Setup
                 Root = Path.Combine(isolated, "LocalAppData", "Programs", Installer.Product);
                 Start = Path.Combine(isolated, "StartMenu", "Programs", Installer.Product + ".lnk");
                 Desktop = Path.Combine(isolated, "Desktop", Installer.Product + ".lnk");
+                PinnedFolder = Path.Combine(isolated, "TaskBar");
                 TestHive = Path.Combine(isolated, "Uninstall.xml");
             }
             SafeFiles.CheckUninstallerPath(Uninstaller);
@@ -99,6 +103,18 @@ namespace Setup
         const string OwnerValue = "RCEasyControlSetupOwner";
         const int Absent = 0, Owned = 1, Foreign = 2;
         readonly Locations locations;
+        const uint ShellItemUpdated = 0x2000, ShellPath = 5;
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern void SHChangeNotify(uint eventId, uint flags, string path, IntPtr unused);
+
+        string IconPath
+        {
+            get
+            {
+                string brand = Path.Combine(locations.Root, Installer.BrandIconName);
+                return SafeFiles.FileExists(brand) ? brand : locations.App;
+            }
+        }
         string Owner
         {
             get
@@ -188,9 +204,18 @@ namespace Setup
                     SafeFiles.RemoveFile(SafeFiles.LocalPath(path));
                 return;
             }
-            if (existing == Owned)
-                return;
+            WriteLink(path, existing == Owned, IconPath);
+        }
+
+        void WriteLink(string path, bool replace, string icon)
+        {
             path = SafeFiles.LocalPath(path);
+            string iconLocation = icon + ",0";
+            if (replace && WithLink(path, link => SafeFiles.Same((string)link.IconLocation, iconLocation)))
+            {
+                SHChangeNotify(ShellItemUpdated, ShellPath, path, IntPtr.Zero);
+                return;
+            }
             string parent = Path.GetDirectoryName(path);
             SafeFiles.MakeDirectory(parent);
             // Keep the staging path as short as the final .lnk on the same volume.
@@ -199,18 +224,50 @@ namespace Setup
             {
                 if (SafeFiles.FileExists(temporary))
                     throw new SetupProblem("快捷方式暂存路径已被占用。");
+                if (replace)
+                    File.Copy(SafeFiles.IoPath(path), SafeFiles.IoPath(temporary));
                 WithLink(temporary, link =>
                 {
-                    link.TargetPath = locations.App;
-                    link.WorkingDirectory = locations.Root;
-                    link.Description = Description;
-                    link.IconLocation = locations.App + ",0";
+                    if (!replace)
+                    {
+                        link.TargetPath = locations.App;
+                        link.WorkingDirectory = locations.Root;
+                        link.Description = Description;
+                    }
+                    link.IconLocation = iconLocation;
                     link.Save();
                     return true;
                 });
-                SafeFiles.Move(temporary, path, false);
+                SafeFiles.Move(temporary, path, replace);
+                SHChangeNotify(ShellItemUpdated, ShellPath, path, IntPtr.Zero);
             }
             finally { SafeFiles.RemoveFile(temporary); }
+        }
+
+        static bool ShellUnavailable(Exception error) => error is SetupProblem || error is IOException ||
+            error is UnauthorizedAccessException || error is COMException || error is Win32Exception;
+
+        void RefreshPinnedIcons()
+        {
+            try
+            {
+                string folder = SafeFiles.LocalPath(locations.PinnedFolder);
+                if (!SafeFiles.DirectoryExists(folder)) return;
+                string icon = IconPath;
+                foreach (string entry in Directory.EnumerateFiles(SafeFiles.IoPath(folder), "*.lnk"))
+                {
+                    string path = Path.Combine(folder, Path.GetFileName(entry));
+                    try
+                    {
+                        SafeFiles.CheckShellPath(path);
+                        if (SafeFiles.FileExists(path) && WithLink(path, link =>
+                            SafeFiles.Same((string)link.TargetPath, locations.App) && (string)link.Arguments == ""))
+                            WriteLink(path, true, icon);
+                    }
+                    catch (Exception error) when (ShellUnavailable(error)) { /* A pin can disappear while Explorer is refreshing it. */ }
+                }
+            }
+            catch (Exception error) when (ShellUnavailable(error)) { /* Pins are optional shell state. */ }
         }
 
         Dictionary<string, string> Values(string version)
@@ -220,7 +277,7 @@ namespace Setup
                 { OwnerValue, Owner },
                 { "DisplayName", Installer.Product },
                 { "DisplayVersion", version },
-                { "DisplayIcon", Program.Quote(locations.App) + ",0" },
+                { "DisplayIcon", Program.Quote(IconPath) + ",0" },
                 { "InstallLocation", locations.Root },
                 { "UninstallString", locations.UninstallCommand },
                 { "QuietUninstallString", locations.UninstallCommand + " --quiet" }
@@ -270,6 +327,11 @@ namespace Setup
         {
             SetLink(locations.Start, registration.Start);
             SetLink(locations.Desktop, registration.Desktop);
+            if (registration.Version != null)
+            {
+                SHChangeNotify(ShellItemUpdated, ShellPath, locations.App, IntPtr.Zero);
+                RefreshPinnedIcons();
+            }
             if (locations.TestHive != null)
             {
                 ReadRegistration(recovering);

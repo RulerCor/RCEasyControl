@@ -73,6 +73,11 @@ static class OpenAiSpeechProtocolChecks
             "Operation schema uses the application's exact options.");
         var ready = protocol.Read(Frame("session.updated", "session", Effective(config)), false);
         Check(ready.Ready && ready.Reply == null && ready.Result == null && !ready.Withdrawn, "Only the matching effective update becomes ready.");
+
+        protocol = Configuring(out var omitted);
+        omitted.Remove("parallel_tool_calls");
+        Check(protocol.Read(Frame("session.updated", "session", omitted), false).Ready,
+            "Accept the GA session confirmation that omits parallel_tool_calls.");
     }
 
     static void RejectWrongSession()
@@ -90,6 +95,7 @@ static class OpenAiSpeechProtocolChecks
             config => config["type"] = "transcription",
             config => config.Remove("output_modalities"),
             config => config["parallel_tool_calls"] = true,
+            config => config["parallel_tool_calls"] = null,
             config => config["tool_choice"] = "auto",
             config => config["tools"] = new object[0],
             config => Child(Child(config, "audio"), "input").Remove("turn_detection"),

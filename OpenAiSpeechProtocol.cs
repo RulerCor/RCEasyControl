@@ -200,7 +200,10 @@ internal sealed class OpenAiSpeechProtocol : ISpeechProtocol
         var tool = tools?.Length == 1 ? tools[0] as Map : null;
         Require(Text(format, "type") == "audio/pcm" && IsNumber(Value(format, "rate"), 24000) &&
             ExplicitNull(input, "turn_detection") && ExplicitNull(input, "transcription") &&
-            TextOnly(session) && Equals(Value(session, "parallel_tool_calls"), false) &&
+            // The GA session confirmation can omit parallel_tool_calls. Result
+            // validation still accepts exactly one route_speech call.
+            TextOnly(session) && (!session.ContainsKey("parallel_tool_calls") ||
+                Equals(Value(session, "parallel_tool_calls"), false)) &&
             Text(choice, "type") == "function" && Text(choice, "name") == ToolName &&
             ConfirmedTool(tool) &&
             Text(session, "instructions") == instructions,

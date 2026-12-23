@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$Payload,
     [Parameter(Mandatory)][string]$OutFile,
-    [string]$Version = '1.3.2',
+    [string]$Version = '1.3.3',
     [string]$WorkDirectory
 )
 

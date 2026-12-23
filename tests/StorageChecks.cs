@@ -32,7 +32,8 @@ static class StorageChecks
             Environment.SetEnvironmentVariable("RCEASYCONTROL_RESPONSES", "true");
 
             string scratch = Path.GetFullPath(args[1]);
-            Action<string>[] checks = { FirstUse, Recovery, Retention, SavedConnections, Validation, Legacy, ReplaceFailure, ConcurrentSaves };
+            Action<string>[] checks = { FirstUse, Recovery, Retention, SavedConnections, Validation, Legacy,
+                BusyOlderBackup, ReplaceFailure, ConcurrentSaves };
             foreach (var check in checks)
             {
                 string root = Path.Combine(scratch, "storage-checks-" + Guid.NewGuid().ToString("N"));
@@ -362,6 +363,44 @@ static class StorageChecks
         Require(!File.Exists(Primary(root) + ".tmp"), "Failed replacement left a staging file behind.");
         store.Save(update);
         Read(store, "committed", "pending");
+    }
+
+    static void BusyOlderBackup(string root)
+    {
+        var store = new LocalStore(root);
+        var original = new Preferences { SaveModel = true, Remember = true, Key = ModelKey,
+            Model = "original", Url = "https://stored.example.invalid/v1/responses", Responses = true };
+        SaveTask(store, original, "first");
+        SaveTask(store, original, "second");
+        SaveTask(store, original, "third");
+        var older = File.ReadAllBytes(Older(root));
+
+        var changed = original.Copy();
+        changed.Model = "changed";
+        changed.RememberChoice(original);
+        using (File.Open(Older(root), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            store.Save(changed);
+            Require(Read(store, "first", "second", "third").Model == "changed",
+                "A locked older backup stopped the model choice from persisting.");
+            CheckBackup(Newest(root), 3);
+        }
+        Require(File.ReadAllBytes(Older(root)).SequenceEqual(older), "The locked backup changed.");
+        Require(Read(store, "first", "second", "third").Choices().Count == 2, "A saved profile was lost.");
+
+        var attributes = File.GetAttributes(Older(root));
+        File.SetAttributes(Older(root), attributes | FileAttributes.ReadOnly);
+        try { store.Save(changed); }
+        finally { File.SetAttributes(Older(root), attributes); }
+        Require(TraceBook.Report().Contains("[OlderBackupDeferred]"), "The deferred backup was not logged.");
+        Require(File.ReadAllBytes(Older(root)).SequenceEqual(older), "The read-only backup changed.");
+
+        SaveTask(store, changed, "fourth");
+        CheckBackup(Older(root), 3);
+        CheckBackup(Newest(root), 3);
+        Read(store, "first", "second", "third", "fourth");
+        Require(!Directory.EnumerateFiles(root, "preferences.bin.*.tmp").Any(),
+            "Backup failure left a staging file behind.");
     }
 
     static void ConcurrentSaves(string root)

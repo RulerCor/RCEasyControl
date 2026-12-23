@@ -34,6 +34,8 @@ internal static class ModelSaveIssue
             detail = "磁盘空间或当前账户的可用配额不足。";
         else if (number == 183 || number == 80)
             detail = "本机设置路径与已有文件冲突。";
+        else if (number == 1175)
+            detail = "Windows 无法替换设置文件。请检查文件是否被占用或设为只读。";
         else if (error is IOException)
             detail = "Windows 未能写入本机设置。";
         else

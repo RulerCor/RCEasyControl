@@ -27,7 +27,7 @@ internal enum TraceEvent
     RetryRead, SwitchModel, SaveConflict, DataRecovery, DeviceStall, UiApplyFailure,
     LiveServiceError, VoiceRelease, NoControls, SelectionChanged, TaskRoute, TurnFailure, ModelAnswer,
     SurfaceIntent, IconInvoked, SurfaceMiss, SurfaceAmbiguous, SurfaceUncertain, LaunchRequested,
-    ActivateWindow, RestoreRequest, RestoreTimeout, TargetChanged
+    ActivateWindow, RestoreRequest, RestoreTimeout, TargetChanged, OlderBackupDeferred
 }
 
 internal static class TraceBook
@@ -111,7 +111,7 @@ internal static class TraceBook
 
     internal static void Mark(TraceEvent what, int value = 0, Exception failure = null, long ms = 0)
     {
-        if (what < TraceEvent.Start || what > TraceEvent.TargetChanged) return;
+        if (what < TraceEvent.Start || what > TraceEvent.OlderBackupDeferred) return;
         var row = new Row { Utc = DateTime.UtcNow.Ticks, Run = run, Id = current.Value, Event = what, Version = version,
             Elapsed = (int)Math.Max(0, Math.Min(int.MaxValue, ms)), Value = value, Failure = Classify(failure),
             Error = failure?.HResult ?? 0, Cause = failure?.InnerException?.HResult ?? 0 };
@@ -282,6 +282,7 @@ internal static class TraceBook
         TraceEvent.ReadBackups => "读取备份",
         TraceEvent.CompareRevision => "比对版本",
         TraceEvent.RotateOlder => "更新较早备份",
+        TraceEvent.OlderBackupDeferred => "暂缓更新较早备份",
         TraceEvent.RotateBackup => "更新最近备份",
         TraceEvent.StageWrite => "写入临时文件",
         TraceEvent.CommitFile => "替换设置文件",

@@ -446,7 +446,15 @@ sealed class LocalStore
                 // A corrupt primary never becomes a backup.
                 At(TraceEvent.RotateOlder);
                 if (main != null && newest != null)
-                    UpdateBackup(OlderBackupFile, newest, true);
+                {
+                    try { UpdateBackup(OlderBackupFile, newest, true); }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                    {
+                        // The primary and the recent backup are readable. The next step
+                        // still writes a fresh recovery copy before replacing the primary.
+                        TraceBook.Mark(TraceEvent.OlderBackupDeferred, failure: ex, ms: watch.ElapsedMilliseconds);
+                    }
+                }
                 else
                     UpdateBackup(OlderBackupFile, older, false);
                 At(TraceEvent.RotateBackup);
@@ -654,8 +662,8 @@ sealed class LocalStore
                         File.Move(staging, path);
                     break;
                 }
-                catch (IOException error) when (attempt < 4 &&
-                    ((error.HResult & 0xffff) == 32 || (error.HResult & 0xffff) == 33))
+                catch (IOException error) when (attempt < 4 && File.Exists(staging) &&
+                    ((error.HResult & 0xffff) is 32 or 33 or 1175))
                 {
                     // A scanner may have opened the target without delete sharing.
                     Thread.Sleep(20 * (attempt + 1));

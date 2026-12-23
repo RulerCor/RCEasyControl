@@ -30,7 +30,8 @@ internal enum TraceEvent
     ActivateWindow, RestoreRequest, RestoreTimeout, TargetChanged, OlderBackupDeferred, BackupDeferred,
     PointStyle, VoicePcm, VoiceSignal, VoiceQuiet, SpeechOnset, VoiceInputFailure,
     SettingsLockRetry, SettingsCommitRetry, SettingsCommitSource, SettingsCommitDestination,
-    SettingsCommitFallback, LiveConnect, LiveSetupSent, LiveProxyStatus, LiveUpgradeStatus, VoiceContextRoute
+    SettingsCommitFallback, LiveConnect, LiveSetupSent, LiveProxyStatus, LiveUpgradeStatus, VoiceContextRoute,
+    VoiceQuietPeak, VoiceWorkerTimeout
 }
 
 internal static class TraceBook
@@ -285,6 +286,9 @@ internal static class TraceBook
         TraceEvent.LiveUpgradeStatus => "Realtime WebSocket upgrade · HTTP status",
         TraceEvent.VoiceSignal => "First microphone signal · level (0–100)",
         TraceEvent.VoiceQuiet => "No speech onset · received PCM (1=yes)",
+        TraceEvent.VoiceQuietPeak => "Peak microphone level before no-speech warning (0–100)",
+        TraceEvent.SpeechOnset => "Speech onset · 1=PCM, 2=weak PCM, 3=local recognizer",
+        TraceEvent.VoiceWorkerTimeout => "Enhanced speech worker timed out · 1=initialization, 2=decoding",
         TraceEvent.VoiceContextRoute => "Realtime intent rechecked with context · 1=clarification, 2=continuation",
         TraceEvent.TurnFailure => "Speech routing failed · 1=service envelope, 2=intent schema, 3=ungrounded app, 4=invalid typed intent",
         _ => what.ToString()
@@ -398,7 +402,9 @@ internal static class TraceBook
         TraceEvent.VoicePcm => "收到首批麦克风采样",
         TraceEvent.VoiceSignal => "检测到麦克风信号 · 峰值",
         TraceEvent.VoiceQuiet => "暂未检测到声音 · 是否收到采样",
+        TraceEvent.VoiceQuietPeak => "未检测到语音前的麦克风峰值（0–100）",
         TraceEvent.SpeechOnset => "检测到语音起句",
+        TraceEvent.VoiceWorkerTimeout => "增强语音进程超时 · 1=初始化，2=解码",
         TraceEvent.VoiceInputFailure => "麦克风读取异常",
         _ => what.ToString()
     };

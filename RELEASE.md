@@ -1,17 +1,15 @@
-# RCEasyControl v1.5.0
+# RCEasyControl v1.5.1
 
 ## 简体中文
 
-- 常驻条和主界面新增动态状态标记。音量随麦克风输入变化，转写和理解各有独立动效。主页「说话」按钮沿用原图标，精简为单行。
-- 执行时，目标窗口内的指针、控件边框和焦点提示标明落点。动作送达、窗口读回、等待确认与已核实完成各有独立标记。在 Windows 减少动画或应用内减少动效时，状态仍可通过图形辨识。
-- 持续对话可在同一目标窗口沿用相关追问，改口时作废过时的语音结果。实时语音遇到连接问题时可继续使用本机转写。
-- 补齐简体中文与英文界面中的语音、任务和回信文案。详细日志继续使用英文，增加语音回退与上下文重判的诊断信息。
+- 持续对话能检测更低音量的讲话。检测到持续的弱语音后，软件会适度提高送往实时语音服务的音量，浮窗仍显示麦克风的实际电平。
+- 实时语音不可用时，给本机识别留出更多时间返回完整句子。长时间没有检测到讲话时，浮窗会显示收音状态以及检查输入设备和音量的提示。
+- 英文详细日志增加起句来源、无起句时段的麦克风峰值，以及增强识别器超时的阶段。
 
 ## English
 
-- The floating bar and main window now show animated status marks. The waveform follows microphone input, with separate cues for transcription and interpretation. The main Speak button keeps its icon and uses a single line.
-- In the target window, the pointer, control outline, and focus cue show where an action will land. Dispatch, window readback, confirmation, and verified completion have distinct marks. Shapes remain distinguishable with reduced motion enabled.
-- Conversations can carry relevant follow-up context within the same target window. Corrections invalidate stale voice results. Local transcription remains available if the realtime audio connection fails.
-- Filled in missing English and Simplified Chinese text for voice, tasks, and replies. Detailed diagnostics remain in English and provide more information about voice fallback and context checks.
+- Hands-free conversation detects quieter speech. When it detects sustained low-level speech, it raises the level sent to the realtime voice service while the floating bar displays the microphone's actual level.
+- Local recognition has more time to return a complete sentence when realtime audio is unavailable. When no speech is detected, the floating bar shows the input status and offers guidance on the input device and level.
+- English detailed logs include the speech onset source, peak microphone level before a no-speech warning, and the stage where the enhanced recognizer timed out.
 
-[安装版 / Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.5.0/RCEasyControl-1.5.0-windows-x64-setup.exe) · [便携版 / Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.5.0/RCEasyControl-1.5.0-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.5.0/SHA256SUMS.txt)
+[安装版 / Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.5.1/RCEasyControl-1.5.1-windows-x64-setup.exe) · [便携版 / Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.5.1/RCEasyControl-1.5.1-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.5.1/SHA256SUMS.txt)

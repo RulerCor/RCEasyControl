@@ -601,6 +601,10 @@ VoiceReadyToRevise	Speak at any time to add or revise a request.	可以随时说
 VoiceModeOn	Conversation is on. Speak at any time.	持续对话已开启。可以随时说话。
 VoiceModeMuted	Microphone is muted. Select Resume mic in the floating window.	已静音。点浮窗的「恢复收音」继续说。
 VoiceNoSignal	No sound yet. Check the floating meter or your default microphone in Windows.	还没收到声音。说话时看一下浮窗音量，或检查 Windows 的默认麦克风。
+VoiceNoSpeechYet	No speech detected	还没听到讲话
+VoiceNoMicDataShort	No microphone data	未收到麦克风数据
+VoiceCheckInputDevice	Check the default Windows input device and input volume, then try again.	请检查 Windows 的默认输入设备及输入音量，然后再说一次。
+VoiceTryCloserToMic	The mic is on. Move closer to it and try again.	麦克风正在收音。请靠近麦克风再说一次。
 VoiceNoMicrophoneData	No microphone data yet. Check that this PC has a working default microphone.	还没收到麦克风数据。请确认运行本程序的电脑有可用的默认麦克风。
 VoiceIncompleteCorrection	The correction was incomplete. Operations are paused. Please say it again.	改口的内容没有听完整，已暂停操作。请再说一次。
 VoiceUnclearPaused	Speech was unclear. Operations are paused.	没有听清，已暂停操作。

@@ -531,9 +531,9 @@ internal static class ListeningChecks
         async Task Speak(int index, string text)
         {
             await Until(() => turns.Count > index, "Wait for the realtime session");
-            input.Pcm(true);
+            input.Pcm(true, weak: index == 0);
             await Until(() => progress.Text == "正在接收语音", "Speech onset should appear before words");
-            input.Emit(text);
+            if (index != 0) input.Emit(text);
             input.Pcm(false);
             var turn = turns[index];
             await Until(() => turn.Committed && progress.Text == "正在转写", "Sealed audio should show transcription");
@@ -1992,10 +1992,22 @@ internal static class ListeningChecks
         internal void Emit(string text) => segment(text);
         internal void Signal(int level) => Meter.Report(level);
         internal void Partial(string text) => Meter.Hypothesis?.Invoke(text);
-        internal void Pcm(bool voice)
+        internal void Pcm(bool voice, bool weak = false)
         {
             var samples = new byte[640 * (voice ? 12 : 30)];
-            if (voice) for (int i=1; i<samples.Length; i+=2) samples[i] = 18;
+            if (voice && weak)
+            {
+                for (int i = 0; i < samples.Length; i += 2)
+                {
+                    int sample = (int)Math.Round(40 * Math.Sin(Math.PI * i / 32));
+                    samples[i] = unchecked((byte)sample);
+                    samples[i + 1] = unchecked((byte)(sample >> 8));
+                }
+            }
+            else if (voice)
+            {
+                for (int i = 1; i < samples.Length; i += 2) samples[i] = 18;
+            }
             Meter.Pcm(samples,0,samples.Length);
         }
         internal void Complete(Exception error) => complete(error);

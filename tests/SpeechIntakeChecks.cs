@@ -37,6 +37,8 @@ internal static class SpeechIntakeChecks
             (nameof(FalseStarts), FalseStarts),
             (nameof(AdaptiveNoiseFloor), AdaptiveNoiseFloor),
             (nameof(QuietSpeechAfterTyping), QuietSpeechAfterTyping),
+            (nameof(WeakMicrophoneSpeech), WeakMicrophoneSpeech),
+            (nameof(LateLocalFallback), LateLocalFallback),
             (nameof(PcmFramingAndTailLimit), PcmFramingAndTailLimit),
             (nameof(TextLimits), TextLimits),
             (nameof(TurnLimits), TurnLimits),
@@ -387,7 +389,7 @@ internal static class SpeechIntakeChecks
         f.Frames(1, 1100);
         f.Frames(27, 0);
         f.Intake.Poll();
-        f.PollAfter(2400);
+        f.PollAfter(3360);
         Check(f.Phrases.Count == 1 && f.Phrases[0].Declined && f.Phrases[0].Live == null && f.Phrases[0].Local == "",
             "If replacement speech has no transcript and its provider fails, the old command cannot become fresh local input. Observed: " + f.DescribePhrases());
     }
@@ -465,7 +467,7 @@ internal static class SpeechIntakeChecks
         var turn = f.Turns.Single();
         Check(turn.Commits == 1, "Fixture must commit audio without a local final.");
         turn.Result(null);
-        f.PollAfter(1229);
+        f.PollAfter(3229);
         Check(f.Phrases.Count == 0 && f.Intake.LocalOnly && turn.Disposals == 1,
             "A failed provider with no local text must retire while waiting for recognition.");
         f.PollAfter(1);
@@ -495,8 +497,8 @@ internal static class SpeechIntakeChecks
         using var silent = new Fixture(cloud: false);
         silent.StartPcm();
         silent.Frames(27, 0);
-        silent.PollAfter(1109);
-        Check(silent.Phrases.Count == 0, "Local-only silence must allow a late transcript through 1649 ms.");
+        silent.PollAfter(3359);
+        Check(silent.Phrases.Count == 0, "Local-only silence must allow a late transcript through 3899 ms.");
         silent.PollAfter(1);
         silent.ExpectPhrase(silent.Intake.Epoch, "", declined: true);
     }
@@ -515,6 +517,72 @@ internal static class SpeechIntakeChecks
         Check(!f.Intake.Active && f.Turns.Single().FeedAttempts == 0, "An adapted noise floor must reject peaks that would trigger in quiet.");
         f.Frames(2, -1200);
         Check(f.Intake.Active && f.Pauses.Count == 1, "Speech above the adapted floor must still trigger onset.");
+    }
+
+    static byte[] QuietTone(int frequency)
+    {
+        var pcm = new byte[FrameBytes];
+        for (int i = 0; i < pcm.Length; i += 2)
+        {
+            int value = (int)Math.Round(40 * Math.Sin(Math.PI * i * frequency / 16000));
+            pcm[i] = unchecked((byte)value);
+            pcm[i + 1] = unchecked((byte)(value >> 8));
+        }
+        return pcm;
+    }
+
+    static void WeakMicrophoneSpeech()
+    {
+        using var f = new Fixture();
+        f.Intake.Warm();
+        var turn = f.Turns.Single();
+        f.Frames(12, 70);
+        f.Frames(10, QuietTone(50));
+        byte[] speech = QuietTone(500);
+        f.Frames(5, speech);
+        Check(!f.Intake.Active && f.Pauses.Count == 0 && turn.FeedAttempts == 0,
+            "DC, low-frequency hum and a brief weak burst must not send audio or stop a task.");
+        f.Frames(3, speech);
+        Check(f.Intake.Active && f.Pauses.Count == 1 && f.Events.IndexOf("pause") < f.Events.IndexOf("feed"),
+            "Sustained weak speech must open one turn and pause dispatch before sending PCM.");
+        short sample = BitConverter.ToInt16(turn.Audio.Last(), 16);
+        Check(turn.Audio.All(pcm => pcm.Length == FrameBytes) && sample == 480 && BitConverter.ToInt16(speech, 16) == 40,
+            "The realtime turn must get amplified 16-bit PCM while leaving the original samples intact.");
+        f.Frames(1, 15000);
+        Check(BitConverter.ToInt16(turn.Audio.Last(), 0) == 15000,
+            "A loud frame during a weak turn must not be amplified into clipping.");
+        f.Frames(27, 0);
+        f.PollAfter(130);
+        Check(turn.Commits == 1, "A completed weak input must be submitted once.");
+        var result = Decision(Save);
+        turn.Result(result);
+        f.PollAfter(280);
+        f.PollAfter(1000);
+        f.ExpectPhrase(f.Intake.Epoch, "", result);
+    }
+
+    static void LateLocalFallback()
+    {
+        foreach (bool cloud in new[] { false, true })
+        {
+            using var f = new Fixture(cloud);
+            f.StartPcm();
+            f.Frames(27, 0);
+            f.PollAfter(130);
+            if (cloud)
+            {
+                var turn = f.Turns.Single();
+                Check(turn.Commits == 1, "Fixture must submit audio before losing realtime recognition.");
+                turn.Result(null);
+            }
+            f.PollAfter(2330);
+            Check(f.Intake.Active && f.Intake.LocalOnly && f.Phrases.Count == 0,
+                "The local decoder must still be able to finish after three seconds of trailing silence.");
+            f.Intake.Recognized(Save);
+            f.PollAfter(90);
+            f.PollAfter(1200);
+            f.ExpectPhrase(f.Intake.Epoch, Save);
+        }
     }
 
     static void QuietSpeechAfterTyping()
@@ -663,9 +731,10 @@ internal static class SpeechIntakeChecks
             Intake.Poll();
         }
 
-        internal void Frames(int count, int sample, int interval = 20)
+        internal void Frames(int count, int sample, int interval = 20) => Frames(count, Pcm(sample), interval);
+
+        internal void Frames(int count, byte[] frame, int interval = 20)
         {
-            byte[] frame = Pcm(sample);
             for (int i = 0; i < count; i++)
             {
                 Elapse(interval);

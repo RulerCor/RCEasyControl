@@ -820,6 +820,7 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
         private readonly CancellationTokenSource exited = new CancellationTokenSource();
         private bool closed;
         private long deadlineAt;
+        private int deadlineStage;
         private bool supportsHypotheses;
         internal bool Ready
         {
@@ -864,7 +865,10 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
                             return;
                         long remaining = deadlineAt - Stopwatch.GetTimestamp();
                         if (remaining <= 0)
+                        {
+                            TraceBook.Mark(TraceEvent.VoiceWorkerTimeout, deadlineStage);
                             Interrupt();
+                        }
                         else
                             deadline.Change((int)Math.Ceiling(remaining * 1000.0 / Stopwatch.Frequency), Timeout.Infinite);
                     }
@@ -892,7 +896,7 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
         }
         internal void Connect()
         {
-            SetDeadline(25000);
+            SetDeadline(25000, 1);
             try
             {
                 writer.Write(StreamingWorker.Signature);
@@ -920,7 +924,7 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
         }
         internal string Push(byte[] bytes, out bool endpoint)
         {
-            SetDeadline(8000);
+            SetDeadline(8000, 2);
             try
             {
                 writer.Write(bytes.Length);
@@ -934,10 +938,11 @@ internal sealed class StreamingVoice : PilotVoice.IRecognitionSession, PilotVoic
             }
             finally { SetDeadline(Timeout.Infinite); }
         }
-        private void SetDeadline(int milliseconds)
+        private void SetDeadline(int milliseconds, int stage = 0)
         {
             lock (processGate)
             {
+                deadlineStage = stage;
                 deadlineAt = milliseconds == Timeout.Infinite
                     ? 0 : Stopwatch.GetTimestamp() + Stopwatch.Frequency * milliseconds / 1000;
                 deadline.Change(milliseconds, Timeout.Infinite);

@@ -128,9 +128,12 @@ internal sealed class SpeechIntake : IDisposable
     const int HistoryFrames = 11;
     const int SilenceFrames = 27;
     const int MaxTurnFrames = 3500;
+    // The enhanced decoder can wait 2.8 seconds of trailing silence before producing its final.
+    const int LocalFinalWaitMs = 3900;
     readonly object gate = new object();
     readonly byte[][] history = Enumerable.Range(0, HistoryFrames).Select(_ => new byte[FrameBytes]).ToArray();
     readonly byte[] frame = new byte[FrameBytes];
+    readonly byte[] boosted = new byte[FrameBytes];
     readonly Func<long> now;
     readonly Func<Func<CancellationToken, Task>, Action<string>, ISpeechTurn> open;
     readonly Func<int, CancellationToken, Task> announce;
@@ -139,13 +142,14 @@ internal sealed class SpeechIntake : IDisposable
     readonly Action<SpokenPhrase> dispatch;
     readonly Action<bool> local;
     readonly Func<bool> permitted;
-    int offset, count, start, loud, soft, quiet, span, epoch;
+    int offset, count, start, loud, soft, weak, quiet, span, epoch;
     long lastVoice, recognizedAt, sealedAt, startedAt;
     bool closed, active, submitted, cloudUnavailable, requireOnset, hadPcm, audioSent;
     string prior = "", final = "", lastPartial = "";
     ISpeechTurn connection;
     int connectionNumber;
-    double floor = 45;
+    double floor = 45, weakFloor = 8;
+    bool pcmOnset, boostAudio;
     internal int Epoch { get { lock (gate) return epoch; } }
     internal bool Active { get { lock (gate) return active; } }
     internal VoiceProgress Progress
@@ -244,18 +248,38 @@ internal sealed class SpeechIntake : IDisposable
     void Add(byte[] data)
     {
         if (connection == null || submitted) return;
+        if (boostAudio)
+        {
+            // Lift quiet speech for the realtime recognizer without changing the meter or clipping a louder frame.
+            int peak = 0;
+            for (int p = 0; p < data.Length; p += 2)
+                peak = Math.Max(peak, Math.Abs((int)(short)(data[p] | data[p + 1] << 8)));
+            int gain = Math.Max(1, Math.Min(12, 28000 / Math.Max(1, peak)));
+            if (gain > 1)
+            {
+                for (int p = 0; p < data.Length; p += 2)
+                {
+                    int sample = (short)(data[p] | data[p + 1] << 8) * gain;
+                    boosted[p] = (byte)sample;
+                    boosted[p + 1] = (byte)(sample >> 8);
+                }
+                data = boosted;
+            }
+        }
         if (!connection.Feed(data)) Down();
         else audioSent = true;
     }
 
-    void Begin()
+    void Begin(int source = 3)
     {
         if (active || closed || !permitted()) return;
         active = true;
         requireOnset = false;
         startedAt = lastVoice = now();
         quiet = span = 0;
-        TraceBook.Mark(TraceEvent.SpeechOnset);
+        pcmOnset = source != 3;
+        boostAudio = source == 2;
+        TraceBook.Mark(TraceEvent.SpeechOnset, source);
         pause(++epoch);
         Prepare();
         for (int i = 0; i < count; i++) Add(history[(start - count + i + HistoryFrames) % HistoryFrames]);
@@ -283,12 +307,16 @@ internal sealed class SpeechIntake : IDisposable
     }
     void ObserveFrame()
     {
-        long sum = 0, dc = 0;
+        long sum = 0, dc = 0, changes = 0;
+        int previousSample = (short)(frame[0] | frame[1] << 8);
         for (int p = 0; p < frame.Length; p += 2)
         {
-            int sample = unchecked((short)(frame[p] | frame[p + 1] << 8));
+            int sample = (short)(frame[p] | frame[p + 1] << 8);
+            int change = sample - previousSample;
+            changes += (long)change * change;
             sum += (long)sample * sample;
             dc += sample;
+            previousSample = sample;
         }
         const double samples = FrameBytes / 2.0;
         double mean = dc / samples, power = sum / samples;
@@ -299,17 +327,28 @@ internal sealed class SpeechIntake : IDisposable
         // A quiet microphone still carries alternating speech energy. Require
         // sustained evidence at this lower threshold and exclude DC offsets.
         double softThreshold = Math.Max(following ? 120 : 160, floor * ratio);
-        bool softVoice = power - mean * mean >= softThreshold * softThreshold;
+        double acPower = Math.Max(0, power - mean * mean);
+        bool softVoice = acPower >= softThreshold * softThreshold;
+        // Weak input must rise above the room's noise floor. The sample-to-sample energy check
+        // rejects DC and low-frequency hum, and the longer onset gate rejects isolated spikes.
+        double weakThreshold = following && boostAudio ? Math.Max(12, weakFloor * 1.9) : Math.Max(20, weakFloor * 3.1);
+        bool speechBand = changes > acPower * samples * .004;
+        bool weakVoice = speechBand && acPower >= weakThreshold * weakThreshold;
         if (!voiced && !softVoice && !following)
+        {
             floor = Math.Min(420, .96 * floor + .04 * rms);
+            if (!weakVoice) weakFloor = .96 * weakFloor + .04 * (speechBand ? Math.Sqrt(acPower) : 0);
+        }
         loud = voiced ? Math.Min(loud + 1, 3) : 0;
         soft = softVoice ? Math.Min(soft + 1, 4) : 0;
+        weak = weakVoice ? Math.Min(weak + 1, 6) : 0;
         if (!active || submitted)
         {
             Buffer.BlockCopy(frame, 0, history[start], 0, FrameBytes);
             start = (start + 1) % HistoryFrames;
             count = Math.Min(HistoryFrames, count + 1);
-            if (loud < 2 && soft < 4) return;
+            if (loud < 2 && soft < 4 && weak < 6) return;
+            int onset = loud >= 2 || soft >= 4 ? 1 : 2;
             if (submitted)
             {
                 // Keep the earlier segment only as pending local context. The
@@ -318,11 +357,16 @@ internal sealed class SpeechIntake : IDisposable
                 Reset(false);
                 prior = previous;
             }
-            Begin();
+            Begin(onset);
             return;
         }
         span++;
-        if (voiced || softVoice) { lastVoice = now(); quiet = 0; }
+        if (voiced || softVoice || (boostAudio && weakVoice))
+        {
+            pcmOnset = true;
+            lastVoice = now();
+            quiet = 0;
+        }
         else quiet++;
         // Do not forward an unbounded tail if recognition stalls.
         if (quiet <= SilenceFrames + 3 && span <= MaxTurnFrames) Add(frame);
@@ -411,13 +455,13 @@ internal sealed class SpeechIntake : IDisposable
                     (connection == null ? 220 : 500);
                 if (!ended && !finalReady && !(recognized && span == 0 && current - recognizedAt >= 180))
                 {
-                    if (current - lastVoice >= 2400) Finish(null, true);
+                    if (current - lastVoice >= (pcmOnset ? LocalFinalWaitMs : 2400)) Finish(null, true);
                     return;
                 }
                 if (!recognized && current - lastVoice < 670) return;
                 if (connection == null || !audioSent)
                 {
-                    if (recognized || current - lastVoice >= 1650) Finish(null, !recognized);
+                    if (recognized || current - lastVoice >= LocalFinalWaitMs) Finish(null, !recognized);
                     return;
                 }
                 sealedAt = current;
@@ -446,7 +490,7 @@ internal sealed class SpeechIntake : IDisposable
                 }
                 Down();
             }
-            if (recognized || current - lastVoice >= 1900) Finish(null, !recognized);
+            if (recognized || current - lastVoice >= LocalFinalWaitMs) Finish(null, !recognized);
         }
     }
 
@@ -463,12 +507,13 @@ internal sealed class SpeechIntake : IDisposable
         if (clear)
         {
             Array.Clear(frame, 0, frame.Length);
+            Array.Clear(boosted, 0, boosted.Length);
             ClearHistory();
             // Keep byte alignment if a provider split a sample at an odd byte.
-            loud = soft = 0;
+            loud = soft = weak = 0;
         }
         requireOnset = clear && hadPcm;
-        active = submitted = audioSent = false;
+        active = submitted = audioSent = pcmOnset = boostAudio = false;
         prior = final = lastPartial = "";
         quiet = span = 0;
         if (!closed && open != null && !cloudUnavailable) local(false);

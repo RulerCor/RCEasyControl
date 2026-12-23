@@ -20,6 +20,7 @@ sealed partial class PanelUI
         internal bool Listened, TriedBackup, LimitNotified;
         internal bool LoggedPcm, LoggedSignal, WarnedQuiet, HeardOnset, DetailIsContent, Reviewing;
         internal long SignalUntil;
+        internal int PeakSinceReady;
         internal VoiceProgress Progress;
         internal Pulse.Stage? Activity;
         internal int Restarts;
@@ -346,6 +347,7 @@ sealed partial class PanelUI
         {
             var meter = r.Microphone.Meter;
             var level = meter.TakePeak();
+            r.PeakSinceReady = Math.Max(r.PeakSinceReady, level);
             if (!r.LoggedPcm && meter.HasPcm)
             {
                 r.LoggedPcm = true;
@@ -355,24 +357,23 @@ sealed partial class PanelUI
             {
                 r.LoggedSignal = true;
                 TraceBook.Mark(TraceEvent.VoiceSignal, level, ms: now - r.LastReady);
-                if (r.WarnedQuiet && r.State == "正在听" && !working && !InSheet)
-                    RoomMessage(r, "正在听", "");
             }
             if (!r.HeardOnset && !r.WarnedQuiet && now - r.LastReady >= 8000 &&
                 !working && !MoreWork && !InSheet && r.State == "正在听" && r.Detail.Length == 0)
             {
                 r.WarnedQuiet = true;
                 TraceBook.Mark(TraceEvent.VoiceQuiet, meter.HasPcm ? 1 : 0, ms: now - r.LastReady);
-                RoomMessage(r, "正在听", r.LoggedSignal ? "麦克风有信号，但还没识别到一句话。" :
-                    meter.HasPcm ? "还没收到声音。说话时看一下浮窗音量，或检查 Windows 的默认麦克风。" :
-                    "还没收到麦克风数据。请确认运行本程序的电脑有可用的默认麦克风。");
+                TraceBook.Mark(TraceEvent.VoiceQuietPeak, r.PeakSinceReady);
+                RoomMessage(r, meter.HasPcm ? "还没听到讲话" : "未收到麦克风数据",
+                    r.PeakSinceReady <= 8 ? "请检查 Windows 的默认输入设备及输入音量，然后再说一次。" :
+                    "麦克风正在收音。请靠近麦克风再说一次。");
             }
             if (level > 12) r.LastVoiceLevel = now;
             if (level > 0) r.SignalUntil = now + 360;
             var progress = r.Intake?.Progress ?? VoiceProgress.Idle;
             if (progress == VoiceProgress.Idle)
                 progress = r.Progress == VoiceProgress.Interpreting ? VoiceProgress.Interpreting :
-                    now < r.SignalUntil ? VoiceProgress.Signal : VoiceProgress.Idle;
+                    now < r.SignalUntil && (!r.WarnedQuiet || r.HeardOnset) ? VoiceProgress.Signal : VoiceProgress.Idle;
             SetRoomVoiceProgress(r, progress);
             try { r.Bar.Level(level); }
             catch { Stop("浮窗显示异常，持续对话已结束。"); return; }
@@ -463,7 +464,7 @@ sealed partial class PanelUI
                 TraceBook.Mark(TraceEvent.VoiceReady);
                 r.Listened = r.Listening = true;
                 r.LoggedPcm = r.LoggedSignal = r.WarnedQuiet = false;
-                r.LastVoiceLevel = 0;
+                r.LastVoiceLevel = r.PeakSinceReady = 0;
                 r.LastReady = stopwatch.ElapsedMilliseconds;
                 r.Starting = false;
                 intake.Warm();

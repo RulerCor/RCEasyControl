@@ -34,10 +34,10 @@ sealed partial class PanelUI
     {
         foreach (var d in desks)
         {
-            d.B("Parallel").Content = desks.Count == 1 ? "并行任务" : "并行任务  " + desks.Count;
-            d.W.Title = desks.Count == 1 ? "RCEasyControl" : "RCEasyControl   ·   任务 " + d.deskId;
+            d.B("Parallel").Content = UiText.Text("并行任务") + (desks.Count == 1 ? "" : "  " + desks.Count);
+            d.W.Title = desks.Count == 1 ? "RCEasyControl" : "RCEasyControl   ·   " + UiText.Choose("Task ", "任务 ") + d.deskId;
             if (!d.compact)
-                d.T("Mode").Text = desks.Count == 1 ? "" : "任务 " + d.deskId;
+                d.T("Mode").Text = desks.Count == 1 ? "" : UiText.Choose("Task ", "任务 ") + d.deskId;
         }
     }
     PanelUI NewPanel(bool copy, Target suggested = null)

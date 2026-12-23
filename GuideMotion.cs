@@ -6,25 +6,25 @@ using System.Windows.Media;
 static class GuideMotion
 {
     internal enum Gesture { Locate, Click, Double, Drag, Scroll, Up, Down, Type }
-    internal const double CursorSize = 28, TargetMargin = 29, RouteMargin = 9;
+    internal const double CursorSize = 30, TargetMargin = 31, RouteMargin = 9;
     internal const double MaxFlight = 360, MaxRoute = 500;
-    internal const int LandingMs = 160, DeliveryMs = 260, DoubleDeliveryMs = 320;
+    internal const int LandingMs = 180, DeliveryMs = 310, DoubleDeliveryMs = 360;
 
-    internal static readonly SolidColorBrush Deep = Solid(0x12, 0x18, 0x1C);
-    internal static readonly SolidColorBrush Plate = Solid(0x1E, 0x26, 0x29);
+    internal static readonly SolidColorBrush Deep = Solid(0x13, 0x16, 0x15);
+    internal static readonly SolidColorBrush Plate = Solid(0x1E, 0x22, 0x20);
     internal static readonly SolidColorBrush Paper = Solid(0xF7, 0xF9, 0xF5);
-    internal static readonly SolidColorBrush Mint = Solid(0x60, 0xF3, 0xCA);
-    internal static readonly SolidColorBrush Lime = Solid(0xD4, 0xED, 0x83);
+    internal static readonly SolidColorBrush Mint = Solid(0xA2, 0xDF, 0xC3);
+    internal static readonly SolidColorBrush Lime = Solid(0xDC, 0xEC, 0xB4);
     static readonly Brush DarkMint = Solid(0x20, 0x64, 0x58);
     static readonly Pen ShadowEdge = Line(Deep, 4);
-    static readonly Pen LightEdge = Line(Paper, 1.25);
+    static readonly Pen LightEdge = Line(Paper, 1.5);
     static readonly Pen DarkRing = Line(Deep, 3.6);
     static readonly Pen MintRing = Line(Mint, 1.4);
     static readonly Pen LimeRing = Line(Lime, 1.4);
     static readonly Pen CaptionGlyphBack = Line(Deep, 3);
     static readonly Pen CaptionGlyph = Line(Mint, 1.55);
     static readonly Pen CaptionGlyphSent = Line(Lime, 1.55);
-    static readonly Pen Brackets = Line(Mint, 1.25);
+    static readonly Pen Brackets = Line(Mint, 1.7);
     static readonly Pen BracketBack = Line(Deep, 3.1);
     static readonly Pen RouteBack = Dashes(Deep, 3.2, 2.2);
     static readonly Pen RouteFront = Dashes(Mint, 1.3, 7.1);

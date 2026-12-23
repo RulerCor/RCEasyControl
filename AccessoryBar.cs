@@ -30,7 +30,7 @@ sealed partial class PanelUI
         T("PickerPrompt").Text = "跟随当前应用";
         T("Reason").SetResourceReference(TextBlock.ForegroundProperty, "Error");
         input.VerticalContentAlignment = VerticalAlignment.Center;
-        input.Padding = new Thickness(3,5,2,5);
+        input.Padding = new Thickness(4,7,3,7);
         input.ToolTip = "按 Enter 发送，Shift + Enter 换行";
         AutomationProperties.SetName(input,"输入任务");
         Click("UnpinTarget", () =>
@@ -68,12 +68,20 @@ sealed partial class PanelUI
         });
         W.PreviewMouseDown += (s,e) =>
         {
-            if (!barOpen || InSheet || picker.IsDropDownOpen) return;
-            if (!Get<DockPanel>("Foot").IsMouseOver && !Get<Border>("Composer").IsMouseOver &&
-                !B("ModelChoice").IsMouseOver)
-                SetBar(false);
+            if (InSheet || picker.IsDropDownOpen || Get<DockPanel>("Foot").IsMouseOver ||
+                Get<Border>("Composer").IsMouseOver) return;
+            CloseComposerTools();
         };
-        input.GotKeyboardFocus += (s,e) => { if (barOpen && !InSheet) SetBar(false); };
+        input.GotKeyboardFocus += (s,e) => { if (!InSheet) CloseComposerTools(); };
+    }
+
+    void CloseComposerTools()
+    {
+        SetBar(false);
+        if (!showApplications) return;
+        showApplications = false;
+        picker.IsDropDownOpen = false;
+        Adapt();
     }
 
     void ToggleBar()
@@ -94,7 +102,7 @@ sealed partial class PanelUI
         }
         Visible("Foot", open);
         var key = B("More");
-        key.ToolTip = open ? "收起工具栏" : "展开工具栏";
+        key.ToolTip = UiText.Text(open ? "收起工具栏" : "展开工具栏");
         AutomationProperties.SetName(key, (string)key.ToolTip);
         key.SetResourceReference(Control.BackgroundProperty, open ? "Tint" : "Muted");
         var cross = Get<System.Windows.Shapes.Path>("Cross");
@@ -131,7 +139,7 @@ sealed partial class PanelUI
     {
         if (!ConsumerMode || initializing) return;
         var editor = Get<Grid>("Editor");
-        editor.MinHeight = voiceCancel == null ? 56 : 90;
+        editor.MinHeight = voiceCancel == null ? (W.ActualHeight < 470 ? 52 : 72) : 90;
         editor.MaxHeight = voiceCancel != null ? 130 : W.ActualHeight < 530 || MoreWork ? 114 : 175;
         editor.Height = double.NaN;
         Visible("CommandPrompt", input.Text.Length == 0 && voiceCancel == null && !working && !isComposing);
@@ -143,7 +151,7 @@ sealed partial class PanelUI
         send.ContentTemplate = (DataTemplate)W.FindResource("SubmitMark");
         send.Width = send.MinWidth = W.ActualWidth >= 550 ? 59 : 50;
         send.Padding = new Thickness(0);
-        send.Height = 56;
+        send.Height = 48;
         send.Margin = new Thickness(6,0,0,0);
         bool ready = ModelReady;
         string name = !ready ? "连接模型" : Guided ? "指给我看" : "发送任务";
@@ -161,14 +169,14 @@ sealed partial class PanelUI
         }
         bool pinned = !AutomaticContext && picker.SelectedItem is Target;
         Visible("UnpinTarget", pinned);
-        if (pinned)
-        {
-            var target = (Target)picker.SelectedItem;
-            string label = string.IsNullOrWhiteSpace(target.Title) ? target.Exe : target.Title;
-            T("PinnedTarget").Text = label;
-            B("UnpinTarget").ToolTip = "取消固定 " + label;
-            AutomationProperties.SetName(B("UnpinTarget"), "取消固定 " + label);
-        }
+        var target = pinned ? (Target)picker.SelectedItem : null;
+        string label = target == null ? UiText.Text("跟随当前应用") :
+            string.IsNullOrWhiteSpace(target.Title) ? target.Exe : target.Title;
+        T("PinnedTarget").Text = label;
+        B("TargetPrefs").ToolTip = label + " · " + UiText.Text("选择目标应用");
+        AutomationProperties.SetName(B("TargetPrefs"), "选择目标应用，当前为" + label);
+        B("UnpinTarget").ToolTip = "取消固定 " + label;
+        AutomationProperties.SetName(B("UnpinTarget"), "取消固定 " + label);
         FitEditor();
     }
     void AdaptComposer(bool tight, bool minimal, bool shortPage, double width)
@@ -177,14 +185,15 @@ sealed partial class PanelUI
         foreach (var name in new[]{"Parallel","Library","Quick","ToolRule","Compact","Pin","MiniQuick",
             "Read","PracticeLine","Placeholder","Detail","Diagnostics","SignalLight","State","Route","Access"})
             Visible(name,false);
-        Visible("TargetRow",barOpen && showApplications);
+        Visible("TargetRow", showApplications);
         Visible("UseCurrent",true);
         Visible("ModelChoice",true);
         Visible("Foot",barOpen);
         int margin = tight ? 5 : 8;
         Get<Border>("Composer").Padding = new Thickness(margin,margin,margin,margin);
-        Get<Grid>("Editor").Margin = new Thickness(tight ? 6 : 15,0,tight ? 5 : 12,0);
+        Get<Grid>("Editor").Margin = new Thickness(tight ? 6 : 10,0,tight ? 6 : 10,4);
         Get<Grid>("TargetRow").Margin = new Thickness(0,0,0,8);
+        T("ComposerTitle").FontSize = tight ? 26 : 32;
         T("Heading").FontSize = tight ? 18 : 21;
         T("CommandPrompt").FontSize = minimal ? 18 : 21;
         input.FontSize = tight ? 18 : 21;
@@ -193,16 +202,16 @@ sealed partial class PanelUI
         Get<ScrollViewer>("WorkScroll").MaxHeight = Math.Max(104,Math.Min(475,
             W.ActualHeight - (working ? 318 : 258) - (hasAnswer ? 140 : 0)));
         Get<TextBox>("AnswerText").MaxHeight = Math.Max(78,Math.Min(330,W.ActualHeight - (MoreWork ? 449 : 360)));
-        Get<Border>("Rail").MaxWidth = 1020;
-        T("ModelLabel").MaxWidth = Math.Max(114,Math.Min(445, width - (AutomaticContext ? 145 : tight ? 268 : 310)));
-        B("Companion").Content = "浮窗";
+        Get<Border>("Rail").MaxWidth = 820;
+        T("ModelLabel").MaxWidth = Math.Min(275, Math.Max(112, (width - 80) * .36));
+        B("Companion").Content = UiText.Text("浮窗");
         B("HandsFree").Padding = new Thickness(minimal ? 8 : tight ? 12 : 21,1,minimal ? 8 : tight ? 12 : 21,1);
         B("HandsFree").Margin = new Thickness();
-        B("HandsFree").MinWidth = tight ? 120 : 164;
+        B("HandsFree").MinWidth = tight ? 112 : 136;
         Visible("HandsFree",voiceCancel == null);
         Visible("Mic",!working && voiceCancel != null);
         B("More").Width = minimal ? 40 : 53;
-        B("More").Height = 56;
+        B("More").Height = 48;
         SetSendFace();
         RefreshTaskArea();
     }

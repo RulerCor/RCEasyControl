@@ -105,7 +105,7 @@ static class AcrylicCompanionChecks
             CheckPalette(win, shell, editor, true);
             Check(ReferenceEquals(panel.W.Resources["Paper"], mainPaper) && ReferenceEquals(panel.W.Resources["Ink"], mainInk),
                 "F9 资源应仅在浮窗内解析。");
-            Check(ReferenceEquals(mic.Background, FloatingGlass.Blue) && ReferenceEquals(mic.Foreground, Brushes.White),
+            Check(ReferenceEquals(mic.Background, FloatingGlass.Action) && ReferenceEquals(mic.Foreground, FloatingGlass.OnAction),
                 "空稿时说话应沿用浮条的蓝色主操作。");
             var sendLabel = (ContentPresenter)send.Template.FindName("Label", send);
             var disabledInk = System.Windows.Documents.TextElement.GetForeground(sendLabel);
@@ -147,9 +147,9 @@ static class AcrylicCompanionChecks
             SaveVisual(shell, proof, "f9-edit-wpf-200");
             Check(Position(send, shell) == start && send.IsEnabled,
                 $"单行草稿后执行键应保持位置。开始 {start}，现在 {Position(send, shell)}。");
-            Check(ReferenceEquals(send.Background, FloatingGlass.Blue) && ReferenceEquals(mic.Background, Brushes.Transparent),
+            Check(ReferenceEquals(send.Background, FloatingGlass.Action) && ReferenceEquals(mic.Background, Brushes.Transparent),
                 "编辑态应让执行键接替说话成为蓝色主操作。");
-            Check(ReferenceEquals(System.Windows.Documents.TextElement.GetForeground(sendLabel), Brushes.White),
+            Check(ReferenceEquals(System.Windows.Documents.TextElement.GetForeground(sendLabel), FloatingGlass.OnAction),
                 "执行键启用后应恢复白色文字。");
             var choice = Field<SpeechChoice>(panel, "talkChoice");
             choice.Show("查看明天的日程", "请核对听写内容。", () => true, _ => System.Threading.Tasks.Task.CompletedTask);
@@ -178,7 +178,7 @@ static class AcrylicCompanionChecks
             Recheck(hwnd);
             Check(Dwm(hwnd, 38) == 1 && Dwm(hwnd, 33) == 2 && Dwm(hwnd, 1) != 0 && Affinity(hwnd) == 0x11 &&
                 ReferenceEquals(shell.Background, win.Resources["Paper"]) && chrome.GlassFrameThickness.Left == 1,
-                "透明关闭必须退回蓝黑实底和普通 DWM 边框，保留圆角及保护。");
+                "透明关闭必须退回石墨实底和普通 DWM 边框，保留圆角及保护。");
             CheckPalette(win, shell, editor, false);
             Check(editor.SelectionStart == 2 && editor.SelectionLength == 4 && editor.Text.Contains("草稿") &&
                 ReferenceEquals(FocusManager.GetFocusedElement(win), editor), "退回时必须保留编辑器、逻辑焦点和选区。");
@@ -230,7 +230,7 @@ static class AcrylicCompanionChecks
             panel.CompanionGlassPolicyForTest = null;
             Check(KeyAt(panel.W, Key.F9), "旧 practiceOnly 浮窗应继续可用。");
             var legacy = Field<Window>(panel, "companion");
-            Check(legacy.AllowsTransparency && ((Border)legacy.Content).CornerRadius.TopLeft == 20 &&
+            Check(legacy.AllowsTransparency && ((Border)legacy.Content).CornerRadius.TopLeft > 0 &&
                 WindowChrome.GetWindowChrome(legacy) == null, "旧 practiceOnly 应保留逐像素窗口和圆角。");
             CheckPalette(legacy, (Border)legacy.Content, Field<TextBox>(panel, "phrase"), false);
             OtherFloats(panel.W, proof);
@@ -279,7 +279,7 @@ static class AcrylicCompanionChecks
         {
             IntPtr handle = new WindowInteropHelper(window).Handle;
             Recheck(handle);
-            Check(Dwm(handle, 38) == 1 && ReferenceEquals(((Border)window.Content).Background, FloatingGlass.Navy) &&
+            Check(Dwm(handle, 38) == 1 && ReferenceEquals(((Border)window.Content).Background, FloatingGlass.Paper) &&
                 Affinity(handle) == 0x11, "浮条和回信的系统材质退回必须保持捕获保护。");
         }
         Console.WriteLine("PASS 常驻与回信 Acrylic、非激活、音频去向和实底回退");
@@ -293,13 +293,14 @@ static class AcrylicCompanionChecks
             return value <= .04045 ? value / 12.92 : Math.Pow((value + .055) / 1.055, 2.4);
         }
         double Light(Color color) => .2126 * Channel(color.R) + .7152 * Channel(color.G) + .0722 * Channel(color.B);
-        return (Light(foreground) + .05) / (Light(background) + .05);
+        double first = Light(foreground), second = Light(background);
+        return (Math.Max(first, second) + .05) / (Math.Min(first, second) + .05);
     }
 
     static void CheckPalette(Window win, Border shell, TextBox editor, bool acrylic)
     {
         Check(ReferenceEquals(shell.BorderBrush, FloatingGlass.Rim) && ReferenceEquals(win.Foreground, FloatingGlass.BrightInk),
-            "F9 应与常驻条共用青光描边和正文色。");
+            "F9 应与常驻条共用描边和正文色。");
         var stops = acrylic ? ((LinearGradientBrush)shell.Background).GradientStops :
             new GradientStopCollection { new GradientStop(BrushColor(shell.Background), 0) };
         var ink = BrushColor(win.Foreground);
@@ -308,21 +309,21 @@ static class AcrylicCompanionChecks
         foreach (var stop in stops)
         {
             Color color = stop.Color;
-            Check(color.R < color.B && color.B < 90 && (acrylic ? color.A < 255 : color.A == 255),
-                "F9 背景必须为蓝黑色，实底和 Acrylic 的透明度必须有区别。");
+            Check(Math.Max(color.R, Math.Max(color.G, color.B)) < 64 && (acrylic ? color.A < 255 : color.A == 255),
+                "F9 背景必须为石墨色，实底和 Acrylic 的透明度必须有区别。");
             // With light text the worst case is compositing over pure white.
             byte OverWhite(byte channel) => (byte)Math.Ceiling(255 - (255 - channel) * color.A / 255.0);
             var lightest = Color.FromRgb(OverWhite(color.R), OverWhite(color.G), OverWhite(color.B));
             lowest = Math.Min(lowest, Math.Min(Contrast(ink, lightest), Contrast(secondary, lightest)));
         }
         var field = BrushColor(editor.Background);
-        Check(field.R < field.B && field.B < 90 && field.A == 255 && Contrast(BrushColor(editor.Foreground), field) >= 4.5 &&
+        Check(Math.Max(field.R, Math.Max(field.G, field.B)) < 64 && field.A == 255 && Contrast(BrushColor(editor.Foreground), field) >= 4.5 &&
             Contrast(secondary, field) >= 4.5 && Contrast(BrushColor(editor.CaretBrush), field) >= 3,
             "编辑框、占位文字和插入点需要有足够的对比度。");
         Check(Contrast(BrushColor(editor.SelectionTextBrush), BrushColor(editor.SelectionBrush)) >= 4.5 && editor.SelectionOpacity == 1,
-            "选择态应保留白色正文和不透明的蓝色选区。");
+            "选择态应保留高对比度文字和不透明的选区。");
         Check(lowest >= 4.5, "在最亮后景上必须能看清正文和辅助文字。");
-        Console.WriteLine("{0}：纯白后景上文字最低计算对比度 {1:F2}∶1。", acrylic ? "Acrylic" : "蓝黑实底", lowest);
+        Console.WriteLine("{0}：纯白后景上文字最低计算对比度 {1:F2}∶1。", acrylic ? "Acrylic" : "石墨实底", lowest);
     }
 
     static void WinHighContrast(Action verify)

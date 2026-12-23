@@ -25,13 +25,14 @@ $references = @('PresentationFramework', 'PresentationCore', 'WindowsBase', 'UIA
     ForEach-Object { "/r:$fx\WPF\$_.dll" }
 $sources = @(
     (Join-Path $root 'VoiceSettings.cs'),
+    (Join-Path $root 'UiText.cs'),
     (Join-Path $PSScriptRoot 'VoiceSettingsChoiceChecks.cs'),
     (Join-Path $PSScriptRoot 'VoiceChoiceDialogs.cs')
 )
 
 # Compile only the settings partial and the isolated harness. No native components are built.
 & $Compiler /nologo /deterministic+ /platform:x64 /langversion:latest /codepage:65001 /r:System.Xaml.dll `
-    /r:System.Net.Http.dll "/out:$output\VoiceSettingsChoiceChecks.exe" @references @sources
+    /r:System.Net.Http.dll "/resource:$root\UiText.tsv,UiText.tsv" "/out:$output\VoiceSettingsChoiceChecks.exe" @references @sources
 if ($LASTEXITCODE) { throw 'VoiceSettingsChoiceChecks build failed.' }
 
 & $frameworkCompiler /nologo /platform:x64 "/out:$output\PrivateRun.exe" (Join-Path $PSScriptRoot 'PrivateRun.cs')

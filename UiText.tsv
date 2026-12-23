@@ -1,0 +1,775 @@
+# Resource key	English	简体中文
+DesktopTasks	Desktop tasks	桌面任务
+Tasks	Tasks	任务
+TaskLibrary	Task library	任务库
+FindToolsTasksAndWindows	Find tools, tasks and windows	查找功能、任务和窗口
+FindShortcut	Find   Ctrl + K	查找   Ctrl + K
+Settings	Settings	设置
+MoreOptions	More options	更多选项
+ToggleCompactMode	Toggle compact mode	切换紧凑模式
+CompactMode	Compact mode	紧凑模式
+Pin	Pin	置顶
+AlwaysOnTop	Keep window on top	窗口置顶
+Minimize	Minimize	最小化
+Maximize	Maximize	最大化
+Close	Close	关闭
+ViewTasks	View tasks	查看任务
+NewParallelTaskShortcut	New parallel task   Ctrl + N	并行任务，Ctrl + N 新建
+StopAll	Stop all	全部停止
+ClearFinished	Clear completed	清除已完成
+ParallelTasks	Parallel tasks	并行任务
+ParallelHint	Send another task while the first is running.	先发送一项任务。它在执行时，你可以接着发下一项。
+WindowProgress	Progress by window	各窗口进度
+StopTask	Stop task	停止任务
+DismissReply	Dismiss reply	收起回复
+Copy	Copy	复制
+CopyReply	Copy reply	复制回复
+Continue	Continue	接着说
+NewTask	New task	新任务
+ClipboardBusy	Clipboard busy. Press Ctrl+C to copy the selected text.	剪贴板正忙。可按 Ctrl+C 复制选中的文字。
+TaskReply	Task reply	任务回复
+Clear	Clear	清除
+ParallelShortcut	Add another task   Ctrl + N	在同一面板安排更多任务   Ctrl + N
+FloatingWindow	Floating window	浮窗
+OpenFloatingWithF9	Open the floating window with F9	打开协作浮窗，F9
+FloatingF9	Floating window   F9	协作浮窗   F9
+VoiceSettings	Voice settings	语音设置
+VoiceAndDictation	Voice services and local dictation	语音服务和本机听写
+DictateDraft	Dictate a draft	听写草稿
+DictateDraftHint	Transcribe locally into the input field	仅转成文字，保留在输入框
+More	More	更多
+ViewMoreActions	View more actions	查看其余操作
+ChooseModelSpeed	Choose model and speed	选择模型和速度
+SwitchModel	Switch model	切换模型
+ChooseTargetApp	Choose target app	选择目标应用
+FollowCurrentApp	Follow active app	跟随当前应用
+Auto	Auto	自动
+UnpinAppHint	Unpin and follow the active app	取消固定应用，自动跟随
+ChooseTargetWindow	Choose target window	选择目标窗口
+ChooseWindow	Choose a window	选择窗口
+DragSelectWindow	Drag to select a window	拖动选取目标窗口
+DragTargetHint	Drag the crosshair to the target window	把准星拖到想操作的窗口
+AccessAndRoute	Operation mode and screen access	操作方式和画面权限
+Background	Background	后台
+Foreground	Foreground	前台
+Guide	Guide	指引
+BackgroundOnly	Background only	仅在后台操作
+ShareScreen	Share screen	共享画面
+ReadText	Read text	识别文字
+ScreenActions	Screen actions	画面操作
+Local	Local	本机
+Model	Model	模型
+DryRun	Dry run	仅演练
+Syntax	Syntax	语法
+OrganizeSpeech	Clean up dictation	整理口语
+ShareWithMcp	Share with MCP client	与 MCP 客户端共享
+McpScope	The client can read controls, images and recognized text for this window. It may pass them to a model.	客户端可按需读取此窗口的控件、画面和识别文字，也可能转发给模型。
+McpConsent	Approve each action or batch of background actions. You can stop sharing anytime.	每次操作或每批后台操作都要你确认。随时可以停止共享。
+ExpandTools	Expand tools	展开工具栏
+CollapseTools	Collapse tools	收起工具栏
+TaskDescription	Task description	任务内容
+EnterTask	Enter a task	输入任务
+EnterCommand	Enter a command	输入指令
+RecordingDuration	Recording duration	录音时长
+LocalVoiceF8	Speak locally, hold F8	在本机说话，按住 F8
+DictateF8	Click to speak or hold F8	点击说话，或按住 F8
+SpeakF8	Speak  F8	说话  F8
+ContinuousConversation	Continuous conversation	持续对话
+StartConversation	Start continuous conversation	开始持续对话
+Speak	Speak	说话
+EndConversation	End conversation	结束对话
+InspectWindow	Inspect window	查看窗口
+InspectWindowLocally	Inspect this window locally   Ctrl + R	在本机查看当前窗口   Ctrl + R
+Start	Start	开始
+EnterStarts	Enter to start, Shift + Enter for a new line	按 Enter 开始，Shift + Enter 换行
+SendAnother	Send another task	再发一项任务
+EnterAnother	Enter another task	输入另一项任务
+StartAnother	Start another task	开始另一项任务
+OfflineDemo	Try offline demo	试试离线示例
+ConnectCodex	Connect Codex	接入 Codex
+EmptyWindow	No window content yet	还没有窗口内容
+ChooseThenInspect	Choose a window, then select Inspect window.	选择窗口，再点「查看窗口」。
+PreviewToolsHint	Right-click for tools. Hold Shift and drag to zoom in.	右键打开画面工具，按住 Shift 拖动可放大局部。
+ControlsOnly	Read controls only	本次只读取控件
+StopWatching	Stop watching	停止观察
+CloseDetails	Close details	关闭详情
+Controls	Controls	控件
+History	History	记录
+ScreenTools	Screen tools	画面工具
+InsertName	Insert name	引用名称
+FindNameNumber	Find a name or number	查找名称或编号
+WindowContents	Window content	窗口内容
+TaskHistory	Task history	本次任务记录
+Observe	Watch window	持续观察
+RefreshWindows	Refresh windows	刷新窗口
+DesktopLesson	Desktop walkthrough	桌面讲解
+SaveTask	Save task	保存任务
+PreviewNext	Preview next step	只看下一步
+UpdateAvailable	Update available	有可用更新
+ViewUpdate	View available update	查看可用更新
+ViewTimings	View timings	查看耗时
+ViewHistory	View history	查看记录
+ReturnToTasks	Return to tasks	返回任务
+EscStopAll	Press Esc twice to stop all tasks	连按两次 Esc 停止全部任务
+Ready	Ready	就绪
+ClosePanel	Close panel	关闭面板
+Cancel	Cancel	取消
+Done	Done	完成
+StopSharing	Stop sharing	停止共享
+CancelSelection	Cancel selection	取消选择
+EscEndLesson	Press Esc to end the walkthrough	按 Esc 结束本次讲解
+LessonTime	Time remaining	本次桌面讲解剩余时间
+SourcePreview	Preview of the selected source	选定来源的预览画面
+ChooseSurface	Choose a window or display	选择窗口或屏幕
+EntireImage	Full image	全幅
+ClearSelection	Clear selection	取消框选
+ClearSelectionHint	Clear selection and restore the full image	取消框选，恢复完整画面
+ReadLocally	Read text in this image locally	只在本机识别当前画面的文字
+ReturnToPreview	Return to local preview	返回本机预览
+ReviewAndResults	Review and walkthrough results	核对内容与讲解结果
+SendTo	Send to	发送到
+YourQuestion	Your question	你的问题
+ChangeServiceOrModel	Change service or model	更换服务或模型
+ChooseLessonService	Choose the walkthrough service and model	选择讲解服务和模型
+UseCollaborationSettings	Use collaboration settings	沿用实时协作设置
+UseDefaultRealtime	Use the default realtime service	使用默认实时服务
+CustomServiceAndModel	Custom service and model	自定义服务和模型
+ServiceAddress	Service address	服务地址
+LessonServiceAddress	Walkthrough service address	讲解服务地址
+LessonModel	Walkthrough model	讲解模型
+TemporaryKey	Temporary key	临时密钥
+TemporaryKeyHint	Used for this connection. Cleared when you go back or disconnect.	仅用于这一次连接，返回或断开时清除。
+FollowImage	Continue when the image changes	画面变化时继续讲解
+CloseReadResult	Close text recognition result	关闭本次识别结果
+LessonResult	Walkthrough or recognized text	讲解或识别结果
+CurrentLesson	This walkthrough	本次讲解
+ApproveLesson	I reviewed the image, question, service and cost	我已核对画面、问题、服务和费用
+SendOneImage	Send only this image	只发这一张
+ResumeLesson	Resume walkthrough	继续讲解
+LessonQuestion	Walkthrough question	讲解问题
+LessonQuestionHint	F8 to dictate, Ctrl + Enter to review the image and service.	F8 听写，Ctrl + Enter 核对画面与服务。
+AskAboutImage	Ask about the image	想问画面里的什么？
+DictateToggle	F8 to start or stop local dictation	F8 开始或结束本机听写
+DictateLessonHint	Dictation fills the question. Switching windows cancels recording.	听写填入问题。切换窗口会取消收音。
+CancelDictation	Cancel dictation	取消听写
+ReviewScope	Review scope	核对范围
+ReviewLessonShortcut	Ctrl + Enter to review the walkthrough scope	Ctrl + Enter 核对讲解范围
+PreviewLimit	Local preview lasts up to two minutes.	本机预览最长两分钟。
+SetupTitle	RCEasyControl Setup	RCEasyControl 安装程序
+DesktopShortcut	Create a desktop shortcut	创建桌面快捷方式
+InstallLocation	Install location	安装位置
+Uninstall	Uninstall	卸载应用
+Language	Interface language	界面语言
+ChangeLanguage	Choose the language used in menus and controls	选择菜单和控件的显示语言
+SaveSettings	Save settings	保存设置
+SettingsSaved	Settings saved.	设置已保存。
+PreferenceError	Could not save settings.	未保存设置。
+ModelAndSpeed	Model and speed	模型与速度
+ConnectModel	Connect a model	连接模型
+ChooseModelProvider	Choose a provider and model	选择服务和模型
+SystemProxy	System proxy	系统代理
+VoiceInput	Voice input	语音输入
+ControlPreferences	Controls and shortcuts	操作偏好
+RepliesAndDisplay	Replies and display	回复与显示
+ConnectClient	Connect a client	连接客户端
+OfflinePractice	Offline practice	离线练习
+SoftwareUpdates	Software updates	软件更新
+DetailedLogs	Detailed logs	详细日志
+DetailedLogsLink	View detailed logs	查看详细日志
+SaveLocally	Save locally	保存方式
+MoreActions	More actions	更多操作
+ShowMe	Show me	指给我看
+TakeAction	Take action	帮我操作
+FindActions	Find actions	查找功能
+Unpin	Unpin	取消置顶
+UseOnce	Use for this session	仅本次使用
+UseOnceKeep	Use for this session and keep saved settings	仅本次使用，保留原设置
+UseSelectedForSession	Use the selected model for this session	仅在本次会话中使用选中的模型
+AddEditModel	Add or edit model	添加或编辑模型
+CompleteSetup	Finish setup	完成设置
+UseThisModel	Use this model	使用这个模型
+SetUpLater	Set up later	稍后设置
+Provider	Provider	服务商
+ApiKey	API key	API 密钥
+Protocol	API format	接口格式
+ResponseSpeed	Response speed	响应速度
+Endpoint	API endpoint	接口地址
+GetModels	Fetch models	获取模型
+DiscoverModels	Fetch models from the server	获取服务端模型
+DisconnectModel	Disconnect model	断开模型
+SavedModels	Saved models	已保存的模型
+Current	Current	当前
+KeyRequired	Key required	需密钥
+CurrentKeyRequired	Current · Key required	当前 · 需密钥
+Remove	Remove	移除
+RemoveSaved	Remove saved model	移除保存项
+ConfirmRemove	Confirm removal	确认移除
+OptionalKey	Add a key (optional)	添加密钥（可选）
+OptionalKeyLabel	Add an optional key	添加可选密钥
+LocalTranscription	Local transcription	本机转写
+SendTask	Send task	发送任务
+ReviewRun	Review and run	允许并开始
+AllowAction	Allow this action	允许本次操作
+AllowSharing	Share this window	允许共享此窗口
+ShareOnlySelected	Share only the window you select	只共享你选中的窗口
+PendingSharing	The client requested access. Screen capture and control reading require your approval.	客户端请求访问。授权前不会采集画面或读取目标控件。
+AvailableWindows	Available windows	可用窗口
+Listening	Listening	我在听
+Transcribing	Transcribing	正在转写
+Understanding	Understanding your request	正在理解你的要求
+ReviewNeeded	Needs confirmation	需要你确认
+ReadingWindow	Reading the window	正在查看窗口
+FindingLocation	Finding the location	正在找位置
+Working	Working	正在操作
+Completed	Completed	已完成
+Paused	Paused	已暂停
+NeedsAttention	Needs your attention	需要你看一下
+Muted	Muted	已静音
+ConnectingMic	Connecting microphone	正在连接麦克风
+RecentTasks	Recent tasks	最近任务
+DismissTask	Remove	移除这项任务
+Stop	Stop	停止
+EnterToSend	Enter to send, Shift + Enter for a new line	按 Enter 发送，Shift + Enter 换行
+CopyLog	Copy logs	复制日志
+ExportLog	Export logs	导出日志
+ClearLog	Clear logs	清空日志
+ShowIssues	Issues only	只看异常
+LocalTime	Local time	本地时间
+Focus	Focus	焦点
+TaskTarget	Task window	任务窗口
+ReadBack	Window read back	已读回窗口
+SavingSettings	Saving local settings	保存本机设置
+SettingsFileBusy	Windows reports that the settings file is in use. Try again or use the selected model for this session.	Windows 报告设置文件被占用。请稍后重试，或在此会话中暂时使用所选模型。
+ChooseAProviderAndConnect	Choose a provider and connect a model	选择服务，连接模型
+ProxyHelp	Choose which providers use the Windows system proxy	选择跟随 Windows 系统代理的模型服务商
+VoiceInputHelp	Dictation language, voice packs and global hotkeys	听写语言、语音包和全局听写
+ControlsHelp	Hotkeys, action pace and model preferences	快捷键、动作速度和模型偏好
+DisplayHelp	Pop-ups, narration, annotations and reduced motion	弹窗、朗读、标注和减少动态效果
+ClientHelp	Connect Codex or another client over MCP	通过 MCP 连接 Codex 或其他客户端
+PracticeHelp	Controls only the practice window supplied with the app	只操作随程序打开的练习窗口
+LogHelp	View, copy or export local diagnostic logs	查看、复制或导出本机诊断记录
+VoiceInputSettings	Dictation and voice	听写与语音
+VoiceAudio	Speech audio	说话时的音频
+AutoLocalAudio	Automatic (local transcription)	自动（当前在本机转写）
+LocalOnly	Transcribe locally only	仅在本机转写
+AudioLocalDescription	Audio stays on this device. The selected model can receive the transcript.	音频留在本机。转写文字可交给所选模型。
+ModelAndApiKey	Model and API key	模型与 API 密钥
+OpenModelConnection	Open the current provider, key and proxy settings	打开当前连接的服务商、密钥和代理设置
+AdvancedVoice	More voice settings	更多语音设置
+DictationLanguage	Local dictation language	本机听写语言
+AutomaticChinese	Automatic, prefer Chinese	自动选择，优先中文
+ModelRequestLimit	Model requests per conversation	每次对话的模型请求上限
+Unlimited	Unlimited	不限次数
+GlobalDictation	Hold Ctrl + Alt + Space to speak in other apps	在其他应用中按住 Ctrl + Alt + 空格说话
+GlobalDictationHelp	Creates a draft. The hotkey is released when you close this task window.	生成听写草稿。关闭任务窗口后，快捷键失效。
+ShortcutSettings	Shortcuts and controls	快捷键与操作
+AdvancedControls	More control settings	更多操作设置
+ActionPace	Action pace	动作速度
+PlanningRounds	Maximum planning rounds	最多规划轮数
+LocalOcrLanguage	Local text recognition language	本机文字识别语言
+NoOcrLanguages	No Windows text recognition languages are available.	没有可用的 Windows 文字识别语言包。
+DisplayAndNarration	Display and narration	显示与朗读
+ReplyBubbles	Reply pop-ups	回复弹窗
+ShowReply	Show reply text	显示回复内容
+TaskStateOnly	Show task status only	仅显示任务状态
+Off	Off	关闭
+ReduceMotion	Reduce motion	减少动态效果
+ReadProgress	Read task progress and prompts aloud	朗读任务进度和提示
+AdvancedDisplay	More display and narration settings	更多显示与朗读设置
+AnnotationColors	Desktop annotation colors	桌面标注配色
+NarrationSettings	Narration voice and volume	朗读声音与音量
+NarrationVoice	Local narration voice	本机朗读声音
+SpeechRate	Speech rate	语速
+NarrationVolume	Narration volume	朗读音量
+ReadVoices	Reading Windows narration voices…	正在读取 Windows 朗读声音…
+NoVoices	No Windows narration voices are available.	没有可用的 Windows 朗读声音。
+RecordHotkey	Record hotkey	录制组合键
+StopRecordingHotkey	Stop recording	停止录制
+GlobalHotkey	Global hotkey	全局快捷键
+WhenPressed	When pressed	按键时
+ToggleMainWindow	Show or hide the main window	打开或收起主窗口
+OpenBesideActiveApp	Open a floating window beside the active app	在当前应用旁打开协作浮窗
+FollowSystem	Use system settings	跟随系统
+Back	Back	返回
+Refresh	Refresh	刷新
+Refreshed	Refreshed	已刷新
+Copied	Copied	已复制
+CopyAll	Copy all	复制全部
+ExportText	Export text	导出文本
+ExportDetailedLog	Export detailed log	导出详细日志
+TextFiles	Text files (*.txt)	文本文件 (*.txt)
+Exported	Exported	已导出
+LatestFirst	Detailed logs, newest first	详细日志，最新记录在前
+ViewAll	Show all	查看全部
+LogsMemoryOnly	Logs are in memory. Copy or export them before closing the app.	日志暂存在内存，退出前可复制或导出。
+LogsRetention	The last 1,024 records are stored on this device.	本机保留最近 1,024 条记录。
+LogIssueFilter	Only issues are displayed. Copy and export include all records.	只显示异常。复制和导出包含全部记录。
+ExportInstead	The clipboard is unavailable. You can export a text file.	剪贴板暂时不可用，可以导出文本文件。
+ExportFailed	Export failed. Pick a different location or copy the logs.	未能导出，请换一个保存位置或复制日志。
+DataInvalid	Settings contain an invalid or oversized item. Check saved models and tasks.	设置中有无效或过长的项目。请检查模型列表和任务库。
+SettingsStale	Another window updated settings. Reopen the app before saving.	其他窗口已更新设置。请重新打开应用后再保存。
+SettingsFolderConflict	The settings directory conflicts with an existing file.	本机设置目录与已有文件冲突。
+SettingsDenied	Windows denied access to local settings. Check this account's write permissions.	Windows 拒绝写入本机设置，请检查当前账户的写入权限。
+SettingsMissing	Windows could not find a usable settings folder.	找不到可用的本机设置路径。
+SettingsQuota	The disk or Windows account is out of space.	磁盘空间或当前账户的可用配额不足。
+SettingsPathConflict	The settings path conflicts with an existing file.	本机设置路径与已有文件冲突。
+SettingsReplaceUnavailable	Windows could not replace settings. Check whether the file is in use or read-only.	Windows 无法替换设置文件。请检查文件是否被占用或设为只读。
+SettingsIoError	Windows could not write local settings.	Windows 未能写入本机设置。
+SettingsEncryptError	Windows could not encrypt settings. Sign into Windows again and retry.	Windows 无法用当前账户加密设置。请重新登录 Windows 后再试。
+EncryptError	Could not encrypt the settings.	未能加密保存设置。
+Click	Click	点击
+DoubleClick	Double-click	双击
+Fill	Fill the field	填写
+Drag	Drag	拖动
+Select	Select	选择
+Toggle	Toggle	切换
+Scroll	Scroll	滚动
+Expand	Expand	展开
+Collapse	Collapse	收起
+Adjust	Adjust	调节
+Act	Perform the action	操作
+PrepareClick	About to click	准备点击
+PrepareDoubleClick	About to double-click	准备双击
+PrepareFill	About to fill the field	准备填写
+PrepareDrag	About to drag from here	准备从此拖动
+PrepareUp	About to scroll up	准备向上滚动
+PrepareDown	About to scroll down	准备向下滚动
+PrepareSelect	About to select	准备选择
+PrepareToggle	About to toggle	准备切换
+PrepareAdjust	About to adjust	准备调节
+PrepareScroll	About to scroll	准备滚动
+PrepareExpand	About to expand	准备展开
+PrepareCollapse	About to collapse	准备收起
+PrepareAction	Preparing action	准备操作
+ClickHere	Click here	在此点击
+DoubleClickHere	Double-click here	在此双击
+FillHere	Fill this field	在此填写
+ScrollUpHere	Scroll up here	在此上滚
+ScrollDownHere	Scroll down here	在此下滚
+DragStart	Drag start	拖动起点
+DragEnd	Drag end	拖动终点
+SuggestedLocation	Suggested location	建议位置
+PointHere	Points here	指向此处
+ClickSent	Click sent	点击已发出
+DoubleClickSent	Double-click sent	双击已发出
+FillSent	Input sent	填写已发出
+ToggleSent	Toggle sent	切换已发出
+SelectSent	Selection sent	选择已发出
+ScrollSent	Scroll sent	滚动已发出
+AdjustSent	Adjustment sent	调节已发出
+DragSent	Drag sent	拖动已发出
+ExpandSent	Expand sent	展开已发出
+CollapseSent	Collapse sent	收起已发出
+ActionSent	Action sent	操作已发出
+CheckingResult	Reading the application response.	正在读取应用返回的结果。
+NeedsReview	Review required	需要确认
+ReadThisWindowOnly	Reading only the selected window.	只查看所选窗口。
+UnderstandingShort	Understanding	正在理解
+ReadingShort	Reading	正在查看
+Checking	Checking	正在核对
+Waiting	Waiting	正在等待
+SameWindowQueue	Tasks for this window run in order.	同一窗口的任务会依次进行。
+Preparing	Preparing	准备中
+Pending	Pending	等待中
+Stopped	Stopped	已停止
+Incomplete	Incomplete	未完成
+Unverified	Awaiting verification	待核对
+WorkingShort	Working	正在处理
+ContinueTyping	You can keep typing.	可继续打字。
+Installed	Installed	已安装
+Install	Install	安装
+Update	Update	更新
+Repair	Repair	修复
+Rollback	Roll back	回滚
+UninstallVerb	Uninstall	卸载
+NewerVersionInstalled	A newer version is installed	已安装较新版本
+NothingToUninstall	Nothing to uninstall	无需卸载
+CannotRollBack	Roll back unavailable	无法回滚
+NoInstalledForUser	The app is not installed for this user	当前用户尚未安装
+NoRollback	No rollback version	无可用的回滚版本
+UseSameOrNewer	Use Setup from the same or a newer release.	请使用同版本或更新的安装包。
+InstallForUser	Install for the current Windows user and add a Start menu shortcut.	为当前 Windows 用户安装，并添加到开始菜单。
+ModelId	Model ID	模型 ID
+BeijingWorkspace	Beijing workspace ID	北京业务空间 ID
+WorkspaceId	Workspace ID	业务空间 ID
+VerifySelection	Check selection	核对选择
+ChooseLocalPreview	Choose a source	选择来源
+EndWalkthrough	End walkthrough	结束讲解
+LocalPreview	Local preview	本机预览
+ReadResult	Text recognition result	识别结果
+LocalPreviewReady	Local preview is ready.	本机预览已就绪。
+CurrentScreen	Current screen	当前屏幕
+OpenConversation	Open conversation	打开对话
+ReturnToMain	Return to main window	回到主面板
+GoToReview	Review	去确认
+Type	Type	打字
+Mute	Mute	静音
+Unmute	Unmute	取消静音
+ViewDetails	View details	查看详情
+ContinueSpeaking	Continue	继续说
+ViewTask	View task	查看任务
+CloseBubble	Close reply	关闭回信
+BasicStatusOnly	Basic status only	仅显示基本状态
+FirstModelIntro	Connect a model to submit tasks by voice or text.	连接后，直接说话或打字。
+EndingPreview	End preview	结束预览
+FinishDictation	Finish dictation	结束听写
+OpeningImage	Opening the preview	正在打开画面
+ReadingText	Reading text	正在识别
+LocalPreviewUnavailable	Window protection is unavailable. Local preview only.	窗口保护不可用，仅限本机查看。
+ReviewBeforeSharing	Review scope · Nothing sent	核对范围   /   尚未发送
+AllowFollowAndAsk	Allow changes and ask	允许跟随并提问
+DisconnectToPreview	Disconnect and return to local preview	断开讲解，继续本机预览
+FollowApproved	Screen updates approved	变化跟随已授权
+OneQuestionApproved	One question approved	单次提问已授权
+Connecting	Connecting…	正在连接…
+PreviousRead	Previously recognized text	上次识别的文字
+TypeOrDictate	Type a question or dictate locally…	输入问题或在本机听写…
+TemporaryKeyOptional	Temporary key (optional)	临时密钥（可选）
+TemporaryKeyOnce	Temporary key (this session)	临时密钥（仅本次使用）
+CheckServiceSettings	Check the address and model in the service settings.	请在服务设置中检查地址和模型。
+SelectedImageOnly	Send only the selected area	只发送框内画面
+SelectedImageFull	Send the entire selected source	发送选定来源的完整画面
+LessonSelection	Area shared for this walkthrough	本次讲解的选区
+LessonFullImage	Full image shared for this walkthrough	本次讲解的完整画面
+LessonNoControl	You control this window. Shared content can’t be recalled.	操作由你完成。已发送的内容无法收回。
+LessonDragRegion	Drag to select the area to read or discuss.	拖动调整范围。框选后只识别或讲解框内内容。
+Dictating	Dictating	正在听写
+DictationShortcuts	Release to transcribe · Esc to cancel	松开转写 · Esc 取消
+TranscribingLocal	Transcribing locally	正在本机转写
+DraftRetained	The editor keeps your draft	草稿会保留在编辑器
+DraftReady	Draft ready	草稿已就绪
+DictationEnded	Dictation ended	听写已结束
+ReturnToDraft	Return to the task and review the draft	返回任务核对草稿
+ReturnToStatus	Return to the task for details	返回任务查看状态
+WriteTask	Describe the task	写下你想做的事
+ListeningNow	Listening	正在听
+DirectSpeech	Speak without holding a key.	直接说就好，无需按住按键。
+ResumeAudio	Resume mic	恢复收音
+SafeTaskCancelled	Task stopped.	已停止任务
+DraftNotSent	The draft is still here. Nothing was sent.	未发送，草稿已保留。
+McpClient	MCP client	MCP 客户端
+ChooseClient	Select the MCP client to configure.	请选择要手动配置的 MCP 客户端。
+McpSnippet	MCP configuration	MCP 配置片段
+LaunchCommand	PowerShell launch command	PowerShell 启动命令
+CopyLaunch	Copy launch command	复制启动命令
+CopyConfig	Copy configuration	复制配置
+CheckAgain	Check again	重新检查
+RemoveConnection	Remove connection	移除连接
+ConnectCopy	Connect this copy	连接此副本
+FindResults	Search results	查找结果
+ResultType	Result type	结果类型
+CheckUpdates	Check for updates	检查更新
+ApplyAndReopen	Update and reopen	更新并重新打开
+DownloadOpenSetup	Download and open Setup	下载并打开安装包
+CheckStableAutomatically	Automatically check for stable updates	自动检查稳定版
+SetupDownloadProgress	Setup download progress	安装包下载进度
+ControlQueued	Waiting for the control	等待操作
+MatchApp	Locating the application	正在找应用
+TaskNotSent	The task has not been sent.	任务尚未发送。
+ActionChecking	Action sent · Checking outcome	操作已投递，正在核对结果。
+ModelPending	Waiting for the model	等待模型回复
+DeleteDenied	Settings file is in use	设置文件被占用
+OperationReviewInPanel	Review this step in the main window.	请在主面板核对这一步。
+OperationInterruptAnytime	You can interrupt at any time.	随时可以打断。
+OperationVerifyTarget	Verifying the target location.	正在核对目标位置。
+OperationReviewPrompt	Open the task to review this step.	打开任务，核对这一步。
+LogTextFilter	Text files (*.txt)|*.txt	文本文件 (*.txt)|*.txt
+WalkOpenReadOnly	Opening a read-only walkthrough.	正在打开只读讲解。
+WalkEscape	Desktop walkthrough is read-only. Press Esc to end it.	桌面讲解仅供查看，按 Esc 结束。
+WalkEnded	The desktop walkthrough has ended.	桌面讲解已结束。
+WalkReviewCanceled	Review canceled. No image was sent.	已取消核对。尚未发送画面。
+WalkRecognitionDismissed	Text results dismissed. You can read the current image again.	已关闭识别结果。可以重新识别当前画面。
+WalkSourceCanceled	Selection canceled. Nothing was shared.	已取消选择，没有共享画面。
+WalkSourceSelected	Source selected. Select an area or read text when the image appears.	已选好来源。收到画面后即可框选或识别文字。
+WalkSourceEnded	The source ended or reached the two-minute limit.	画面来源已结束或到达两分钟上限。
+WalkSourceInterrupted	Source selection or preview was interrupted. Check that the source is visible and supported and that Windows is unlocked.	系统选择或只读预览中断。请确认来源可见、受支持且当前桌面未锁定。
+WalkReadOnlyEnded	The read-only walkthrough has ended.	本次只读讲解已结束。
+WalkSourceResized	The source size changed. Select the source again.	来源尺寸已改变，请重新选择。
+WalkProtected	The image stays on this device. Minimizing or closing ends the preview.	画面只在本机显示。最小化或关闭窗口会结束预览。
+WalkProtectionFailed	Windows could not protect this window. Local preview, text recognition and dictation are available.	系统未能保护讲解窗口。本次只允许本机预览、识字和听写。
+WalkReading	Reading text	正在识别文字
+WalkFinishingDictation	Finishing dictation	正在结束听写
+WalkStartingDictation	Starting dictation	正在准备听写
+WalkDictatingLocally	Dictating locally	本机听写中
+WalkSelectionOnly	Read or discuss the selected area.	只识别或讲解框内内容。
+WalkSelectArea	Drag on the image to select an area.	在画面上拖动，框选要看的部分。
+WalkNothingSent	Nothing sent	尚未发送
+WalkUpdatesNotice	Changes in this area will be sent. Notifications and newly visible content may appear.	同一范围有变化时会补发。请留意通知和切换后的内容。
+WalkFrozen	The image is frozen.	画面已定格。
+WalkFollowPaused	Screen updates paused	画面跟随已暂停
+WalkReadingLastImage	Reading text from the latest image on this device.	正在本机识别刚才看到的画面。
+WalkRecognizedText	Recognized text	识别的文字
+WalkNoText	No text found. Try selecting a different area.	没找到文字。试试重新框选。
+WalkOcrFailed	Could not read the text. Check the Windows OCR language pack or adjust the selected area.	未能识别。请核对本机 OCR 语言包或调整框选范围。
+WalkDictationCanceled	Dictation canceled. You can continue typing.	已取消听写。可继续输入。
+WalkDictationFinishing	Finishing local dictation.	正在结束本机听写。
+WalkDictationPreparing	Starting local dictation. Switching windows cancels recording.	正在准备本机听写。切换窗口会取消收音。
+WalkRecordingCanceled	Recording canceled.	已取消收音。
+WalkDictationPrivacy	Audio stays on this device. Switching windows cancels dictation.	语音只在本机处理。切换窗口会取消听写。
+WalkQuestionTooLong	Shorten the question before continuing.	内容过长。请先缩短问题。
+WalkSpeechUnclear	Could not make out the audio. Try again or type a question.	没有听清。可以再试一次或直接输入。
+WalkReviewDictation	Check the dictation. Nothing was sent.	请核对听写结果。尚未发送。
+WalkDictationFailed	Dictation did not finish. Check local speech settings or type instead.	听写未完成。可以检查本机语音设置或直接打字。
+WalkAreaTooSmall	The area was too small. The previous selection is still active.	选区太小。原范围保持不变。
+WalkAreaReset	The full image is selected for local preview.	已恢复完整画面。当前仅在本机查看。
+WalkAreaReview	Area selected. Review the image and service before asking.	已选好范围。提问前可先核对画面和服务。
+WalkAreaRead	Area selected. You can read text inside it on this device.	已选好范围。可在本机识别框内的文字。
+WalkFollowCost	The first image is the frame on the left. Further images are sent when the same area changes. Notifications and newly visible content may appear. Updates are at least 1.5 seconds apart, with a total limit of 20 images and 3 MiB. 	首次发送左侧这一张，之后同一范围变化才补发。通知和切换后的内容也可能入图。间隔至少 1.5 秒，合计最多 20 张、3 MiB。
+WalkSingleCost	Only the question and the frame on the left will be sent to this service. 	只把问题和左侧画面发给这项服务。
+WalkImageLimits	Images are at most 960 pixels on the longest side. Private content is visible in the image. The service may charge for or retain content. The limit is 32,000 tokens, and updates pause halfway through.	画面长边最多 960 像素，不会自动遮挡私密内容。服务可能收费及留存内容。用量阈值 32000 token，过半暂停跟随。
+WalkReviewImage	The image is frozen. Hide any private content. You can return to preview and change the selection.	画面已定格。请先隐藏不想分享的内容。返回预览可重新框选。
+WalkFullScope	Full image of the selected source.	已选来源的完整画面。
+WalkCropScope	Only the selected area will be sent.	只取选区，框外内容不会发送。
+WalkPrivacyReview	Check the image for private information. The service receives the image and question only.	请确认截图内没有隐私信息。讲解只接收图片和问题，不接收音频。
+WalkScopeFailed	Could not review this selection. Adjust the selected area.	无法核对所选范围，请调整选区。
+WalkServiceCheck	Check the endpoint, model and key. Remote services require a secure WebSocket.	请核对服务地址、模型与密钥。远端服务须使用安全 WebSocket。
+WalkFrozenSent	Showing the frame used for this question. Use the walkthrough as a reference.	画面停在本次提问使用的帧。讲解只供参考。
+WalkConnecting	Connecting. You can disconnect at any time. Sent content cannot be recalled.	正在连接。可随时断开，已发出的内容无法收回。
+WalkFollowing	The service receives updates only when the selection changes. Watch for notifications or newly visible content.	仅在选区发生变化后继续提问。请留意通知或切换应用可能带入的内容。
+WalkSingleSent	One image was sent. Further changes stay on this device.	已提交单张画面。后续变化不会发出。
+WalkOnlineCancelled	Walkthrough canceled.	讲解已取消。
+WalkOnlineFailed	Could not connect or send the question. Check the service, sharing scope and question.	讲解连接或提问未完成，请核对服务、授权范围和问题。
+WalkLostProtection	Disconnected because the source ended or the walkthrough lost window protection.	来源已停止或讲解窗口无法保护，已断开。
+WalkTimeLimit	The walkthrough reached its time limit.	讲解时限已到。
+WalkRemoteStopped	The walkthrough stopped. Check the network, service response and available quota.	本次讲解已停止。请检查网络、服务响应或可用额度。
+WalkExpired	This turn expired. Review the current image to continue.	这轮讲解已过期。可重新核对当前画面。
+WalkExplanation	Walkthrough answer	画面说明
+WalkRateLimited	The service limited requests. Disconnect and ask again to retry.	服务已限速。没有自动重试，可断开后再次提问。
+WalkWaitingRateLimit	The service limited requests, so image updates are paused. Previous images will not be resent.	服务限速中。暂停补图，已发过的帧不会重发。
+WalkRateLimitEnded	The rate limit ended. Waiting for a change in the selected area.	服务限速已解除。等待选区出现新变化。
+WalkOneAnswer	Answer received. This connection will send no further images.	单次回答已收到。此连接不会再发送画面。
+WalkBudgetReached	The walkthrough reached its limit. Image updates stopped.	已达到本次限制，已停止补充画面。
+WalkBudgetHalf	Image updates paused after reaching half the token limit.	已使用一半以上的 token 阈值，画面跟随已暂停。
+WalkFollowFailed	Could not send the next update. The service was disconnected.	无法继续补充画面，已断开。
+WalkReturnedLocal	Returned to local preview.	已返回本机预览。
+WalkContinued	Walkthrough resumed.	已继续本次讲解。
+WalkCannotResume	The walkthrough ended or reached its limit.	用量已到上限或讲解已结束。
+SetupKeepsData	Settings, saved tasks and enhanced speech files stay on this device. 	设置、已保存的任务和增强语音包会保留。
+SetupExitFirst	Exit RCEasyControl before continuing.	请先退出应用。
+SetupUninstallImpact	Setup will remove the app, shortcuts and rollback copy. 	将移除应用、快捷方式和回滚副本。
+SetupRestoreImpact	Setup will restore the app from the rollback copy. 	将从回滚副本恢复应用。
+SetupKeepRollback	Setup will keep the current version as the rollback copy. 	当前版本会保留为回滚副本。
+SetupRepairImpact	Repair reinstalls the application files. 	修复会重新安装应用文件。
+SetupUpdateImpact	Setup will keep the current version as the rollback copy. 	当前版本将存为回滚副本。
+SetupWorking	Working on application files. You can close Setup when it finishes.	正在处理应用文件。操作结束后可关闭窗口。
+SetupStatusChanged	Installation state changed. Review the version and action before continuing.	安装状态已变化。请核对版本和操作后再继续。
+SetupDataKept	Settings, saved tasks and enhanced speech files stayed on this device.	设置、已保存的任务和增强语音包已保留。
+SetupOpenFromStart	You can open RCEasyControl from the Start menu.	可以从开始菜单打开 RCEasyControl。
+FloatWorkspace	Workspace	协作
+FloatTaskPrompt	Enter a task…	输入任务…
+FloatFollowupPrompt	Enter an instruction or follow-up…	输入指令或补充说明…
+FloatRun	Run	执行
+FloatRealtime	Live	实时
+FloatLocal	Local	本地
+FloatMicOff	Stop recording	停止收音
+FloatStreamAudio	Stream audio	语音直传
+FloatCancelStarting	Cancel startup	取消启动
+FloatFinishSpeech	Finish speaking	结束说话
+FloatChangeByVoice	Revise by voice	改口说话
+FloatKeepListening	Keep listening	连续说话
+FloatDisconnect	Disconnect	断开连接
+FloatShareWindow	Share window	共享窗口
+FloatLiveConnect	Connect live	实时连接
+FloatShareAudioPicture	Window sharing is approved. Audio can include images.	获准分享窗口画面，语音可附图。
+FloatShareOnlyWindow	Sharing is approved for the selected window.	获准分享所选窗口的画面。
+FloatShareNoImage	Window images stay on this device.	本次连接不分享画面。
+FloatDisconnectLive	Disconnect live session	断开实时协作
+FloatCancelAccess	Cancel authorization	取消授权
+FloatCancelReview	Cancel review	取消确认
+FloatF8Stop	Press F8 to stop recording.	按 F8 停止收音。
+FloatF8Start	Press F8 to start streaming audio.	按 F8 开始语音直传。
+FloatF8Cancel	Press F8 to cancel dictation startup.	按 F8 取消启动听写。
+FloatF8Finish	Press F8 to finish dictation and keep the text in the draft.	按 F8 结束听写，转写文字留在草稿中。
+FloatF8LocalRoute	Press F8 to start a continuous conversation. Audio is transcribed locally and the text goes to the selected model.	按 F8 开始持续对话。本机转写，文字交给所选模型。
+FloatF8Draft	Press F8 to start or finish local dictation. Transcribed text goes to the draft.	在本机转写为草稿，按 F8 开始或结束听写。
+FloatSupplement	Add a follow-up	补充说明
+FloatSendCommand	Send instruction	发送指令
+FloatChangeDirection	Change direction	改方向
+FloatCtrlEnter	Press Ctrl+Enter to submit.	Ctrl + Enter 提交。
+FloatReviewSuggestion	Review suggestion	核对建议
+FloatReviewAccess	Review authorization	查看授权
+FloatCheckAccessInMain	Review access in the main window.	请在主面板核对本次授权。
+FloatCheckStepInMain	Approve the next action in the main window.	请在主面板确认接下来的操作。
+FloatDiscardAndRelease	Draft discarded. Releasing the microphone.	本轮文字已丢弃，正在释放收音。
+FloatKeepDraft	Draft retained. Resume to start recording again.	草稿已保留。继续后可重新开启收音。
+FloatCheckAndResume	Review before continuing. Start recording again when ready.	核对后可继续，收音需重新开启。
+FloatStopOrFinish	Finish to keep the text. Stop to discard the recording.	结束说话会保留转写，停止会丢弃本轮。
+FloatReviseTask	Enter a new instruction to change direction. Review actions already sent.	可输入新要求改方向。请核对已送达的动作。
+FloatMicMuted	The microphone is muted. Resume recording or keep typing.	麦克风已静音，可以恢复收音或继续输入。
+FloatReviseAndSubmit	Edit your task before submitting again.	可以修改要求后再提交。
+FloatTaskCanceled	Task canceled.	任务已取消。
+FloatCanceled	Canceled.	已取消。
+FloatDraftAdded	Added to the draft. You can keep editing.	已加入输入框，可继续编辑。
+ResidentWindowName	RCEasyControl · Collaboration	RCEasyControl 常驻协作
+ResidentEditorKeys	Enter submits, Shift+Enter adds a line, Esc collapses.	Enter 提交，Shift + Enter 换行，Esc 收起。
+ResidentRecording	Recording	收音中
+ResidentNotRecording	Mic off	未收音
+ResidentCurrentApp	Current application	当前应用
+RecordingCloseFirstTitle	Finish the conversation before opening settings	正在收音，请先结束对话
+TaskCollapseTooltip	Collapse tasks	收起任务
+TaskContentAndResult	Task content and result	任务内容和结果
+TaskProgressInWindow	Open the main window for progress	打开主面板查看进度
+VoiceMuteTray	The microphone is muted. Resume recording from the tray.	麦克风已静音。可从托盘恢复。
+VoicePackUnavailable	Enhanced speech is unavailable. You can install it online.	增强语音包不可用。可在线安装。
+VoicePackReady	Enhanced speech can transcribe Chinese and English on this device.	可使用增强语音在本机听写中英文。
+VoiceLanguageUnavailable	The selected dictation language is unavailable.	所选听写语言当前不可用。
+VoiceCannotDictate	Dictation is unavailable. Install enhanced speech to use it.	当前无法听写。在线安装增强语音后即可使用。
+VoiceWindowsNoChinese	Windows Chinese dictation is unavailable. Install enhanced speech for Chinese dictation.	Windows 缺少中文听写。在线安装增强语音后即可用中文听写。
+VoiceWindowsChineseReady	Windows Chinese dictation is available on this device.	可使用 Windows 本机中文听写。
+VoiceLocalReady	Local dictation is available in the selected language.	可使用所选语言进行本机听写。
+VoiceHashPending	Enhanced speech files found. SHA-256 verification is pending.	检测到增强语音包，尚未核验 SHA-256。
+VoiceWindowsAvailable	Windows local dictation is available. Try enhanced speech for mixed Chinese and English or if recognition frequently fails.	可直接使用 Windows 本机听写。需要中英混说，或听写经常出错时，可尝试增强语音。
+VoiceNoWindowsRecognizer	No Windows speech recognizer was found. Install the language in Windows or use enhanced speech for Chinese and English dictation.	未检测到 Windows 桌面语音识别器。可在 Windows 中安装对应语言的语音组件，或使用增强语音进行中英混合听写。
+VoiceShowEnhanced	Show enhanced speech options	显示增强语音选项
+VoiceInstallEnhancedOnline	Install enhanced speech online	在线安装增强语音
+VoiceInstallOnline	Install online	在线安装
+VoiceUseAutomatic	Use automatic dictation	改用自动听写
+VoiceCheckPack	Check speech pack	检查语音包
+VoiceBackupReinstall	Back up and reinstall online	备份并在线重装
+VoiceVerifySha256	Verify SHA-256	核验 SHA-256
+VoiceImportOffline	Import offline	离线导入
+VoiceImportFileTooltip	Select both official .tar.bz2 files or one speech pack ZIP.	同时选择两个官方 .tar.bz2 原包，或一个已打包的语音 ZIP。
+VoiceBackupReplace	Back up and replace offline	备份并离线替换
+VoiceManualRepair	Manual repair instructions	手动修复说明
+VoiceCancelOperation	Cancel operation	取消操作
+VoiceInstallationProgress	Enhanced speech installation progress	增强语音包安装进度
+VoicePackRecoveryPaths	Speech pack recovery paths	语音包恢复路径
+VoiceRecheck	Check speech pack again	重新检查语音包
+VoiceCancelPending	Canceling…	正在取消…
+VoiceCancelCheck	Cancel check	取消检查
+VoiceCancelVerification	Cancel verification	取消核验
+VoiceFilePicker	Select both engine and model .tar.bz2 files, or one speech pack ZIP	同时选择引擎和模型两个 .tar.bz2 原包，或一个语音 ZIP
+VoiceCancelDownload	Cancel download	取消下载
+VoiceCancelImport	Cancel import	取消导入
+VoiceWarmup	Loading enhanced speech	正在加载增强语音
+VoiceEnhancedReady	Local enhanced dictation is ready	本机增强听写已就绪
+VoiceUpdatingPack	Updating enhanced speech files	正在更新增强语音包
+VoiceLoadFailure	Could not load enhanced speech. Retry or switch dictation language.	增强语音加载失败，可重试或切换听写语言
+VoiceLoadsWhenNeeded	Enhanced speech loads when dictation starts	开始听写时加载增强语音
+VoiceMissingInstall	Install enhanced speech in Settings to use it	增强语音包不可用，可在设置中安装
+VoiceMutedStatus	Microphone muted	麦克风已静音
+VoiceLoadingF8	Loading  F8	加载中  F8
+VoiceReadyF8	Dictation ready  F8	听写就绪  F8
+VoiceDictateF8	Dictate  F8	听写  F8
+VoiceF8ReleaseSubmit	Click to dictate. Hold F8 to speak, release to submit. Press Esc to cancel.	点一下听写。按住 F8 说一句，松开提交。Esc 取消。
+VoiceF8ReleaseTranscribe	Click to dictate. Hold F8 to speak, release to transcribe. Press Esc to cancel.	点一下说一句。按住 F8 说话，松开转写。Esc 取消。
+VoiceComponentsFilter	Speech components (*.tar.bz2;*.zip)|*.tar.bz2;*.zip	语音组件 (*.tar.bz2;*.zip)|*.tar.bz2;*.zip
+SetupErrorVersion	The version in the installation record is invalid.	安装记录中的版本无效。
+SetupErrorUsePackage	Open the downloaded Setup package to install, update or roll back.	请从下载的安装包启动安装、更新或回滚。
+SetupErrorBusy	Another RCEasyControl setup operation is in progress.	已有一个 RCEasyControl 安装操作正在进行。
+SetupErrorUserMissing	There is no installation for this user. Open the Setup package directly.	没有找到此用户的安装版本，请直接打开安装包。
+SetupErrorNoRollback	No version is available for rollback.	没有可回滚的版本。
+SetupErrorUpgradeOnly	Automatic updates require an earlier installed version.	自动更新需要已安装的较早版本。
+SetupErrorNewerVersion	A newer version is installed. Use rollback to restore the previous version.	已安装较新版本。可以使用回滚操作恢复已保留的上一版。
+SetupErrorNoCompletePrevious	There is no complete previous version to roll back to.	没有完整的上一版可回滚。
+SetupErrorPending	A setup operation is awaiting recovery.	存在待恢复的安装操作。
+SetupErrorInvalidOwner	The installation directory ownership record is invalid.	安装目录的所有权记录无效。
+SetupErrorOccupied	The destination contains other files.	目标目录已有其他文件。
+SetupErrorFilesInUse	RCEasyControl files are in use. Close the app and other Setup windows and try again.	RCEasyControl 的程序文件正在使用。请关闭应用和其他安装窗口后重试。
+SetupErrorSnapshot	The previous setup snapshot is still present. Close RCEasyControl, check the install directory and permissions, and retry.	上次安装操作的快照仍保留。请关闭 RCEasyControl，检查安装目录和权限后重试。
+SetupErrorTransaction	The setup transaction record is invalid.	安装事务记录无效。
+SetupErrorRollbackRecord	The rollback record in the setup transaction is invalid.	安装事务中的回滚记录无效。
+SetupErrorTestFailure	Isolated test: simulated failure after writing files.	隔离测试：写入文件后模拟失败。
+SetupErrorUninstallStaging	The staged uninstaller does not belong to RCEasyControl.	卸载暂存文件不属于 RCEasyControl。
+SetupErrorUnknownStateFiles	The installation state folder contains unknown files.	安装状态目录包含未知文件。
+SetupErrorFileReplaced	The file was replaced or a file with that name is in use.	文件已被替换或同名文件已被占用。
+SetupErrorRecordReplaced	The installation record was replaced.	安装记录已被替换。
+SetupErrorManifestInvalid	The installation file manifest is invalid.	安装文件清单无效。
+SetupErrorManifestEntry	The installation file manifest contains an invalid entry.	安装文件清单包含无效条目。
+SetupErrorManifestIncomplete	The installation file manifest is incomplete.	安装文件清单不完整。
+SetupErrorTestDirectory	Select an existing dedicated test directory.	请选择一个已存在的专用测试目录。
+SetupErrorIntegration	The installation integration record is invalid.	安装集成记录无效。
+SetupErrorShortcutName	A shortcut with that name is already in use.	同名快捷方式已被占用。
+SetupErrorShortcutPath	The shortcut staging path is in use.	快捷方式暂存路径已被占用。
+SetupErrorUnknownUninstallEntry	The current user's uninstall entry contains unknown data.	当前用户的卸载项包含未知内容。
+SetupErrorUnavailableUninstallEntry	The current user's uninstall entry is already in use.	当前用户的同名卸载项已被占用。
+SetupErrorTestUninstallEntry	The isolated uninstall entry is in use.	隔离卸载项已被占用。
+SetupErrorUninstallCommand	Use the registered uninstall command. Isolated uninstall requires the same --test-root.	请使用安装时登记的卸载命令。隔离卸载需要相同的 --test-root。
+SetupErrorReopen	Update complete. Reopen RCEasyControl from the Start menu.	已更新。请从开始菜单重新打开 RCEasyControl。
+SetupErrorNeedsAbsolute	Use an absolute path on a local fixed disk.	需要本机固定磁盘上的绝对路径。
+SetupErrorComponentTooLong	A name in the path exceeds 255 characters. Shorten the file or folder name.	路径中的单个文件或目录名称超过 255 个字符。请缩短名称。
+SetupErrorUnsupportedName	The path contains an unsupported name.	路径包含不受支持的名称。
+SetupErrorNeedsLocal	Use a dedicated directory on a local fixed disk.	需要本机固定磁盘上的专用目录。
+SetupErrorShellPath	The shortcut path exceeds the Windows Shell limit of 259 characters. Shorten the folder path.	快捷方式路径超过 Windows Shell 支持的 259 个字符。请缩短相关目录路径。
+SetupErrorUninstallerPath	The uninstaller path exceeds 252 characters and .NET Framework may fail to start it. Shorten the user or isolated test directory.	卸载程序的路径超过 252 个字符，.NET Framework 可能无法启动它。请缩短用户目录或隔离测试目录路径。
+SetupErrorDirectoryLink	The installation path includes a link or nonstandard directory.	安装路径包含非普通目录或链接。
+SetupErrorFileLink	The installation path includes a link or nonstandard file.	安装路径包含非普通文件或链接。
+SetupErrorHardLink	The installation path includes a hard link or nonstandard file.	安装路径包含硬链接或其他非普通文件。
+SetupErrorStageExists	The staging file already exists.	暂存文件已存在。
+SetupErrorMissingRecord	The installation record is missing.	安装记录缺失。
+SetupErrorLongPath	A required file path is too long. Shorten the path to Setup or the destination.	安装所需的文件路径过长。请缩短安装包或目标目录的路径。
+SetupErrorNoAccess	Setup could not access a required file. Check permissions on the installation directory.	无法访问安装所需的文件。请检查当前用户对安装目录的权限。
+SetupErrorGeneric	Setup could not complete the operation.	RCEasyControl 安装操作未完成。
+ModelSwitchEndVoice	Finish the conversation or recording before switching models.	请先结束对话或收音，再切换模型。
+ModelSwitchChanged	This model has changed. Select it again.	此模型已更改，请重新选择。
+ModelRemoveKeyTooltip	Remove this model and its saved key from this device	移除这个模型在本机的保存项及密钥
+ModelProviderSystemProxy	Use the system proxy for this provider	此服务商使用系统代理
+ModelProviderSystemProxyTooltip	Other models from this provider also use the Windows proxy.	此服务商的其他模型也会使用 Windows 系统代理。
+ModelCollapseOptions	−  Fewer options	−  收起选项
+ModelExpandOptions	+  More options	+  更多选项
+ModelOptionsTooltip	Proxy, storage, response speeds and model discovery.	代理与保存方式，以及服务支持的响应速度和模型列表。
+ModelUseOnceTooltip	Use the model and key for this session. The next launch uses the saved settings.	本次直接使用表单中的模型和密钥，不写入磁盘。下次启动仍采用上次保存的设置。
+ModelMcpOnly	Connect via MCP only	只连接 MCP
+ModelFastRates	Fast has a higher rate.	Fast 按更高费率计费。
+ModelUltrafastRates	Ultrafast has a higher rate and depends on quota and region.	Ultrafast 按更高费率计费，受账号额度和地区限制。
+ModelManualName	Enter a model name	手动填写模型名
+ModelEncryptedSave	Save encrypted and continue	加密保存并继续
+ModelEncryptedStoreInfo	Models and speed tiers are saved separately using Windows account encryption.	用当前 Windows 账户加密保存。不同模型和速度档可以分别切换。
+ModelClearAtExit	The model choice and key are cleared when you close the app.	关闭应用后，本次密钥和模型选择会清除。
+ModelKeepOnlyName	The model is remembered for next time. The key is used in this session only.	下次打开时会记得模型，密钥只在这次使用。
+ModelKeepOtherKeys	This changes only the selected model and speed tier. Other saved keys stay stored.	此选择只影响当前模型和速度档，其他已保存模型的密钥会保留。
+ModelRememberName	Remember model, use key for this session	记住模型，不保存密钥
+ModelWindowsEncryption	Save model and key with Windows encryption	用 Windows 加密保存模型和密钥
+ModelEnterWorkspace	Enter the workspace ID to see the destination.	填写业务空间 ID 后可查看发送地址。
+ModelEnterEndpoint	Enter a valid endpoint to see the destination.	填写有效接口地址后可查看发送地址。
+ModelLocalSpeechInfo	Speech is transcribed locally.	说话音频在本机转写。
+ModelProxyAfterEndpoint	Enter an endpoint to choose whether to use the system proxy.	填写地址后可选择是否经系统代理。
+ModelRequestContents	Requests can include controls, images and text from the selected window.	请求可包含目标窗口的控件、画面和文字。
+ModelUsesWindowsProxy	Using the Windows system proxy	使用 Windows 系统代理
+ModelDirectConnection	Direct connection	直连
+ModelRequestListOnly	Request only this provider’s model list, using the current key.	仅请求此服务的模型列表，附当前密钥。
+ModelConfirmDisconnect	Confirm disconnection	确认断开
+ModelGettingModels	Getting models…	正在获取模型…
+ModelListUpdated	Model list updated	已更新列表
+ModelDefaultMode	Provider default	服务商默认
+ModelLowMode	Low reasoning	低思考
+ModelMinimalMode	Minimal reasoning	极少思考
+ModelNoReasoning	No reasoning	免思考
+ModelUnavailableMode	Unavailable	不可用
+ModelDefaultModeInfo	Uses the provider or project defaults and rates.	沿用服务商或项目的默认设置与费率。
+ModelLowModeInfo	Uses less time and fewer tokens. Accuracy may drop on complex tasks.	可减少思考时间和用量。复杂任务的准确率可能下降。
+ModelMinimalModeInfo	Uses minimal reasoning. Accuracy may drop on complex tasks.	仅保留少量思考。复杂任务的准确率可能下降。
+ModelNoModeInfo	Skips reasoning to save time and tokens. Accuracy may drop on complex tasks.	跳过思考，可减少用时和用量。复杂任务的准确率可能下降。
+ModelUnsupportedModeInfo	Select a mode the current model supports.	请选择当前模型支持的模式。
+RunShortcutTooltip	Enter starts the task. Shift+Enter adds a line.	Enter 开始，Shift + Enter 换行
+InspectorView	View	查看
+WorkspaceExpand	Expand workspace	展开工作区
+VoiceRequestBudgetHint	Intent detection and planning both count. The conversation ends at the limit.	判断语句和规划任务都计入。达到上限后结束本次对话。
+ControlPaceHint	Adjust how quickly the app acts. Model speed is set separately.	调整操作节奏。模型速度可以在模型页单独设置。
+ConversationPopupsHint	Continuous conversation still shows the microphone status and Stop button.	持续对话仍会显示麦克风状态和停止按钮。
+TaskPreference	Task preferences	任务偏好
+TaskPreferenceHint	Task preferences are sent to the model with your request. Keep credentials and private information out of this field.	任务偏好会随要求发给模型。请勿填写密钥或隐私信息。
+TaskStoppedAfterDispatch	Further actions stopped. Actions already sent cannot be undone.	已停止后续操作。已发出的动作无法撤回。
+TaskRemoveKey	Remove the key from your request.	请移除要求中的密钥。
+TaskCheckLengthOrKey	Check the task length and remove any keys before continuing.	请检查任务长度，或移除内容中的密钥。
+TaskTooManyWindows	You can open up to six task windows.	最多可同时打开六个任务窗口。
+TaskTooManyActive	Up to six tasks can run at once. Wait for a task to finish or stop one.	最多同时处理 6 项任务。请先停下一项，或等它完成。
+TaskSelectTarget	Choose a target window.	请选择目标窗口。
+TaskEnterFirst	Enter a task first.	先输入一个任务。
+TaskRemoveConfiguredKey	Your request contains a saved key. Remove it before sending.	要求中含有已配置的密钥，请删去后再发送。
+TaskSettingsDecodeFailure	Local settings could not be decrypted. This session is using defaults.	本地设置无法解密，本次使用默认设置。
+TaskWindowListFailure	Could not get the window list.	无法获取窗口列表。
+TaskConversationEnded	The last conversation has ended. Start with a complete request.	上次对话已经结束，请重新说一遍完整要求。
+TaskPracticeOpening	Opening the practice window	正在打开练习窗口
+TaskUiFailure	The UI operation did not finish. Check the window and try again.	界面操作未完成，请检查窗口后再试。
+TaskSharingInterrupted	Sharing was interrupted.	共享已中断。
+FloatVoiceStopped	Dictation draft discarded. Type or dictate again to continue.	已丢弃这段听写。可继续输入或重新听写。
+FloatVoiceCancelPending	Canceling dictation. Type or dictate again once the mic is released.	正在取消听写。释放后可直接输入或再说一次。
+FloatVoiceFinishing	Finishing dictation and waiting for the last phrase.	正在结束听写，等待最后一句转写。
+FloatVoiceStarting	Starting local dictation.	正在启动本机听写。
+FloatVoiceDraftTranscribing	Transcribing locally. Text will stay in the draft.	正在本机转写。文字会留在草稿中。
+FloatVoiceDraftReview	Dictating locally. Review the draft before sending.	正在本机听写，语音只进入待确认草稿。
+FloatEnterInstruction	Enter or say an instruction first.	请先输入或说出指令。
+FloatInstructionTooLong	The instruction is too long.	指令过长。
+FloatVoiceCancel	Cancel dictation	取消语音协作
+FloatDictationLabel	Dictation	听写

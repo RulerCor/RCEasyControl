@@ -21,7 +21,7 @@ sealed partial class PanelUI
     {
         var label = new TextBlock
         {
-            Text = text,
+            Text = UiText.Text(text),
             TextWrapping = TextWrapping.Wrap,
             LineHeight = 24,
             Margin = new Thickness(0, strong ? 15 : 5, 0, 5),
@@ -39,10 +39,10 @@ sealed partial class PanelUI
         Body.Children.Add(box);
         return box;
     }
-    static void AutomationPropertiesShim(DependencyObject control, string label) => System.Windows.Automation.AutomationProperties.SetName(control, label);
+    static void AutomationPropertiesShim(DependencyObject control, string label) => System.Windows.Automation.AutomationProperties.SetName(control, UiText.Text(label));
     CheckBox Flag(string text, bool value)
     {
-        var check = new CheckBox { Content = text, IsChecked = value, Margin = new Thickness(0, 5, 0, 0) };
+        var check = new CheckBox { Content = UiText.Text(text), IsChecked = value, Margin = new Thickness(0, 5, 0, 0) };
         Body.Children.Add(check);
         return check;
     }
@@ -50,7 +50,7 @@ sealed partial class PanelUI
     {
         Line(label, true);
         var combo = new ComboBox { Height = 39, Padding = new Thickness(8), VerticalContentAlignment = VerticalAlignment.Center };
-        combo.Items.Add("跟随系统");
+        combo.Items.Add(UiText.Text("跟随系统"));
         foreach (string s in languages)
             combo.Items.Add(s);
         combo.SelectedIndex = Math.Max(0, combo.Items.IndexOf(selected));
@@ -166,17 +166,18 @@ sealed partial class PanelUI
             bubble?.Hide();
             pulse?.Set(moment, true);
         }
-        SetBar(false);
+        CloseComposerTools();
         ++sheetGeneration;
         restoreFocus = Keyboard.FocusedElement;
         submit = accept;
         afterDismiss = cancel;
         SetSheetParent(null);
         B("Decline").ToolTip = null;
-        T("SheetTitle").Text = title;
-        B("Accept").Content = yes;
+        T("SheetTitle").Tag = title;
+        T("SheetTitle").Text = UiText.Text(title);
+        B("Accept").Content = UiText.Text(yes);
         B("Accept").IsEnabled = true;
-        B("Decline").Content = "取消";
+        B("Decline").Content = UiText.Text("取消");
         Visible("Decline", true);
         Visible("Shade", true);
         Get<DockPanel>("BottomLine").IsEnabled = false;

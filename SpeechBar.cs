@@ -16,7 +16,7 @@ sealed class SpeechBar
     [DllImport("user32", EntryPoint = "GetWindowLongW")] static extern int GetStyle(IntPtr window, int index);
     [DllImport("user32", EntryPoint = "SetWindowLongW")] static extern int SetStyle(IntPtr window, int index, int value);
 
-    static readonly Brush AudioInk = FloatingGlass.Solid(0xCFF5FF);
+    static readonly Brush AudioInk = FloatingGlass.Solid(0xBEF0D6);
     static readonly Geometry Microphone = Icon("M 9,2 A 3,3 0 0 1 12,5 L 12,9 A 3,3 0 0 1 6,9 L 6,5 A 3,3 0 0 1 9,2 M 3,8 L 3,9 A 6,6 0 0 0 15,9 L 15,8 M 9,15 L 9,18 M 6,18 L 12,18");
     static readonly Geometry Transcribing = Icon("M 2,5 L 16,5 M 2,10 L 16,10 M 2,15 L 11,15");
     static readonly Geometry Succeeded = Icon("M 2,10 L 7,15 L 16,5");
@@ -94,7 +94,7 @@ sealed class SpeechBar
             FontFamily = FloatingGlass.Typeface,
             Left = work.Left + (work.Width - width) / 2,
             Top = Math.Max(work.Top, work.Bottom - 112),
-            Title = "RCEasyControl · 语音"
+            Title = UiText.Choose("RCEasyControl · Dictation", "RCEasyControl · 语音")
         };
         surface.SizeChanged += (s, e) =>
         {
@@ -134,8 +134,8 @@ sealed class SpeechBar
     {
         listening = true;
         glyph.Data = Microphone;
-        state.Text = "正在听写";
-        detail.Text = "松开转写 · Esc 取消";
+        state.Text = UiText.Text("正在听写");
+        detail.Text = UiText.Text("松开转写 · Esc 取消");
         track.Visibility = Visibility.Visible;
         surface.Show();
     }
@@ -152,8 +152,8 @@ sealed class SpeechBar
             return;
         EndMeter();
         glyph.Data = Transcribing;
-        state.Text = "正在本机转写";
-        detail.Text = "草稿会保留在编辑器";
+        state.Text = UiText.Text("正在本机转写");
+        detail.Text = UiText.Text("草稿会保留在编辑器");
     }
 
     // The panel can pass error details (or a task-specific status). Keep only fixed UI text here.
@@ -163,8 +163,8 @@ sealed class SpeechBar
             return;
         EndMeter();
         glyph.Data = success ? Succeeded : Ended;
-        state.Text = success ? "草稿已就绪" : "听写已结束";
-        detail.Text = success ? "返回任务核对草稿" : "返回任务查看状态";
+        state.Text = UiText.Text(success ? "草稿已就绪" : "听写已结束");
+        detail.Text = UiText.Text(success ? "返回任务核对草稿" : "返回任务查看状态");
         timer.Start();
     }
 
@@ -188,10 +188,10 @@ sealed class SpeechBar
 
     void ApplyPalette(bool contrast)
     {
-        shell.CornerRadius = new CornerRadius(contrast ? 0 : 18);
+        shell.CornerRadius = new CornerRadius(contrast ? 0 : 12);
         meter.CornerRadius = new CornerRadius(contrast ? 0 : 2);
         track.CornerRadius = new CornerRadius(contrast ? 0 : 4);
-        Use(shell, Border.BackgroundProperty, FloatingGlass.Navy, SystemColors.WindowBrushKey);
+        Use(shell, Border.BackgroundProperty, FloatingGlass.Paper, SystemColors.WindowBrushKey);
         Use(shell, Border.BorderBrushProperty, FloatingGlass.Rim, SystemColors.WindowTextBrushKey);
         Use(state, TextBlock.ForegroundProperty, FloatingGlass.BrightInk, SystemColors.WindowTextBrushKey);
         Use(detail, TextBlock.ForegroundProperty, FloatingGlass.SecondaryInk, SystemColors.WindowTextBrushKey);

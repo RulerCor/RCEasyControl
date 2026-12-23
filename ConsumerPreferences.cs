@@ -63,9 +63,9 @@ sealed partial class PanelUI
         void ExplainAudio()
         {
             routeNotice.Text = audio.SelectedIndex == 1 || route == null ?
-                "音频留在本机。转写文字可交给所选模型。" :
-                "与当前模型共用 " + route.Provider + " 的 API 密钥。音频发给 " + route.Label +
-                    "，可能计费。连接失败时使用本机转写。";
+                UiText.Text("音频留在本机。转写文字可交给所选模型。") :
+                UiText.Choose($"Shares the {route.Provider} API key with the model. Audio goes to {route.Label} and may incur charges. Local dictation is used if the connection fails.",
+                    $"与当前模型共用 {route.Provider} 的 API 密钥。音频发给 {route.Label}，可能计费。连接失败时使用本机转写。");
         }
         audio.SelectionChanged += (s,e) => ExplainAudio();
         ExplainAudio();
@@ -77,9 +77,9 @@ sealed partial class PanelUI
             AutomaticVoiceLabel);
         VoiceOptions(speech, installed, advanced);
         budget = ConsumerCombo(details, "每次对话的模型请求上限", "ListeningBudget",
-            Preferences.ListeningBudgets.Select(n => n == 0 ? "不限次数" : n + " 次").ToArray(),
+            Preferences.ListeningBudgets.Select(n => n == 0 ? UiText.Text("不限次数") : UiText.Choose(n.ToString(), n + " 次")).ToArray(),
             Math.Max(0, Array.IndexOf(Preferences.ListeningBudgets, prefs.ListeningBudget)));
-        budget.ToolTip = "判断语句和规划任务都计入。达到上限后结束本次对话。";
+        budget.ToolTip = UiText.Text("判断语句和规划任务都计入。达到上限后结束本次对话。");
 
         global = ConsumerCheck(details, "在其他应用中按住 Ctrl + Alt + 空格说话", "PreferenceGlobalVoice", globalVoice);
         var shortcutNotice = ConsumerText("生成听写草稿。关闭任务窗口后，快捷键失效。");
@@ -118,7 +118,7 @@ sealed partial class PanelUI
 
         ConsumerDetails(Body, "更多操作设置", "PreferenceControlDetails", out var details);
         pace = ConsumerCombo(details, "动作速度", "PreferencePace", Paces, prefs.Pace);
-        pace.ToolTip = "调整操作节奏。模型速度可以在模型页单独设置。";
+        pace.ToolTip = UiText.Text("调整操作节奏。模型速度可以在模型页单独设置。");
         rounds = ConsumerSlider(details, "最多规划轮数", "PreferenceRounds", 1, 32, prefs.Rounds, " 轮", 4);
         string[] languages;
         try { languages = LocalOcr.Languages(); }
@@ -152,7 +152,7 @@ sealed partial class PanelUI
         bubbles = ConsumerCombo(Body, "回复弹窗", "PreferenceBubbleMode",
             new[] { "显示回复内容", "仅显示任务状态", "关闭" }, prefs.HideBubbles ? 2 : prefs.PrivateBubbles ? 1 : 0,
             inlineLabel: true);
-        bubbles.ToolTip = "持续对话仍会显示麦克风状态和停止按钮。";
+        bubbles.ToolTip = UiText.Text("持续对话仍会显示麦克风状态和停止按钮。");
         AutomationProperties.SetHelpText(bubbles, (string)bubbles.ToolTip);
         reduce = ConsumerCheck(Body, "减少动态效果", "PreferenceReduceMotion", prefs.ReduceMotion);
 
@@ -235,7 +235,8 @@ sealed partial class PanelUI
             {
                 if (!Body.Children.Contains(error))
                     Body.Children.Add(error);
-                SetConsumerFeedback(error, "未保存设置。" + ex.Message);
+                string reason = ex.Data[typeof(LocalStore)] is TraceEvent ? ModelSaveIssue.Describe(ex) : UiText.Text(ex.Message);
+                SetConsumerFeedback(error, UiText.Text("未保存设置。") + " " + reason);
                 error.BringIntoView();
                 return;
             }
@@ -252,7 +253,7 @@ sealed partial class PanelUI
     Func<string> ConsumerShortcut(StackPanel group, out ComboBox routeChoice)
     {
         const string off = "关闭";
-        var record = new Button { Content = "录制组合键", MinWidth = 104, MinHeight = 44 };
+        var record = new Button { Content = UiText.Text("录制组合键"), MinWidth = 104, MinHeight = 44 };
         AutomationProperties.SetAutomationId(record, "PreferenceRecordShortcut");
         var choose = ConsumerCombo(group, "全局快捷键", "PreferencePanelShortcut",
             new[] { off, "Ctrl+Alt+R", "Ctrl+Shift+F9" }, 0, record);
@@ -284,7 +285,7 @@ sealed partial class PanelUI
         {
             recordingKey = false;
             stopShortcutCapture = null;
-            record.Content = "录制组合键";
+            record.Content = UiText.Text("录制组合键");
             SetConsumerFeedback(feedback, message);
         }
         record.Click += (sender, args) =>
@@ -298,7 +299,7 @@ sealed partial class PanelUI
                 return;
             recordingKey = true;
             stopShortcutCapture = () => StopRecording("");
-            record.Content = "停止录制";
+            record.Content = UiText.Text("停止录制");
             SetConsumerFeedback(feedback, "按住 Ctrl、Alt、Shift 或 Windows 键，再按另一个键。");
         };
         record.LostKeyboardFocus += (sender, args) =>
@@ -437,7 +438,7 @@ sealed partial class PanelUI
 
     static void ConsumerIdentify(DependencyObject control, string label, string id)
     {
-        AutomationProperties.SetName(control, label);
+        AutomationProperties.SetName(control, UiText.Text(label));
         AutomationProperties.SetAutomationId(control, id);
     }
 
@@ -447,11 +448,11 @@ sealed partial class PanelUI
     {
         var label = new TextBlock
         {
-            Text = text,
+            Text = UiText.Text(text),
             TextWrapping = TextWrapping.Wrap,
             FontSize = 15,
             LineHeight = 23,
-            Language = XmlLanguage.GetLanguage("zh-CN")
+            Language = XmlLanguage.GetLanguage(UiText.Language)
         };
         label.SetResourceReference(TextBlock.ForegroundProperty, ConsumerInk);
         return label;
@@ -532,8 +533,14 @@ sealed partial class PanelUI
     {
         var text = new FrameworkElementFactory(typeof(TextBlock));
         text.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
-        text.SetBinding(TextBlock.TextProperty, new Binding { Converter = display });
+        text.SetBinding(TextBlock.TextProperty, new Binding { Converter = display ?? new ConsumerOptionLabel() });
         return new DataTemplate { VisualTree = text };
+    }
+
+    sealed class ConsumerOptionLabel : IValueConverter
+    {
+        public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => UiText.Text(value as string);
+        public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
     }
 
     static ComboBox ConsumerLanguage(StackPanel parent, string label, string id, string saved, string[] languages,
@@ -632,7 +639,7 @@ sealed partial class PanelUI
     {
         if (line.Text == text)
             return;
-        line.Text = text;
+        line.Text = UiText.Text(text);
         line.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (line.Visibility == Visibility.Collapsed)
         {

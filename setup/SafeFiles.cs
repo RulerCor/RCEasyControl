@@ -14,7 +14,25 @@ namespace Setup
     sealed class SetupProblem : Exception
     {
         internal readonly int ExitCode;
-        internal SetupProblem(string message, int exitCode = 4) : base(message) { ExitCode = exitCode; }
+        readonly string chinese;
+
+        internal SetupProblem(string message, int exitCode = 4)
+            : this(EnglishMessage(message), message, exitCode) { }
+
+        internal SetupProblem(string english, string chinese, int exitCode = 4) : base(english)
+        {
+            this.chinese = chinese;
+            ExitCode = exitCode;
+        }
+
+        internal string DisplayMessage => UiText.Choose(Message, chinese);
+
+        static string EnglishMessage(string message)
+        {
+            int details = message.IndexOf('\n');
+            return details < 0 ? UiText.EnglishText(message) :
+                UiText.EnglishText(message.Substring(0, details)) + message.Substring(details);
+        }
     }
 
     static class SafeFiles

@@ -151,7 +151,7 @@ static class TraceBookChecks
     static Row[] ParseReport(string report)
     {
         string[] lines = report.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
-        Require(lines.Length >= 2 && lines[0].Contains("详细日志") && lines[1].Contains("会话/步骤组"), "missing report headers");
+        Require(lines.Length >= 2 && lines[0].Contains("Detailed log") && lines[1].Contains("Session/group"), "missing report headers");
         return lines.Skip(2).Select(line =>
         {
             var match = ReportRow.Match(line);
@@ -239,6 +239,8 @@ static class TraceBookChecks
         TraceBook.Mark(TraceEvent.UiError, int.MaxValue, new UninspectableException(inner), long.MinValue);
         try { throw new TimeoutException(secrets[4]); }
         catch (TimeoutException thrown) { TraceBook.Mark(TraceEvent.TurnFailure, 71, thrown, 9); }
+        TraceBook.Mark(TraceEvent.SettingsCommitSource);
+        TraceBook.Mark(TraceEvent.SettingsCommitDestination, 32);
         TraceBook.Flush();
 
         byte[] raw = ReadLog(folder);
@@ -252,7 +254,9 @@ static class TraceBookChecks
 
         var live = ParseReport(report);
         var disk = ParseFile(raw);
-        Require(live.Length == 4 && disk.Length == 4, "anonymization dropped or added events");
+        Require(live.Length == 6 && disk.Length == 6, "anonymization dropped or added events");
+        Require(report.Contains("[SettingsCommitSource]  n=0") && report.Contains("[SettingsCommitDestination]  n=32"),
+            "rename probes must distinguish allowed access from a sharing violation");
         var failure = live.Single(row => row.Event == TraceEvent.ServiceError);
         Require(failure.Value == int.MinValue && failure.Milliseconds == int.MaxValue && failure.Failure == "State" &&
             failure.Error == error.HResult && failure.Cause == inner.HResult, "expected only fixed class, HRESULTs, numeric value and clamped elapsed");

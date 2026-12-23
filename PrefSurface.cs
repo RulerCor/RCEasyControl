@@ -14,7 +14,7 @@ sealed partial class PanelUI
     {
         var label = new TextBlock
         {
-            Text = text, FontSize = size, LineHeight = size * 1.52, TextWrapping = TextWrapping.Wrap,
+            Text = UiText.Text(text), FontSize = size, LineHeight = size * 1.52, TextWrapping = TextWrapping.Wrap,
             FontWeight = strong ? FontWeights.SemiBold : FontWeights.Normal
         };
         label.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
@@ -25,7 +25,7 @@ sealed partial class PanelUI
     {
         var face = new Border
         {
-            Child = content, Padding = new Thickness(14, 10, 14, 10), CornerRadius = new CornerRadius(2),
+            Child = content, Padding = new Thickness(14, 10, 14, 10), CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1), Margin = new Thickness(0, 10, 0, 10)
         };
         PreferenceBrush(face, Border.BackgroundProperty, "Crystal", "Surface");
@@ -37,7 +37,7 @@ sealed partial class PanelUI
     {
         var button = new Button
         {
-            Content = text, Style = (Style)W.FindResource("Ghost"), FontSize = 15,
+            Content = UiText.Text(text), Style = (Style)W.FindResource("Ghost"), FontSize = 15,
             MinHeight = 44, MinWidth = 44, Margin = new Thickness(0, 2, 6, 2)
         };
         AutomationProperties.SetAutomationId(button, id);
@@ -47,6 +47,7 @@ sealed partial class PanelUI
 
     void PreferenceStatus(TextBlock label, string message, bool error = false, bool announce = true)
     {
+        message = UiText.Text(message);
         bool changed = label.Text != message;
         label.Text = message;
         label.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;

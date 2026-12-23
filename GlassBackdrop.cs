@@ -467,7 +467,7 @@ sealed class FloatingGlassSurface
 
     internal void Refresh(bool contrast)
     {
-        window.Resources["Paper"] = contrast ? SystemColors.WindowBrush : FloatingGlass.Navy;
+        window.Resources["Paper"] = contrast ? SystemColors.WindowBrush : FloatingGlass.Paper;
         ApplyCorners(contrast);
         backdrop?.Refresh(true, contrast);
         Paint(contrast);
@@ -488,7 +488,7 @@ sealed class FloatingGlassSurface
             if (!acrylic)
                 chrome.GlassFrameThickness = new Thickness(contrast ? 0 : 1);
         }
-        shell.CornerRadius = new CornerRadius(contrast ? 0 : nativeFrame ? 8 : 20);
+        shell.CornerRadius = new CornerRadius(contrast ? 0 : nativeFrame ? 8 : 14);
         shell.BorderBrush = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Rim;
         if (acrylic && !contrast)
             shell.Background = FloatingGlass.AcrylicTint;

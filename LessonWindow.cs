@@ -97,6 +97,7 @@ sealed partial class PanelUI
             panel = parent;
             using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Lesson.xaml"))
                 Host = (Window)XamlReader.Load(s);
+            ApplyInterfaceLanguage(Host);
             Host.Owner = parent.W;
             Host.Icon = parent.W.Icon;
             var work = SystemParameters.WorkArea;
@@ -260,6 +261,7 @@ sealed partial class PanelUI
         void Note(string text, bool completed = false)
         {
             var notice = Label("Notice");
+            text = UiText.Text(text);
             if (ended || notice.Text == text)
                 return;
             notice.Text = text;
@@ -319,28 +321,28 @@ sealed partial class PanelUI
                 color.Freeze();
                 colors[key] = color;
             }
-            Use("LessonPaper", "#12181C", SystemColors.WindowBrush);
-            Use("LessonSurface", "#1E2629", SystemColors.WindowBrush);
-            Use("LessonPreview", "#101619", SystemColors.WindowBrush);
-            Use("LessonInk", "#F7F9F5", SystemColors.WindowTextBrush);
-            Use("LessonSecondary", "#CFDBD9", SystemColors.WindowTextBrush);
-            Use("LessonMuted", "#2C393B", SystemColors.ControlBrush);
-            Use("LessonLine", "#687D7A", SystemColors.WindowTextBrush);
-            Use("LessonSignal", "#60F3CA", SystemColors.HighlightBrush);
-            Use("LessonOnSignal", "#071B18", SystemColors.HighlightTextBrush);
-            Use("LessonGreen", "#D4ED83", SystemColors.WindowTextBrush);
-            Use("LessonLink", "#60F3CA", SystemColors.WindowTextBrush);
-            Use("LessonFocus", "#A3FFDC", SystemColors.HighlightBrush);
-            Use("LessonOutline", "#657976", SystemColors.WindowTextBrush);
-            Use("LessonFieldLine", "#5B706C", SystemColors.WindowTextBrush);
-            Use("LessonControlLine", "#657976", SystemColors.WindowTextBrush);
-            Use("LessonReceipt", "#182225", SystemColors.WindowBrush);
-            Use("LessonReceiptEdge", "#60F3CA", SystemColors.WindowTextBrush);
-            Use("LessonReceiptInk", "#F7F9F5", SystemColors.WindowTextBrush);
-            Use("LessonReceiptAccent", "#D4ED83", SystemColors.WindowTextBrush);
-            Use("LessonDanger", "#FF837B", SystemColors.WindowTextBrush);
-            Use("LessonSelectionShade", "#A012181C", SystemColors.WindowBrush);
-            At<Grid>("GlassSlot").Children[0].Visibility = contrast ? Visibility.Collapsed : Visibility.Visible;
+            Use("LessonPaper", "#131615", SystemColors.WindowBrush);
+            Use("LessonSurface", "#1E2220", SystemColors.WindowBrush);
+            Use("LessonPreview", "#191D1B", SystemColors.WindowBrush);
+            Use("LessonInk", "#F2F5F1", SystemColors.WindowTextBrush);
+            Use("LessonSecondary", "#CAD2CB", SystemColors.WindowTextBrush);
+            Use("LessonMuted", "#2A312D", SystemColors.ControlBrush);
+            Use("LessonLine", "#717E75", SystemColors.WindowTextBrush);
+            Use("LessonSignal", "#A2DFC3", SystemColors.HighlightBrush);
+            Use("LessonOnSignal", "#12251B", SystemColors.HighlightTextBrush);
+            Use("LessonGreen", "#AFE2BB", SystemColors.WindowTextBrush);
+            Use("LessonLink", "#A2DFC3", SystemColors.WindowTextBrush);
+            Use("LessonFocus", "#BEF0D6", SystemColors.HighlightBrush);
+            Use("LessonOutline", "#56635A", SystemColors.WindowTextBrush);
+            Use("LessonFieldLine", "#717E75", SystemColors.WindowTextBrush);
+            Use("LessonControlLine", "#56635A", SystemColors.WindowTextBrush);
+            Use("LessonReceipt", "#252B27", SystemColors.WindowBrush);
+            Use("LessonReceiptEdge", "#A2DFC3", SystemColors.WindowTextBrush);
+            Use("LessonReceiptInk", "#F2F5F1", SystemColors.WindowTextBrush);
+            Use("LessonReceiptAccent", "#AFE2BB", SystemColors.WindowTextBrush);
+            Use("LessonDanger", "#FFAAA2", SystemColors.WindowTextBrush);
+            Use("LessonSelectionShade", "#A0131615", SystemColors.WindowBrush);
+
             if (!panel.motion)
                 StopTransitions();
             if (shown != null)
@@ -358,10 +360,10 @@ sealed partial class PanelUI
             At<Border>("Framing").Padding = new Thickness(compact ? 0 : 2);
             var headerActions = At<DockPanel>("HeaderActions");
             Grid.SetRow(headerActions, splitHeader ? 1 : 0);
-            Grid.SetColumn(headerActions, splitHeader ? 0 : 2);
-            Grid.SetColumnSpan(headerActions, splitHeader ? 3 : 1);
+            Grid.SetColumn(headerActions, splitHeader ? 0 : 1);
+            Grid.SetColumnSpan(headerActions, splitHeader ? 2 : 1);
             headerActions.HorizontalAlignment = HorizontalAlignment.Right;
-            Show("GlassSlot", width >= 620);
+
             Label("Mode").FontSize = width < 500 ? 23 : 27;
             var rail = At<Border>("WorkRail");
             stacked = width < 730;
@@ -370,7 +372,7 @@ sealed partial class PanelUI
             Grid.SetColumn(rail, stacked ? 0 : 1);
             rail.Width = stacked ? double.NaN : Math.Round(Math.Max(302, Math.Min(412, width * .39)));
             rail.Margin = stacked ? new Thickness(0, 7, 0, 0) : new Thickness(12, 0, 0, 0);
-            rail.BorderThickness = stacked ? new Thickness(0, 1, 0, 0) : new Thickness(1, 0, 0, 0);
+            rail.BorderThickness = new Thickness(1);
             var stage = At<Grid>("Stage");
             bool stackedReview = stacked && hasRail && At<StackPanel>("Approval").Visibility == Visibility.Visible;
             bool shortReview = stackedReview && height < 510;
@@ -393,7 +395,8 @@ sealed partial class PanelUI
         {
             var cost = Label("Cost");
             if (!string.IsNullOrEmpty(cost.Text))
-                cost.Text = stacked ? cost.Text.Replace("左侧", "上方") : cost.Text.Replace("上方", "左侧");
+                cost.Text = stacked ? cost.Text.Replace("左侧", "上方").Replace("on the left", "above") :
+                    cost.Text.Replace("上方", "左侧").Replace("above", "on the left");
         }
 
         void ArrangePictureActions(double width)
@@ -460,16 +463,16 @@ sealed partial class PanelUI
                 // This validates and normalizes the displayed destination without making a connection.
                 var endpoint = RealtimeLink.ResolveEndpoint(address, model, "");
                 Label("Destination").Text = endpoint.AbsoluteUri;
-                Label("ServiceModel").Text = "模型 " + model;
+                Label("ServiceModel").Text = UiText.Choose("Model ", "模型 ") + model;
                 Show("KeyEntry", endpoint.Scheme != "ws");
-                Label("KeyLabel").Text = endpoint.IsLoopback ? "临时密钥（可选）" : "临时密钥（仅本次使用）";
+                Label("KeyLabel").Text = UiText.Text(endpoint.IsLoopback ? "临时密钥（可选）" : "临时密钥（仅本次使用）");
                 return true;
             }
             catch (ArgumentException)
             {
-                Label("Destination").Text = "请在服务设置中检查地址和模型。";
+                Label("Destination").Text = UiText.Text("请在服务设置中检查地址和模型。");
                 Label("ServiceModel").Text = "";
-                Label("KeyLabel").Text = "临时密钥";
+                Label("KeyLabel").Text = UiText.Text("临时密钥");
                 Show("KeyEntry", true);
                 return false;
             }
@@ -501,7 +504,7 @@ sealed partial class PanelUI
                 clock.Restart();
                 tick.Start();
                 Refresh();
-                Label("Empty").Text = "正在打开画面";
+                Label("Empty").Text = UiText.Text("正在打开画面");
                 Note("已选好来源。收到画面后即可框选或识别文字。");
                 await source.RunAsync(1440, 120, 120000, image =>
                 {
@@ -598,13 +601,14 @@ sealed partial class PanelUI
         void SetMode(string text, string icon)
         {
             var mode = Label("Mode");
+            string caption = UiText.Text(text);
             var glyph = At<Path>("StatusGlyph");
             // The online presenter also writes the mode directly, including its legacy foreground.
             if (mode.ReadLocalValue(TextBlock.ForegroundProperty) != DependencyProperty.UnsetValue)
                 mode.ClearValue(TextBlock.ForegroundProperty);
-            if (mode.Text == text && glyph.Tag as string == icon)
+            if (mode.Text == caption && glyph.Tag as string == icon)
                 return;
-            mode.Text = text;
+            mode.Text = caption;
             glyph.Tag = icon;
             glyph.Data = Geometry.Parse(icon);
             glyph.SetResourceReference(Shape.StrokeProperty, text == "本机预览" ? "LessonGreen" : "LessonLink");
@@ -634,10 +638,10 @@ sealed partial class PanelUI
             Show("Ask", Local && guarded && listening == null);
             Show("CancelListening", listening != null && !listening.IsCancellationRequested);
             Show("QuestionHint", question.Text.Length == 0);
-            Label("QuestionHint").Text = guarded ? "想问画面里的什么？" : "输入问题或在本机听写…";
+            Label("QuestionHint").Text = UiText.Text(guarded ? "想问画面里的什么？" : "输入问题或在本机听写…");
             Show("Transcript", listening != null && Label("Heard").Text.Length > 0);
             Btn("ReadWords").IsEnabled = canEdit;
-            Btn("ReadWords").Content = reading ? "正在识别" : "识别文字";
+            Btn("ReadWords").Content = UiText.Text(reading ? "正在识别" : "识别文字");
             Btn("Whole").IsEnabled = canEdit && areaSelected;
             Btn("Listen").IsEnabled = ready && Local && Usable && !reading &&
                 (listening != null ? !finishing && !listening.IsCancellationRequested : !Muted && recording == null);
@@ -645,7 +649,7 @@ sealed partial class PanelUI
             question.IsReadOnly = !Local || listening != null;
             viewport.Cursor = canEdit ? Cursors.Cross : Cursors.Arrow;
 
-            Btn("StopLesson").Content = connection != null ? "停止共享" : source == null ? "取消选择" : "结束预览";
+            Btn("StopLesson").Content = UiText.Text(connection != null ? "停止共享" : source == null ? "取消选择" : "结束预览");
             if (!ready)
             {
                 SetMode("桌面讲解", ScreenIcon);
@@ -662,19 +666,19 @@ sealed partial class PanelUI
                 else
                     SetMode("本机预览", ScreenIcon);
                 Label("Geometry").Text = areaSelected
-                    ? "选区  " + selected.Width + " × " + selected.Height
-                    : "全幅  " + shown.PixelWidth + " × " + shown.PixelHeight;
-                Label("AreaHint").Text = !guarded ? "窗口保护不可用，仅限本机查看。" :
-                    areaSelected ? "只识别或讲解框内内容。" : "在画面上拖动，框选要看的部分。";
+                    ? UiText.Choose("Selection  ", "选区  ") + selected.Width + " × " + selected.Height
+                    : UiText.Choose("Full frame  ", "全幅  ") + shown.PixelWidth + " × " + shown.PixelHeight;
+                Label("AreaHint").Text = UiText.Text(!guarded ? "窗口保护不可用，仅限本机查看。" :
+                    areaSelected ? "只识别或讲解框内内容。" : "在画面上拖动，框选要看的部分。");
             }
             else if (connection == null)
             {
                 AlignScopeCopy();
                 SetMode("尚未发送", ReviewIcon);
-                Label("Geometry").Text = areaSelected ? "只发送框内画面" : "发送选定来源的完整画面";
-                Label("AreaHint").Text = Flag("Follow").IsChecked == true
+                Label("Geometry").Text = UiText.Text(areaSelected ? "只发送框内画面" : "发送选定来源的完整画面");
+                Label("AreaHint").Text = UiText.Text(Flag("Follow").IsChecked == true
                     ? "同一范围有变化时会补发。请留意通知和切换后的内容。"
-                    : "画面已定格。";
+                    : "画面已定格。");
             }
             else
             {
@@ -682,15 +686,15 @@ sealed partial class PanelUI
                 if (Btn("Resume").Visibility == Visibility.Visible)
                     mode = "画面跟随已暂停";
                 SetMode(mode, ExplainIcon);
-                Label("Geometry").Text = areaSelected ? "本次讲解的选区" : "本次讲解的完整画面";
-                Label("AreaHint").Text = "操作由你完成。已发送的内容无法收回。";
+                Label("Geometry").Text = UiText.Text(areaSelected ? "本次讲解的选区" : "本次讲解的完整画面");
+                Label("AreaHint").Text = UiText.Text("操作由你完成。已发送的内容无法收回。");
             }
         }
 
         void ShowResult(string title, string value)
         {
             bool first = value.Length > 0 && Box("Words").Text.Length == 0;
-            Label("ResultHead").Text = title;
+            Label("ResultHead").Text = UiText.Text(title);
             Box("Words").Text = value;
             Show("Results", value.Length > 0);
             if (ended)
@@ -718,7 +722,7 @@ sealed partial class PanelUI
             long revision = ++generation;
             reading = true;
             if (Box("Words").Text.Length > 0)
-                Label("ResultHead").Text = "上次识别的文字";
+                Label("ResultHead").Text = UiText.Text("上次识别的文字");
             Refresh();
             Note("正在本机识别刚才看到的画面。");
             try
@@ -727,7 +731,7 @@ sealed partial class PanelUI
                 if (revision != generation || !Local || !Usable)
                     return;
                 ShowResult("识别的文字", string.Join(Environment.NewLine, lines.Select(line => line.text)));
-                Note(lines.Length == 0 ? "没找到文字。试试重新框选。" : "已在本机识别 " + lines.Length + " 行，可选中文字复制。",
+                Note(lines.Length == 0 ? "没找到文字。试试重新框选。" : UiText.Choose($"Lines read locally: {lines.Length}. Select text to copy.", $"已在本机识别 {lines.Length} 行，可选中文字复制。"),
                     completed: lines.Length > 0);
             }
             catch (OperationCanceledException) { }
@@ -770,7 +774,7 @@ sealed partial class PanelUI
             finishing = false;
             recording = panel;
             long version = ++generation;
-            Btn("Listen").Content = "结束听写";
+            Btn("Listen").Content = UiText.Text("结束听写");
             Refresh();
             Note("正在准备本机听写。切换窗口会取消收音。");
             try
@@ -833,7 +837,7 @@ sealed partial class PanelUI
                 voice = null;
                 listening = null;
                 Label("Heard").Text = "";
-                Btn("Listen").Content = "说话";
+                Btn("Listen").Content = UiText.Text("说话");
                 Refresh();
             }
         }

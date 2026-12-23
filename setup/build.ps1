@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory)][string]$Payload,
     [Parameter(Mandatory)][string]$OutFile,
-    [string]$Version = '1.3.8',
+    [string]$Version = '1.4.0',
     [string]$WorkDirectory
 )
 
@@ -29,10 +29,6 @@ function Get-LocalPath([string]$Path) {
 
 $payloadPath = Get-LocalPath $Payload
 if (![IO.Directory]::Exists($payloadPath)) { throw 'Payload must be a flat directory.' }
-$artwork = Get-LocalPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'assets/strata.jpg')
-if (![IO.File]::Exists($artwork) -or (Get-Item -LiteralPath $artwork).Length -eq 0) {
-    throw 'Expected the installer artwork at assets/strata.jpg.'
-}
 $output = Get-LocalPath $OutFile
 if ([IO.Path]::GetExtension($output) -ine '.exe') { throw 'OutFile must end in .exe.' }
 if ($output.StartsWith($payloadPath.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
@@ -93,11 +89,11 @@ using System.Runtime.Versioning;
     $arguments = @('/nologo', '/nostdlib+', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
         "/out:`"$binary`"", "/win32icon:`"$icon`"", "/win32manifest:`"$identity`"",
         "/resource:`"$PSScriptRoot\Setup.xaml`",Setup.xaml",
-        "/resource:`"$artwork`",Setup.Strata.jpg")
+        "/resource:`"$PSScriptRoot\..\UiText.tsv`",UiText.tsv")
     $arguments += $refs | ForEach-Object { '"' + $_ + '"' }
     # Response-file quoting applies to the paths, not the resource identifiers.
     $arguments += $resources
-    $arguments += @($versionSource, 'Program.cs', 'Installer.cs', 'Integration.cs', 'SafeFiles.cs') |
+    $arguments += @($versionSource, 'Program.cs', 'Installer.cs', 'Integration.cs', 'SafeFiles.cs', (Join-Path $PSScriptRoot '..\UiText.cs')) |
         ForEach-Object {
             if ([IO.Path]::IsPathRooted($_)) { '"' + $_ + '"' }
             else { '"' + (Join-Path $PSScriptRoot $_) + '"' }

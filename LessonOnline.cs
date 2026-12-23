@@ -50,11 +50,12 @@ sealed partial class PanelUI
         {
             Flag("Agree").IsChecked = false;
             bool more = Flag("Follow").IsChecked == true;
-            Btn("Connect").Content = more ? "允许跟随并提问" : "只发这一张";
-            Label("Cost").Text = (more
+            Btn("Connect").Content = UiText.Text(more ? "允许跟随并提问" : "只发这一张");
+            Label("Cost").Text = UiText.Text(more
                 ? "首次发送左侧这一张，之后同一范围变化才补发。通知和切换后的内容也可能入图。间隔至少 1.5 秒，合计最多 20 张、3 MiB。"
                 : "只把问题和左侧画面发给这项服务。") +
-                "画面长边最多 960 像素，不会自动遮挡私密内容。服务可能收费及留存内容。用量阈值 32000 token，过半暂停跟随。";
+                UiText.Text("画面长边最多 960 像素，不会自动遮挡私密内容。服务可能收费及留存内容。用量阈值 32000 token，过半暂停跟随。");
+            AlignScopeCopy();
         }
 
         void Review()
@@ -68,10 +69,10 @@ sealed partial class PanelUI
                 shot.Source = sample;
                 marks.Children.Clear();
                 ShowResult("", "");
-                Label("Mode").Text = "核对范围   /   尚未发送";
-                Label("AreaHint").Text = "左侧已定格。请先隐藏不想分享的内容。返回预览可重新框选。";
-                Label("ScopeHint").Text = "问题    " + question.Text.Trim() + "\n\n" + (selected == Int32Rect.Empty
-                    ? "已选来源的完整画面。" : "只取选区，框外内容不会发送。");
+                Label("Mode").Text = UiText.Text("核对范围   /   尚未发送");
+                Label("AreaHint").Text = UiText.Text("画面已定格。请先隐藏不想分享的内容。返回预览可重新框选。");
+                Label("ScopeHint").Text = UiText.Choose("Question    ", "问题    ") + question.Text.Trim() + "\n\n" +
+                    UiText.Text(selected == Int32Rect.Empty ? "已选来源的完整画面。" : "只取选区，框外内容不会发送。");
                 Flag("Follow").IsChecked = false;
                 ScopeChanged();
                 Show("Local", false);
@@ -80,7 +81,7 @@ sealed partial class PanelUI
                 Show("Connect", true);
                 Btn("Connect").IsEnabled = false;
                 Show("Leave", true);
-                Btn("Leave").Content = "返回本机预览";
+                Btn("Leave").Content = UiText.Text("返回本机预览");
                 Note("请确认截图内没有隐私信息。讲解只接收图片和问题，不接收音频。");
                 At<ScrollViewer>("Rail").ScrollToTop();
                 Refresh();
@@ -130,12 +131,12 @@ sealed partial class PanelUI
                 Show("Approval", false);
                 Show("Connect", false);
                 Show("Online", true);
-                Btn("Leave").Content = "断开讲解，继续本机预览";
+                Btn("Leave").Content = UiText.Text("断开讲解，继续本机预览");
                 Label("Remote").Text = service.Authority + "  /  " + options.Model + "\n\n" + prompt;
-                Label("Mode").Text = changes ? "变化跟随已授权" : "单次提问已授权";
+                Label("Mode").Text = UiText.Text(changes ? "变化跟随已授权" : "单次提问已授权");
                 Label("Mode").Foreground = Brushes.Orange;
-                Label("Usage").Text = "正在连接…";
-                Label("AreaHint").Text = "画面停在本次提问使用的帧。讲解只供参考。";
+                Label("Usage").Text = UiText.Text("正在连接…");
+                Label("AreaHint").Text = UiText.Text("画面停在本次提问使用的帧。讲解只供参考。");
                 Note("正在连接。可随时断开，已发出的内容无法收回。");
                 var remote = await LessonChannel.Open(options, true, changes, prompt, review, selected, () => Permission(grant), grant);
                 if (!Permission(grant) || c != connection)
@@ -191,8 +192,10 @@ sealed partial class PanelUI
                 return;
             }
             var state = remote.Read();
-            Label("Usage").Text = "提交 " + remote.Submitted + " 张   ·   " + Math.Ceiling(remote.Payload / 1024d) + " KiB\n" +
-                "用量 " + state.ChargedTokens + " / " + remote.Budget + " token";
+            double kib = Math.Ceiling(remote.Payload / 1024d);
+            Label("Usage").Text = UiText.Choose(
+                $"Images sent: {remote.Submitted}   ·   {kib} KiB\nUsage: {state.ChargedTokens} / {remote.Budget} tokens",
+                $"提交 {remote.Submitted} 张   ·   {kib} KiB\n用量 {state.ChargedTokens} / {remote.Budget} token");
             if (state.Status == RealtimeLink.Phase.Closed || state.Status == RealtimeLink.Phase.Rejected ||
                 state.Status == RealtimeLink.Phase.BudgetExceeded ||
                 state.Status == RealtimeLink.Phase.Cancelled)
@@ -281,7 +284,7 @@ sealed partial class PanelUI
                 return;
             Host.Topmost = false;
             Label("Mode").Foreground = new SolidColorBrush(Color.FromRgb(175, 234, 205));
-            Label("Mode").Text = "本机预览";
+            Label("Mode").Text = UiText.Text("本机预览");
             Show("Ask", true);
             Show("Local", true);
             Show("Approval", false);
@@ -289,7 +292,7 @@ sealed partial class PanelUI
             Show("Connect", false);
             Show("Leave", false);
             Show("Resume", false);
-            Label("AreaHint").Text = "拖动调整范围。框选后只识别或讲解框内内容。";
+            Label("AreaHint").Text = UiText.Text("拖动调整范围。框选后只识别或讲解框内内容。");
             Display(Volatile.Read(ref latest));
             Note(notice);
             Refresh();

@@ -88,7 +88,7 @@ sealed partial class PanelUI
         {
             current = submitted ? null : result;
             removing = false;
-            check.Content = "重新检查";
+            check.Content = UiText.Text("重新检查");
             change.Visibility = keep.Visibility = Visibility.Collapsed;
             StyleChange("Ghost");
             if (result == null)
@@ -112,7 +112,7 @@ sealed partial class PanelUI
                         active ? restart + "可以在 Codex 中请求选择并查看一个窗口。"
                             : "可在 Codex 中启用，也可以从这里移除本副本的登记。", result.Path,
                         active ? "Success" : "Line");
-                    change.Content = "移除连接";
+                    change.Content = UiText.Text("移除连接");
                     StyleChange("Ghost", true);
                     if (!submitted)
                         change.Visibility = Visibility.Visible;
@@ -122,7 +122,7 @@ sealed partial class PanelUI
                         "将此副本登记到当前 Codex 配置。" + Environment.NewLine +
                         System.Reflection.Assembly.GetExecutingAssembly().Location + " --mcp", result.Path,
                         result.Changed ? "Success" : "Line");
-                    change.Content = "连接此副本";
+                    change.Content = UiText.Text("连接此副本");
                     StyleChange("Primary");
                     if (!submitted)
                         change.Visibility = Visibility.Visible;
@@ -154,7 +154,7 @@ sealed partial class PanelUI
                 {
                     removing = true;
                     State("移除此副本的连接？", "会从当前 Codex 配置中删除 rceasycontrol 登记。已启动的会话请另行停止。", current.Path, "Error");
-                    change.Content = "确认移除";
+                    change.Content = UiText.Text("确认移除");
                     keep.Visibility = Visibility.Visible;
                     keep.Focus();
                     return;
@@ -260,7 +260,7 @@ sealed partial class PanelUI
             copySnippet.IsEnabled = copyCommand.IsEnabled = false;
             if (!((clients.SelectedItem as ComboBoxItem)?.Tag is McpProfiles.Client client))
             {
-                help.Text = "请选择要手动配置的 MCP 客户端。";
+                help.Text = UiText.Text("请选择要手动配置的 MCP 客户端。");
                 return;
             }
             bool generic = client == McpProfiles.Client.Generic;

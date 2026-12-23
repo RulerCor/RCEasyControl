@@ -23,7 +23,7 @@ sealed partial class PanelUI
             Header = PreferenceText("查看详细日志", 15, true), Visibility = Visibility.Collapsed,
             MinHeight = 44, Margin = new Thickness(0, 6, 0, 4)
         };
-        AutomationProperties.SetName(details, "查看详细日志");
+        AutomationProperties.SetName(details, UiText.Text("查看详细日志"));
         AutomationProperties.SetAutomationId(details, "ErrorTrace");
         details.Expanded += (s,e) =>
         {
@@ -53,7 +53,7 @@ sealed partial class PanelUI
             FontSize = 15, Padding = new Thickness(12, 9, 12, 9), VerticalContentAlignment = VerticalAlignment.Top
         };
         PreferenceBrush(preview, Control.BackgroundProperty, "Field", "Paper");
-        AutomationProperties.SetName(preview, "详细日志，最新记录在前");
+        AutomationProperties.SetName(preview, UiText.Text("详细日志，最新记录在前"));
         AutomationProperties.SetAutomationId(preview, "TracePreview");
         var view = new WrapPanel { Margin = new Thickness(0, 0, 0, 5) };
         var transfer = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
@@ -63,7 +63,7 @@ sealed partial class PanelUI
         void Reset(Button button, string label)
         {
             button.Tag = null;
-            button.Content = label;
+            button.Content = UiText.Text(label);
         }
         void Refresh()
         {
@@ -71,16 +71,16 @@ sealed partial class PanelUI
             Reset(export, exportLabel);
             preview.Text = TraceBook.Preview(compact ? 50 : TraceBook.Capacity, onlyIssues);
             preview.ScrollToHome();
-            string storage = TraceBook.MemoryOnly ? "日志暂存在内存，退出前可复制或导出。" :
-                "本机保留最近 1,024 条记录。";
+            string storage = TraceBook.MemoryOnly ? UiText.Text("日志暂存在内存，退出前可复制或导出。") :
+                UiText.Text("本机保留最近 1,024 条记录。");
             notice.Text = onlyIssues ? (TraceBook.MemoryOnly ? storage + "\n" : "") +
-                "只显示异常。复制和导出包含全部记录。" : storage;
+                UiText.Text("只显示异常。复制和导出包含全部记录。") : storage;
         }
         async Task Acknowledge(Button button, string idle, string done)
         {
             object receipt = new object();
             button.Tag = receipt;
-            button.Content = done;
+            button.Content = UiText.Text(done);
             await Task.Delay(1600);
             if (button.IsLoaded && ReferenceEquals(button.Tag, receipt)) Reset(button, idle);
         }
@@ -89,7 +89,7 @@ sealed partial class PanelUI
             var filter = PreferenceButton("只看异常", "TraceIssues", (sender, e) =>
             {
                 onlyIssues = !onlyIssues;
-                ((Button)sender).Content = onlyIssues ? "查看全部" : "只看异常";
+                ((Button)sender).Content = UiText.Text(onlyIssues ? "查看全部" : "只看异常");
                 Refresh();
             });
             filter.MinWidth = 92;
@@ -117,8 +117,8 @@ sealed partial class PanelUI
             Reset((Button)sender, exportLabel);
             try
             {
-                var dialog = new SaveFileDialog { Title = "导出详细日志", AddExtension = true,
-                    Filter = "文本文件 (*.txt)|*.txt", DefaultExt = ".txt", OverwritePrompt = true,
+                var dialog = new SaveFileDialog { Title = UiText.Text("导出详细日志"), AddExtension = true,
+                    Filter = UiText.Text("文本文件 (*.txt)|*.txt"), DefaultExt = ".txt", OverwritePrompt = true,
                     FileName = "RCEasyControl-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt" };
                 if (dialog.ShowDialog(W) != true) return;
                 File.WriteAllText(dialog.FileName, TraceBook.Report(), new UTF8Encoding(true));

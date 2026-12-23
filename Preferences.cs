@@ -65,7 +65,7 @@ sealed class Preferences
     internal static readonly int[] ListeningBudgets = { 0, 20, 50, 100, 200 };
     public string Directions = "", FastModel = "", Speaker = "", PanelKey = "";
     public bool QuickCompanion, HideBubbles, PrivateBubbles, DisableUpdateCheck, CheckPortable;
-    public string Mode = "";
+    public string Mode = "", InterfaceLanguage = "";
     public int VoiceWarmSeconds = StreamingVoice.DefaultRetentionSeconds;
     public bool ChooseFastModel, ReadStages, VoicePreview;
     public int Pace, CaptionTone, SpeechRate, SpeechVolume = 75;
@@ -283,6 +283,7 @@ sealed class Preferences
         Remember = Remember,
         SaveModel = SaveModel,
         ReduceMotion = ReduceMotion,
+        InterfaceLanguage = InterfaceLanguage,
         Language = Language,
         Voice = Voice,
         VoiceWarmSeconds = VoiceWarmSeconds,
@@ -331,6 +332,10 @@ sealed class LocalStore
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
     static extern bool MoveFileEx(string existing, string destination, uint flags);
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string path, uint access, FileShare share,
+        IntPtr security, FileMode mode, uint flags, IntPtr template);
+
     sealed class Snapshot
     {
         public readonly Preferences Value;
@@ -354,7 +359,7 @@ sealed class LocalStore
         try
         {
             if ((File.GetAttributes(root) & FileAttributes.Directory) == 0)
-                throw new IOException("设置目录与已有文件冲突。");
+                throw new IOException(SettingsPathCollision);
             return true;
         }
         catch (FileNotFoundException) { return false; }
@@ -443,7 +448,7 @@ sealed class LocalStore
                 if (copy.StoreRevision != (current == null ? null : Revision(current.Blob)))
                 {
                     stage = TraceEvent.SaveConflict;
-                    throw new InvalidOperationException("本地设置或任务库已被其他实例更新。请重新打开应用后再保存。");
+                    throw new InvalidOperationException(SettingsRevisionChanged);
                 }
 
                 WriteAtomically(FileName, blob, At);
@@ -612,12 +617,16 @@ sealed class LocalStore
         }
     }
 
+    internal const string SettingsPathCollision = "The settings path conflicts with an existing file.";
+    internal const string SettingsRevisionChanged = "Another instance updated local settings or tasks. Reopen the app before saving.";
+
     FileStream AcquireLock(Action<TraceEvent> step = null)
     {
         step?.Invoke(TraceEvent.CreateFolder);
         Directory.CreateDirectory(root);
         step?.Invoke(TraceEvent.TakeLock);
         string path = Path.Combine(root, "preferences.lock");
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
         for (int attempt = 0; ; attempt++)
         {
             try
@@ -626,11 +635,21 @@ sealed class LocalStore
             }
             catch (IOException error) when ((error.HResult & 0xffff) == 32 || (error.HResult & 0xffff) == 33)
             {
+                TraceBook.Mark(TraceEvent.SettingsLockRetry, attempt + 1, error, elapsed.ElapsedMilliseconds);
                 if (attempt == 10)
-                    throw new IOException("另一个实例正在保存本地设置。请稍后重试。", error);
+                    throw new IOException("The settings writer lock is busy.", error);
                 Thread.Sleep(25);
             }
         }
+    }
+
+    // Opening with DELETE access checks sharing permissions without changing either file.
+    static int ProbeRenameAccess(string path)
+    {
+        const uint deleteAccess = 0x10000;
+        using var handle = CreateFile(path, deleteAccess, FileShare.ReadWrite | FileShare.Delete,
+            IntPtr.Zero, FileMode.Open, 0, IntPtr.Zero);
+        return handle.IsInvalid ? System.Runtime.InteropServices.Marshal.GetLastWin32Error() : 0;
     }
 
     void WriteAtomically(string path, byte[] blob, Action<TraceEvent> step = null)
@@ -646,6 +665,7 @@ sealed class LocalStore
                 file.Flush(true);
             }
             step?.Invoke(TraceEvent.CommitFile);
+            var commit = System.Diagnostics.Stopwatch.StartNew();
             for (int attempt = 0; ; attempt++)
             {
                 if (MoveFileEx(staging, path, MoveReplaceExisting | MoveWriteThrough))
@@ -653,8 +673,22 @@ sealed class LocalStore
                 int code = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
                 // Retry transient contention on the primary. Recovery files can
                 // be refreshed at the next save without delaying model selection.
+                var failure = new IOException("Windows could not replace the settings file.", unchecked((int)(0x80070000u | (uint)code)));
+                if (step != null)
+                    TraceBook.Mark(TraceEvent.SettingsCommitRetry, attempt + 1, failure, commit.ElapsedMilliseconds);
                 if (step == null || attempt >= 4 || !(code is 5 or 32 or 33 or 1175))
-                    throw new IOException("Windows 无法替换设置文件。", unchecked((int)(0x80070000u | (uint)code)));
+                {
+                    if (step != null && code is 5 or 32 or 33 or 1175)
+                    {
+                        int sourceAccess = ProbeRenameAccess(staging);
+                        int destinationAccess = ProbeRenameAccess(path);
+                        TraceBook.Mark(TraceEvent.SettingsCommitSource, sourceAccess);
+                        TraceBook.Mark(TraceEvent.SettingsCommitDestination, destinationAccess);
+                        if (sourceAccess is 32 or 33 || destinationAccess is 32 or 33)
+                            failure.Data[TraceEvent.SettingsCommitDestination] = true;
+                    }
+                    throw failure;
+                }
                 Thread.Sleep(20 * (attempt + 1));
             }
         }

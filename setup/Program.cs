@@ -13,7 +13,6 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using PathShape = System.Windows.Shapes.Path;
 using System.Windows.Threading;
 
@@ -99,6 +98,8 @@ namespace Setup
             // Set the .NET Framework switches before the first System.IO call.
             AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
             AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
+            UiText.Select(!args.Contains("--quiet") && System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh"
+                ? UiText.Chinese : UiText.English);
             try
             {
                 Options options = Options.Read(args);
@@ -157,13 +158,13 @@ namespace Setup
 
         internal static string Friendly(Exception error)
         {
-            if (error is SetupProblem)
-                return error.Message;
+            if (error is SetupProblem problem)
+                return problem.DisplayMessage;
             if (error is PathTooLongException)
-                return "安装所需的文件路径过长。请缩短安装包或目标目录的路径。\n" + error.Message;
+                return UiText.Text("安装所需的文件路径过长。请缩短安装包或目标目录的路径。") + "\n" + error.Message;
             if (error is UnauthorizedAccessException)
-                return "无法访问安装所需的文件。请检查当前用户对安装目录的权限。\n" + error.Message;
-            return "RCEasyControl 安装操作未完成。\n" + error.Message;
+                return UiText.Text("无法访问安装所需的文件。请检查当前用户对安装目录的权限。") + "\n" + error.Message;
+            return UiText.Text("RCEasyControl 安装操作未完成。") + "\n" + error.Message;
         }
     }
 
@@ -174,8 +175,15 @@ namespace Setup
             Window window;
             using (Stream markup = Assembly.GetExecutingAssembly().GetManifestResourceStream("Setup.xaml"))
                 window = (Window)XamlReader.Load(markup);
+            ApplyLanguage(window);
             new SetupView(window, installer, locations, options);
             return window;
+        }
+
+        internal static void ApplyLanguage(Window window)
+        {
+            foreach (var pair in UiText.Resources()) window.Resources[pair.Key] = pair.Value;
+            window.Language = XmlLanguage.GetLanguage(UiText.Language);
         }
     }
 
@@ -188,14 +196,13 @@ namespace Setup
         readonly Options options;
         readonly FrameworkElement sheet;
         readonly StackPanel headline, brand, column, choices;
-        readonly Viewbox art;
-        readonly Border hero, receipt, footer, maintenance;
+        readonly Border receipt, footer, maintenance;
         readonly ScrollViewer reading;
         readonly TextBlock heading, release, consequence, feedback;
         readonly PathShape mark;
         readonly CheckBox desktop;
         readonly Expander details;
-        readonly Button primary, close, rollback, uninstall;
+        readonly Button primary, close, rollback, uninstall, language;
 
         ActionKind action;
         SetupStatus status;
@@ -203,6 +210,7 @@ namespace Setup
         Button returnTo;
         bool detailsBeforeReview;
         string report = "", targetAfterRun, operationVerb;
+        Exception reportError;
         HwndSource source;
         DispatcherOperation contrastUpdate;
         ResourceDictionary contrastPalette;
@@ -218,8 +226,6 @@ namespace Setup
             headline = Find<StackPanel>("Headline");
             brand = Find<StackPanel>("Brand");
             column = Find<StackPanel>("ReadingColumn");
-            art = Find<Viewbox>("Art");
-            hero = Find<Border>("Hero");
             receipt = Find<Border>("Receipt");
             footer = Find<Border>("Footer");
             maintenance = Find<Border>("Maintenance");
@@ -236,9 +242,9 @@ namespace Setup
             close = Find<Button>("CloseButton");
             rollback = Find<Button>("RollbackButton");
             uninstall = Find<Button>("UninstallButton");
+            language = Find<Button>("LanguageButton");
 
             Find<TextBlock>("InstallPath").Text = locations.Root;
-            LoadArtwork((ImageBrush)Find<System.Windows.Shapes.Rectangle>("Strata").Fill);
             desktop.IsChecked = options.Desktop ?? status.Desktop;
             if (action != ActionKind.Install || status.Current == null && status.Previous == null)
                 window.Height = 435;
@@ -265,6 +271,12 @@ namespace Setup
             };
             close.Click += (sender, args) => Back();
             primary.Click += Run;
+            language.Click += (sender, args) =>
+            {
+                UiText.Select(UiText.IsEnglish ? UiText.Chinese : UiText.English);
+                View.ApplyLanguage(window);
+                Refresh();
+            };
             rollback.Click += (sender, args) => Review(ActionKind.Rollback, rollback);
             uninstall.Click += (sender, args) => Review(ActionKind.Uninstall, uninstall);
 
@@ -277,39 +289,19 @@ namespace Setup
             return (T)window.FindName(name);
         }
 
-        static void LoadArtwork(ImageBrush brush)
-        {
-            using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Setup.Strata.jpg"))
-            {
-                var image = new BitmapImage();
-                image.BeginInit();
-                image.CacheOption = BitmapCacheOption.OnLoad;
-                image.DecodePixelWidth = 960;
-                image.StreamSource = stream;
-                image.EndInit();
-                image.Freeze();
-                brush.ImageSource = image;
-            }
-        }
-
         void Fit()
         {
             double width = sheet.ActualWidth > 0 ? sheet.ActualWidth : window.Width;
             double height = sheet.ActualHeight > 0 ? sheet.ActualHeight : window.Height;
             bool compact = width < 565 || height < 340;
-            bool showArtwork = !compact && contrastPalette == null;
             bool shortWindow = height < 240;
             double inset = compact ? 16 : 32;
             double titleInset = shortWindow ? 8 : compact ? 10 : 22;
-            art.Visibility = showArtwork ? Visibility.Visible : Visibility.Collapsed;
-            art.Width = Math.Min(320, width * .46);
             brand.Visibility = shortWindow ? Visibility.Collapsed : Visibility.Visible;
-            hero.MinHeight = showArtwork ? 160 : 0;
-            headline.Margin = new Thickness(inset, titleInset,
-                showArtwork ? art.Width + 4 : inset, titleInset);
+            headline.Margin = new Thickness(inset, titleInset, inset, titleInset);
             column.Margin = new Thickness(inset, compact ? 12 : 20, inset, compact ? 14 : 24);
             footer.Padding = new Thickness(inset, compact ? 8 : 12, inset, compact ? 8 : 12);
-            heading.FontSize = compact ? 29 : 38;
+            heading.FontSize = compact ? 26 : 34;
         }
 
         IntPtr WindowMessage(IntPtr handle, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -384,37 +376,38 @@ namespace Setup
         string VersionLine()
         {
             if (phase == Phase.Complete)
-                return action == ActionKind.Uninstall || targetAfterRun == null ? "" : "版本 " + targetAfterRun;
+                return action == ActionKind.Uninstall || targetAfterRun == null ? "" : UiText.Choose("Version ", "版本 ") + targetAfterRun;
             if (action == ActionKind.Uninstall)
-                return status.Current == null ? "当前用户尚未安装" : "已安装版本 " + status.Current;
+                return status.Current == null ? UiText.Text("当前用户尚未安装") : UiText.Choose("Installed version ", "已安装版本 ") + status.Current;
             if (action == ActionKind.Rollback)
             {
-                if (status.Previous == null) return "无可用的回滚版本";
-                return status.Current == null ? "恢复版本 " + status.Previous : status.Current + "  →  " + status.Previous;
+                if (status.Previous == null) return UiText.Text("无可用的回滚版本");
+                return status.Current == null ? UiText.Choose("Restore version ", "恢复版本 ") + status.Previous : status.Current + "  →  " + status.Previous;
             }
             if (!CanApply)
-                return "已安装 " + status.Current + "，安装包 " + Installer.Version;
+                return UiText.Choose($"Installed {status.Current} · Setup {Installer.Version}", $"已安装 {status.Current}，安装包 {Installer.Version}");
             return status.Current == null || status.Current == Installer.Version
-                ? "版本 " + Installer.Version : status.Current + "  →  " + Installer.Version;
+                ? UiText.Choose("Version ", "版本 ") + Installer.Version : status.Current + "  →  " + Installer.Version;
         }
 
         string Impact()
         {
-            const string retained = "设置、已保存的任务和增强语音包会保留。";
+            string retained = UiText.Text("设置、已保存的任务和增强语音包会保留。");
+            string exit = UiText.Text("请先退出应用。");
             if (action == ActionKind.Uninstall)
                 return status.Current == null ? "" :
-                    "将移除应用、快捷方式和回滚副本。" + retained + "请先退出应用。";
+                    UiText.Text("将移除应用、快捷方式和回滚副本。") + retained + exit;
             if (action == ActionKind.Rollback)
                 return status.Previous == null ? "" : status.Current == null ?
-                    "将从回滚副本恢复应用。" + retained :
-                    "当前版本会保留为回滚副本。" + retained + "请先退出应用。";
+                    UiText.Text("将从回滚副本恢复应用。") + retained :
+                    UiText.Text("当前版本会保留为回滚副本。") + retained + exit;
             if (!CanApply)
                 return "请使用同版本或更新的安装包。";
             if (status.Current == null)
                 return "为当前 Windows 用户安装，并添加到开始菜单。";
             if (status.Current == Installer.Version)
-                return "修复会重新安装应用文件。" + retained + "请先退出应用。";
-            return "当前版本将存为回滚副本。" + retained + "请先退出应用。";
+                return UiText.Text("修复会重新安装应用文件。") + retained + exit;
+            return UiText.Text("当前版本将存为回滚副本。") + retained + exit;
         }
 
         void Refresh()
@@ -427,46 +420,51 @@ namespace Setup
             string verb = running || complete ? operationVerb : Verb;
 
             if (running)
-                heading.Text = "正在" + verb;
+                heading.Text = UiText.IsEnglish ? UiText.Text(verb) + " in progress" : "正在" + verb;
             else if (complete)
-                heading.Text = verb + "完成";
+                heading.Text = UiText.IsEnglish ? UiText.Text(verb) + " complete" : verb + "完成";
             else if (phase == Phase.Failed)
-                heading.Text = verb + "未完成";
+                heading.Text = UiText.IsEnglish ? UiText.Text(verb) + " incomplete" : verb + "未完成";
             else if (!canApply)
-                heading.Text = install ? "已安装较新版本" : action == ActionKind.Uninstall ? "无需卸载" : "无法回滚";
+                heading.Text = UiText.Text(install ? "已安装较新版本" : action == ActionKind.Uninstall ? "无需卸载" : "无法回滚");
             else
-                heading.Text = install ? verb + "应用" : "确认" + verb;
+                heading.Text = UiText.IsEnglish ? (install ? UiText.Text(verb) + " RCEasyControl" : "Confirm " + UiText.Text(verb).ToLowerInvariant()) :
+                    install ? verb + "应用" : "确认" + verb;
             release.Text = VersionLine();
             release.Visibility = string.IsNullOrEmpty(release.Text) ? Visibility.Collapsed : Visibility.Visible;
-            consequence.Text = review ? Impact() : "";
+            consequence.Text = review ? UiText.Text(Impact()) : "";
             consequence.Visibility = string.IsNullOrEmpty(consequence.Text) ? Visibility.Collapsed : Visibility.Visible;
             choices.Visibility = review ? Visibility.Visible : Visibility.Collapsed;
             desktop.Visibility = install && canApply ? Visibility.Visible : Visibility.Collapsed;
-            rollback.Content = "回滚至 " + status.Previous;
+            rollback.Content = UiText.Choose("Roll back to ", "回滚至 ") + status.Previous;
             rollback.Visibility = status.Previous == null ? Visibility.Collapsed : Visibility.Visible;
             uninstall.Visibility = status.Current == null ? Visibility.Collapsed : Visibility.Visible;
             maintenance.Visibility = review && install && (status.Current != null || status.Previous != null)
                 ? Visibility.Visible : Visibility.Collapsed;
 
-            close.Content = !canApply && returnTo == null ? "关闭" : returnTo == null ? "取消" : "返回";
+            close.Content = UiText.Text(!canApply && returnTo == null ? "关闭" : returnTo == null ? "取消" : "返回");
             close.Visibility = review ? Visibility.Visible : Visibility.Collapsed;
-            primary.Content = complete ? "完成" :
+            primary.Content = complete ? UiText.Text("完成") : UiText.IsEnglish ?
+                (phase == Phase.Failed ? "Retry " + UiText.Text(verb).ToLowerInvariant() : UiText.Text(verb)) :
                 install ? (phase == Phase.Failed ? "重试" + verb : verb) : "确认" + verb;
             primary.Visibility = running ? Visibility.Hidden : complete || canApply ? Visibility.Visible : Visibility.Collapsed;
             close.Margin = new Thickness(0, 0, primary.Visibility == Visibility.Collapsed ? 0 : 10, 0);
             primary.IsEnabled = !running;
             primary.IsDefault = complete || review && install && canApply;
             primary.Style = (Style)window.Resources[review && !install ? "Destructive" : "Prominent"];
-            AutomationProperties.SetHelpText(primary, review && !install ? release.Text + "。" + consequence.Text : "");
+            AutomationProperties.SetHelpText(primary, review && !install ? release.Text + UiText.Choose(". ", "。") + consequence.Text : "");
 
-            feedback.Text = report;
-            receipt.Visibility = string.IsNullOrEmpty(report) ? Visibility.Collapsed : Visibility.Visible;
+            language.Content = UiText.Choose("简体中文", "English");
+            AutomationProperties.SetName(language, UiText.Text("界面语言"));
+            language.IsEnabled = !running;
+            feedback.Text = reportError == null ? UiText.Text(report) : Program.Friendly(reportError);
+            receipt.Visibility = string.IsNullOrEmpty(feedback.Text) ? Visibility.Collapsed : Visibility.Visible;
             mark.SetResourceReference(PathShape.StrokeProperty,
                 complete || running ? "ReceiptMarkBrush" : "ReceiptWarningBrush");
             mark.Data = Geometry.Parse(complete ? "M2,10 L7,15 17,4" : running ?
                 "M10,3 A7,7 0 1 1 9.99,3 M10,6.5 V10 L13,11.5" :
                 "M10,2 L18,10 10,18 2,10 Z M10,6.5 V11 M10,13.5 V14.5");
-            if (report.Length != 0 && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            if (feedback.Text.Length != 0 && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
                 UIElementAutomationPeer.CreatePeerForElement(feedback)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         }
 
@@ -521,6 +519,7 @@ namespace Setup
             action = selected;
             phase = Phase.Review;
             report = "";
+            reportError = null;
             Refresh();
             reading.ScrollToTop();
             close.Focus();
@@ -540,6 +539,7 @@ namespace Setup
             action = options.Action;
             phase = Phase.Review;
             report = "";
+            reportError = null;
             details.IsExpanded = detailsBeforeReview;
             Refresh();
             if (entry.IsVisible)
@@ -569,6 +569,7 @@ namespace Setup
             bool? createDesktop = operation == ActionKind.Install ? desktop.IsChecked : null;
             operationVerb = Verb;
             phase = Phase.Running;
+            reportError = null;
             report = "正在处理应用文件。操作结束后可关闭窗口。";
             Refresh();
             reading.ScrollToTop();
@@ -614,7 +615,7 @@ namespace Setup
             catch (Exception error)
             {
                 phase = Phase.Failed;
-                report = Program.Friendly(error);
+                reportError = error;
             }
 
             Refresh();

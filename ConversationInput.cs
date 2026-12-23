@@ -40,14 +40,15 @@ sealed partial class PanelUI
         var button = B("HandsFree");
         var route = SpeechRoute.Select(prefs.Options(), prefs.LocalSpeechOnly);
         bool running = room != null;
-        string label = running ? "" : AudioCaption(route);
+        string label = running || route == null ? "" : UiText.Choose("Audio → ", "音频 → ") + route.Provider;
         if (!Equals(button.Tag as string, label)) button.Tag = label;
         string help = running ? "结束对话和收音" : route == null ?
             "说话。在本机转写，文字由所选模型理解。按住 F8 只说一句。" :
             "说话。音频会发送至 " + route.Label + "，可能计费。连接失败时在本机转写。可在语音设置中选择仅本机转写。";
         button.ToolTip = help;
         Get<System.Windows.Controls.Grid>("PulseSpot").ToolTip = help;
-        AutomationProperties.SetName(button, running ? "结束对话" : "说话，" + label.Replace(" → ", "发送至 "));
+        AutomationProperties.SetName(button, running ? UiText.Text("结束对话") :
+            UiText.Text("说话") + (route == null ? ", " + UiText.Text("本机转写") : ", " + label));
         AutomationProperties.SetHelpText(button, help);
     }
 

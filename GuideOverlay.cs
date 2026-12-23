@@ -1,7 +1,7 @@
 using System;
+using System.Globalization;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -25,7 +25,6 @@ sealed class GuideOverlay : IDisposable
     const uint ShowWithoutActivation = 0x0250;
     const uint PreviousWindow = 3;
     static readonly IntPtr PerMonitorV2 = new IntPtr(-4);
-    static readonly CultureInfo LabelLanguage = CultureInfo.GetCultureInfo("zh-CN");
     static readonly FontFamily LabelFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI");
     static readonly Typeface LabelFont = new Typeface(LabelFamily, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     static readonly Typeface NoteFont = new Typeface(LabelFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
@@ -1217,7 +1216,7 @@ sealed class GuideOverlay : IDisposable
         public IntPtr ItemWindow;
         public Rect ItemBounds;
         public string RuntimeId, Receipt;
-        public string ReadBackCaption => Receipt.Replace("已发出", "结果已回读");
+        public string ReadBackCaption => UiText.Choose("Outcome read back", Receipt.Replace("已发出", "结果已回读"));
         public AutomationElement Node;
         public Point From;
         public Vector Bend;
@@ -1410,7 +1409,7 @@ sealed class GuideOverlay : IDisposable
             {
                 labelScale = scale;
                 labelLimit = limit;
-                labelText = new FormattedText(caption, LabelLanguage, FlowDirection.LeftToRight, kind == Kind.Note ? NoteFont : LabelFont,
+                labelText = new FormattedText(kind == Kind.Note ? caption : UiText.Text(caption), UiText.Culture, FlowDirection.LeftToRight, kind == Kind.Note ? NoteFont : LabelFont,
                     FontSize * scale, Brushes.White, 1)
                 {
                     LineHeight = lineHeight,

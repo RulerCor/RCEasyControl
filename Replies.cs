@@ -140,7 +140,7 @@ sealed partial class PanelUI
     {
         ++copyRevision;
         if (!ConsumerMode || closingPanel) return;
-        B("CopyAnswer").Content = "复制";
+        B("CopyAnswer").Content = UiText.Text("复制");
         AutomationProperties.SetName(B("CopyAnswer"), "复制回复");
         Visible("CopyIssue",false);
     }
@@ -161,7 +161,7 @@ sealed partial class PanelUI
             if (answer.SelectionLength == 0) answer.SelectAll();
             return;
         }
-        B("CopyAnswer").Content = "已复制";
+        B("CopyAnswer").Content = UiText.Text("已复制");
         AutomationProperties.SetName(B("CopyAnswer"), "已复制回复");
         await System.Threading.Tasks.Task.Delay(1650);
         if (!closingPanel && expected == copyRevision) ResetCopyFeedback();

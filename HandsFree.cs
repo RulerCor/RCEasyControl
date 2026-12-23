@@ -254,7 +254,7 @@ sealed partial class PanelUI
     {
         if (!ConsumerMode) return;
         bool active = room != null;
-        B("HandsFree").Content = active ? "结束对话" : "持续对话";
+        B("HandsFree").Content = active ? "ConversationActive" : "ConversationIdle";
         B("HandsFree").SetResourceReference(Control.ForegroundProperty, active ? "Error" : "Link");
         B("HandsFree").SetResourceReference(Control.BackgroundProperty, "Muted");
         B("HandsFree").IsEnabled = active || !working;

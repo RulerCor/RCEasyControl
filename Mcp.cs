@@ -651,7 +651,7 @@ sealed class Mcp
                         serverInfo = new
                         {
                             name = "RCEasyControl",
-                            version = "1.3.8"
+                            version = "1.4.0"
                         }
                     });
                     break;

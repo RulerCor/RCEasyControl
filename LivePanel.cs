@@ -243,11 +243,14 @@ sealed partial class PanelUI
         var scope = task = new Session(target, Is("Strict"), pictures, false, false, prefs.Language, SelectedRoute) { Pace = (ActionPace)prefs.Pace };
         if (!guided)
         {
-            scope.OperationFeedback = (frame, item, point, sent) => Post(id, () =>
+            scope.OperationFeedback = (frame, item, point, sent) =>
             {
-                if (liveCancel == c)
-                    TraceOperation(scope, frame, item, point, sent);
-            });
+                int step = scope.CompletedActions + 1;
+                Post(id, () =>
+                {
+                    if (liveCancel == c) TraceOperation(scope, frame, item, point, sent, step);
+                });
+            };
             scope.OperationReadBack = (frame, item, point) => Post(id, () =>
             {
                 if (liveCancel == c)

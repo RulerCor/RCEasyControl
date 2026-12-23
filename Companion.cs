@@ -104,7 +104,7 @@ sealed partial class PanelUI
         <Setter Property="Control.Template">
             <Setter.Value>
                 <ControlTemplate>
-                    <Border Margin="-2" CornerRadius="23" BorderThickness="2"
+                    <Border Margin="-2" CornerRadius="10" BorderThickness="2"
                             BorderBrush="{DynamicResource Link}"/>
                 </ControlTemplate>
             </Setter.Value>
@@ -122,9 +122,9 @@ sealed partial class PanelUI
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Grid Background="Transparent">
-                        <Border x:Name="Face" CornerRadius="22" Background="{TemplateBinding Background}"
+                        <Border x:Name="Face" CornerRadius="10" Background="{TemplateBinding Background}"
                                 BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}"/>
-                        <Border x:Name="Tint" CornerRadius="22" Background="{DynamicResource TalkTouch}" Opacity="0"
+                        <Border x:Name="Tint" CornerRadius="10" Background="{DynamicResource TalkTouch}" Opacity="0"
                                 IsHitTestVisible="False"/>
                         <ContentPresenter x:Name="Label" HorizontalAlignment="Center" VerticalAlignment="Center"
                                           Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"/>
@@ -163,7 +163,7 @@ sealed partial class PanelUI
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
-                    <Border x:Name="Field" CornerRadius="16" Background="{TemplateBinding Background}"
+                    <Border x:Name="Field" CornerRadius="10" Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
                         <ScrollViewer x:Name="PART_ContentHost" Focusable="False"/>
                     </Border>
@@ -194,7 +194,7 @@ sealed partial class PanelUI
                                       IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
                             <ToggleButton.Template>
                                 <ControlTemplate TargetType="ToggleButton">
-                                    <Border x:Name="Face" Background="Transparent" CornerRadius="22" Padding="{TemplateBinding Padding}"
+                                    <Border x:Name="Face" Background="Transparent" CornerRadius="10" Padding="{TemplateBinding Padding}"
                                             BorderThickness="1" BorderBrush="{DynamicResource TalkPlainLine}">
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <ContentPresenter/>
@@ -285,7 +285,7 @@ sealed partial class PanelUI
         double widthAtOpen = Math.Min(area.Width - 16, 424);
         var win = companion = new Window
         {
-            Title = "协作浮窗",
+            Title = UiText.Choose("Floating window", "协作浮窗"),
             Topmost = true,
             WindowStyle = WindowStyle.None,
             ResizeMode = ResizeMode.NoResize,
@@ -304,6 +304,7 @@ sealed partial class PanelUI
             ShowActivated = !practiceOnly
         };
         win.Resources.MergedDictionaries.Add(W.Resources);
+        ApplyInterfaceLanguage(win);
         win.Resources.MergedDictionaries.Add((ResourceDictionary)XamlReader.Parse(TalkControlStyles));
         win.SetResourceReference(Control.ForegroundProperty, "Ink");
         win.Resources[typeof(ScrollBar)] = (Style)XamlReader.Parse(TalkScrollBarStyle);
@@ -321,23 +322,23 @@ sealed partial class PanelUI
             var colors = win.Resources;
             bool contrast = SystemParameters.HighContrast;
             colors["Surface"] = contrast ? SystemColors.WindowBrush : FloatingGlass.Field;
-            colors["TalkCard"] = contrast ? SystemColors.WindowBrush : FloatingGlass.Solid(0x13243E);
+            colors["TalkCard"] = contrast ? SystemColors.WindowBrush : FloatingGlass.Solid(0x252B27);
             colors["Ink"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.BrightInk;
             colors["Secondary"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.SecondaryInk;
             colors["Line"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Rim;
             colors["Muted"] = contrast ? SystemColors.ControlBrush : FloatingGlass.Rail;
-            colors["Signal"] = contrast ? SystemColors.HighlightBrush : FloatingGlass.Blue;
-            colors["Link"] = contrast ? SystemColors.HighlightBrush : FloatingGlass.Solid(0x83F5DC);
-            colors["OnSignal"] = contrast ? SystemColors.HighlightTextBrush : Brushes.White;
-            colors["Hover"] = contrast ? SystemColors.ControlBrush : FloatingGlass.Solid(0x233B5D);
-            colors["Success"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0xAFF3D8);
+            colors["Signal"] = contrast ? SystemColors.HighlightBrush : FloatingGlass.Action;
+            colors["Link"] = contrast ? SystemColors.HighlightBrush : FloatingGlass.Solid(0xA2DFC3);
+            colors["OnSignal"] = contrast ? SystemColors.HighlightTextBrush : FloatingGlass.OnAction;
+            colors["Hover"] = contrast ? SystemColors.ControlBrush : FloatingGlass.Solid(0x34403A);
+            colors["Success"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0xAFE2BB);
             colors["TalkPlainLine"] = contrast ? SystemColors.WindowTextBrush : Brushes.Transparent;
-            colors["TalkDisabledFill"] = contrast ? SystemColors.ControlBrush : FloatingGlass.Alpha(0x29101A29);
-            colors["TalkDisabledInk"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0xA4B9D4);
-            colors["TalkFieldLine"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0x7395B9);
-            colors["TalkHoverLine"] = contrast ? SystemColors.HighlightBrush : FloatingGlass.Solid(0x96DFFF);
-            colors["TalkTouch"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0x79D6FF);
-            colors["TalkPress"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0x020B1C);
+            colors["TalkDisabledFill"] = contrast ? SystemColors.ControlBrush : FloatingGlass.Alpha(0x29131A16);
+            colors["TalkDisabledInk"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0xAEBBB0);
+            colors["TalkFieldLine"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0x717E75);
+            colors["TalkHoverLine"] = contrast ? SystemColors.HighlightBrush : FloatingGlass.Solid(0xBEF0D6);
+            colors["TalkTouch"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0xD3F7E4);
+            colors["TalkPress"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0x121A16);
             colors["TalkCaret"] = contrast ? SystemColors.WindowTextBrush : colors["Link"];
             colors["TalkReceiptEdge"] = contrast ? SystemColors.WindowTextBrush : FloatingGlass.Divider;
             colors["TalkReceiptInk"] = colors["Ink"];
@@ -350,7 +351,7 @@ sealed partial class PanelUI
         {
             var b = new Button
             {
-                Name = id, Content = title, MinHeight = 44, Padding = new Thickness(14, 8, 14, 8),
+                Name = id, Content = UiText.Text(title), MinHeight = 44, Padding = new Thickness(14, 8, 14, 8),
                 Margin = new Thickness(0, 0, 6, 6), FontSize = 16, FontWeight = FontWeights.SemiBold
             };
             AutomationProperties.SetAutomationId(b, id);
@@ -373,7 +374,7 @@ sealed partial class PanelUI
         {
             var block = new TextBlock
             {
-                Text = text, TextWrapping = TextWrapping.Wrap, FontSize = size, LineHeight = Math.Ceiling(size * 1.43),
+                Text = UiText.Text(text), TextWrapping = TextWrapping.Wrap, FontSize = size, LineHeight = Math.Ceiling(size * 1.43),
                 FontWeight = semibold ? FontWeights.SemiBold : FontWeights.Normal
             };
             block.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
@@ -410,7 +411,7 @@ sealed partial class PanelUI
         bar.Children.Add(open);
         DockPanel.SetDock(more, Dock.Right);
         bar.Children.Add(more);
-        talkTitle = Txt("协作", 15, true);
+        talkTitle = Txt(UiText.Choose("Workspace", "协作"), 15, true);
         talkTitle.TextWrapping = TextWrapping.NoWrap;
         talkTitle.TextTrimming = TextTrimming.CharacterEllipsis;
         talkTitle.VerticalAlignment = VerticalAlignment.Center;
@@ -513,7 +514,7 @@ sealed partial class PanelUI
         talkFeedbackGlyph = TalkIcon("");
         var plate = talkFeedbackPlate = new Border
         {
-            Width = 36, Height = 36, CornerRadius = new CornerRadius(16), Child = talkFeedbackGlyph,
+            Width = 36, Height = 36, CornerRadius = new CornerRadius(9), Child = talkFeedbackGlyph,
             VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 10, 0)
         };
         talkFeedbackGlyph.SetResourceReference(Shape.StrokeProperty, "TalkReceiptAccent");
@@ -925,8 +926,8 @@ sealed partial class PanelUI
         bool live = liveCancel != null, listening = flow != null, hasDraft = draftSpeech.Length > 0;
         bool missingModel = ConsumerMode && !live && !ModelReady;
         bool canCompose = (target != null || ConsumerMode) && !missingModel;
-        string engine = live ? "实时" : R("Model").IsChecked == true ? "模型" : "本地";
-        talkTitle.Text = target == null ? "协作" :
+        string engine = UiText.Text(live ? "实时" : R("Model").IsChecked == true ? "模型" : "本地");
+        talkTitle.Text = target == null ? UiText.Text("协作") :
             ConsumerMode ? target.ToString() : engine + " · " + target;
         talkTitle.ToolTip = talkTitle.Text;
         ShowTalkControl(talkOpen, ConsumerMode || target != null || InSheet);
@@ -937,7 +938,7 @@ sealed partial class PanelUI
         ShowTalkControl(talkComposer, canCompose);
         ShowTalkControl(talkPrompt, !listening && !hasDraft || phrase.Text.Length > 0);
         ShowTalkControl(talkPlaceholder, phrase.Text.Length == 0);
-        talkPlaceholder.Text = live ? "输入指令或补充说明…" : "输入任务…";
+        talkPlaceholder.Text = UiText.Text(live ? "输入指令或补充说明…" : "输入任务…");
         bool stoppingSpeech = listening && talkInterruption.HasValue;
         ShowTalkControl(talkSpeech, listening && !stoppingSpeech || hasDraft && talkChoice?.Showing != true);
         if (!listening || stoppingSpeech)
@@ -946,9 +947,9 @@ sealed partial class PanelUI
 
         bool micReserved = liveMicReserved || liveMicPreparation != null;
         bool canFinish = listening && talkInterruption == null && (talkPreparing || flow.IsListening);
-        talkMic.Content = live ? micReserved ? "停止收音" : "语音直传" :
+        talkMic.Content = UiText.Text(live ? micReserved ? "停止收音" : "语音直传" :
             listening ? talkPreparing ? "取消启动" : "结束说话" : working ? "改口说话" :
-            ConsumerMode ? "说话" : "连续说话";
+            ConsumerMode ? "说话" : "连续说话");
         string micHelp = TalkMicHelp(live, micReserved, listening);
         AutomationProperties.SetHelpText(talkMic, micHelp);
         talkMic.ToolTip = micHelp;
@@ -956,25 +957,25 @@ sealed partial class PanelUI
             !listening && canCompose && !Muted && !hasDraft && voiceCancel == null &&
             !selecting && !installingVoice && (!InSheet || !ConsumerMode && working) && (!live || realtimeMicAllowed && NewLiveTurn));
         ShowTalkControl(talkMic, canCompose && !InSheet || talkMic.IsEnabled);
-        talkMute.Content = Muted ? "恢复收音" : "静音";
+        talkMute.Content = UiText.Text(Muted ? "恢复收音" : "静音");
         talkMute.IsEnabled = tray != null && !practiceOnly;
         ShowTalkControl(talkMute, target != null && talkMute.IsEnabled &&
             (live || !ConsumerMode && !InSheet || Muted && canCompose));
-        talkLink.Content = live ? "断开连接" : ConsumerMode ? "共享窗口" : "实时连接";
+        talkLink.Content = UiText.Text(live ? "断开连接" : ConsumerMode ? "共享窗口" : "实时连接");
         talkLink.IsEnabled = live || target != null && !listening && !working && !InSheet && !selecting && !hasDraft && voiceCancel == null;
         ShowTalkControl(talkLink, talkLink.IsEnabled && (!live || !ConsumerMode));
 
         ShowTalkControl(talkUsage, live);
         ShowTalkControl(talkSharing, live);
         if (live)
-            talkSharing.Text = livePictureAllowed ? liveAudioPicture ? "获准分享窗口画面，语音可附图。" :
-                "获准分享所选窗口的画面。" : "本次连接不分享画面。";
+            talkSharing.Text = UiText.Text(livePictureAllowed ? liveAudioPicture ? "获准分享窗口画面，语音可附图。" :
+                "获准分享所选窗口的画面。" : "本次连接不分享画面。");
 
         phrase.IsReadOnly = listening || voiceCancel != null || InSheet;
         bool canStop = working || live || liveAuthorizing || listening || drawing != null ||
             voiceCancel != null || talkReplay != null || talkChoice?.Showing == true;
-        talkStop.Content = ConsumerMode && live ? "断开实时协作" :
-            ConsumerMode && InSheet ? TalkAccessReview ? "取消授权" : "取消确认" : "停止";
+        talkStop.Content = UiText.Text(ConsumerMode && live ? "断开实时协作" :
+            ConsumerMode && InSheet ? TalkAccessReview ? "取消授权" : "取消确认" : "停止");
         talkStop.IsEnabled = canStop;
         RefreshTalkActions();
         RefreshCompanionContext();
@@ -991,17 +992,18 @@ sealed partial class PanelUI
 
     string TalkMicHelp(bool live, bool micReserved, bool listening)
     {
-        if (live) return micReserved ? "按 F8 停止收音。" : "按 F8 开始语音直传。";
-        if (listening && talkPreparing) return "按 F8 取消启动听写。";
-        if (listening) return "按 F8 结束听写，转写文字留在草稿中。";
+        if (live) return UiText.Text(micReserved ? "按 F8 停止收音。" : "按 F8 开始语音直传。");
+        if (listening && talkPreparing) return UiText.Text("按 F8 取消启动听写。");
+        if (listening) return UiText.Text("按 F8 结束听写，转写文字留在草稿中。");
         if (ConsumerMode && !working)
         {
             var route = SpeechRoute.Select(prefs.Options(), prefs.LocalSpeechOnly);
-            return route == null ? "按 F8 开始持续对话。本机转写，文字交给所选模型。" :
-                "按 F8 开始持续对话。音频会发送至 " + route.Label + "，可能计费。";
+            return route == null ? UiText.Text("按 F8 开始持续对话。本机转写，文字交给所选模型。") :
+                UiText.Choose($"F8 starts a continuous conversation. Audio goes to {route.Label} and may incur charges.",
+                    $"按 F8 开始持续对话。音频会发送至 {route.Label}，可能计费。");
         }
-        const string draft = "在本机转写为草稿，按 F8 开始或结束听写。";
-        return prefs.Voice == StreamingVoice.Language ? draft + VoiceWarmthText(StreamingVoice.ModelState) : draft;
+        string draft = UiText.Text("在本机转写为草稿，按 F8 开始或结束听写。");
+        return prefs.Voice == StreamingVoice.Language ? draft + " " + UiText.Text(VoiceWarmthText(StreamingVoice.ModelState)) : draft;
     }
 
     void RecoverTalkFocus(Window win, Control previous)
@@ -1035,11 +1037,11 @@ sealed partial class PanelUI
         bool liveGuideOnly = live && (Guided || this.live?.GuidanceOnly == true);
         bool canSubmit = (hasTarget || ConsumerMode) && flow == null && draftSpeech.Length == 0 && voiceCancel == null && !selecting &&
             (live ? NewLiveTurn : ConsumerMode ? ModelReady && !InSheet : !InSheet || working);
-        talkHintButton.Content = live ? "补充说明" : "指给我看";
+        talkHintButton.Content = UiText.Text(live ? "补充说明" : "指给我看");
         if (!live)
             talkHintButton.ToolTip = null;
-        talkAct.Content = live ? "发送指令" : working ? "改方向" : ConsumerMode ? "执行" : "帮我做";
-        AutomationProperties.SetHelpText(talkAct, live || working ? "" : "Ctrl + Enter 提交。");
+        talkAct.Content = UiText.Text(live ? "发送指令" : working ? "改方向" : ConsumerMode ? "执行" : "帮我做");
+        AutomationProperties.SetHelpText(talkAct, UiText.Text(live || working ? "" : "Ctrl + Enter 提交。"));
         talkAct.IsEnabled = canSubmit && (!ConsumerMode || text.Length > 0);
         talkHintButton.IsEnabled = canSubmit && text.Length > 0;
         RefreshLiveControls();
@@ -1054,8 +1056,8 @@ sealed partial class PanelUI
             talkTools.IsExpanded = false;
 
         bool reviewInMain = InSheet && (!ConsumerMode || working || liveAuthorizing);
-        talkReview.Content = live ? "核对建议" : ConsumerMode && InSheet && TalkAccessReview ? "查看授权" :
-            InSheet ? "去确认" : "主面板";
+        talkReview.Content = UiText.Text(live ? "核对建议" : ConsumerMode && InSheet && TalkAccessReview ? "查看授权" :
+            InSheet ? "去确认" : "主面板");
         talkReview.IsEnabled = live ? !liveGuideOnly && liveSuggestion != null && !InSheet : flow == null;
         ShowTalkControl(talkReview, talkReview.IsEnabled && (live || reviewInMain) && (hasTarget || live));
 
@@ -1099,7 +1101,7 @@ sealed partial class PanelUI
     enum TalkFeedbackState { Unset, None, Waiting, Recording, Approval, Result, Connected, Issue }
     TalkFeedbackState talkFeedbackState;
     const string TalkDraftAdded = "已加入输入框，可继续编辑。";
-    bool TalkAccessReview => liveAuthorizing || T("SheetTitle").Text.StartsWith("允许", StringComparison.Ordinal);
+    bool TalkAccessReview => liveAuthorizing || (T("SheetTitle").Tag as string)?.StartsWith("允许", StringComparison.Ordinal) == true;
 
     void RefreshTalkFeedback(bool listening, bool live)
     {
@@ -1116,7 +1118,8 @@ sealed partial class PanelUI
             else if (listening && talkInterruption.HasValue)
                 status = "本轮文字已丢弃，正在释放收音。";
         }
-        bool showStatus = statusProblem || !string.IsNullOrWhiteSpace(status) && status != "就绪";
+        status = UiText.Text(status);
+        bool showStatus = statusProblem || !string.IsNullOrWhiteSpace(status) && status != UiText.Text("就绪");
         ShowTalkControl(talkStatus, showStatus);
         if (talkStatus.Text != status)
         {
@@ -1126,15 +1129,15 @@ sealed partial class PanelUI
         }
 
         bool targetReady = !live && picker.SelectedItem is Target && (!ConsumerMode || ModelReady);
-        talkHint.Text = live ? (livePaused && !liveLimitReached ? liveHalfPending ? "核对后可继续，收音需重新开启。" :
+        talkHint.Text = UiText.Text(live ? (livePaused && !liveLimitReached ? liveHalfPending ? "核对后可继续，收音需重新开启。" :
             "草稿已保留。继续后可重新开启收音。" : "") :
             localRecording ? "结束说话会保留转写，停止会丢弃本轮。" :
             !targetReady || InSheet || listening ? "" :
             working ? "可输入新要求改方向。请核对已送达的动作。" :
             followPoint != null && followRevision == revision ? followPoint.Hint :
             Muted ? "麦克风已静音，可以恢复收音或继续输入。" :
-            ConsumerMode && (status == "任务已取消。" || status == "已取消。")
-                ? "可以修改要求后再提交。" : "";
+            ConsumerMode && (status == UiText.Text("任务已取消。") || status == UiText.Text("已取消。"))
+                ? "可以修改要求后再提交。" : "");
         ShowTalkControl(talkHint, talkHint.Text.Length > 0);
         bool showFeedback = showStatus || talkHint.Text.Length > 0 || recordingNow;
         ShowTalkControl(talkFeedback, showFeedback);
@@ -1149,7 +1152,7 @@ sealed partial class PanelUI
             approval || remote is LiveSession.State.NeedsReview or LiveSession.State.Reviewing ? TalkFeedbackState.Approval :
             listening || working && !liveReady || liveWaiting ? TalkFeedbackState.Waiting :
             liveReady ? TalkFeedbackState.Connected :
-            draftSpeech.Length > 0 || status == TalkDraftAdded || reply.Text.Length > 0 && !working ? TalkFeedbackState.Result :
+            draftSpeech.Length > 0 || status == UiText.Text(TalkDraftAdded) || reply.Text.Length > 0 && !working ? TalkFeedbackState.Result :
             TalkFeedbackState.None;
         bool visible = companion?.IsVisible == true;
         ShowTalkControl(talkFeedbackPlate, !recordingNow);
@@ -1372,7 +1375,7 @@ sealed partial class PanelUI
         ClearDrawing();
         EndRegion();
         Busy(true);
-        B("Stop").Content = "取消语音协作";
+        B("Stop").Content = UiText.Text("取消语音协作");
         using var entry = Ledger.Shared.BeginTask(ActivityJournal.TaskKind.VoiceCommand);
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var meter = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(95) };

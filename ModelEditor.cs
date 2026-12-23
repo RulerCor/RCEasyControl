@@ -3,13 +3,12 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
-using Path = System.Windows.Shapes.Path;
 
 sealed partial class PanelUI
 {
     static TextBlock ModelText(string text, double size = 15, string brush = "Ink")
     {
-        var label = new TextBlock { Text = text, FontSize = size, TextWrapping = TextWrapping.Wrap };
+        var label = new TextBlock { Text = UiText.Text(text), FontSize = size, TextWrapping = TextWrapping.Wrap };
         label.SetResourceReference(TextBlock.ForegroundProperty, brush);
         return label;
     }
@@ -52,42 +51,6 @@ sealed partial class PanelUI
             if (e.WidthChanged) Arrange(e.NewSize.Width >= (widerLeft ? 420 : 320));
         };
         return row;
-    }
-
-    FrameworkElement ModelWelcome()
-    {
-        var intro = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
-        void AdaptIntro(object s, SizeChangedEventArgs e) =>
-            intro.Visibility = W.ActualHeight >= 500 ? Visibility.Visible : Visibility.Collapsed;
-        intro.Loaded += (s,e) => { W.SizeChanged += AdaptIntro; AdaptIntro(null,null); };
-        intro.Unloaded += (s,e) => W.SizeChanged -= AdaptIntro;
-        var crystal = new Grid
-        {
-            Width = 77, Height = 54, IsHitTestVisible = false, ClipToBounds = true
-        };
-        var mark = new Viewbox { Width = 41, Height = 28, Child = crystal, Margin = new Thickness(10, 0, 0, 0) };
-        DockPanel.SetDock(mark, Dock.Right);
-        intro.Children.Add(mark);
-
-        void Facet(string geometry, string resource, double opacity = 1)
-        {
-            var outline = Geometry.Parse(geometry);
-            outline.Freeze();
-            var face = new Path { Data = outline, Stretch = Stretch.None, Opacity = opacity };
-            face.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, resource);
-            crystal.Children.Add(face);
-        }
-
-        Facet("M0,51 L47,0 L76,0 L29,51 Z", "Tint");
-        Facet("M18,44 L43,3 L59,26 Z", "Signal", 0.68);
-        Facet("M18,44 L59,26 L52,46 Z", "Signal", 0.32);
-        Facet("M43,3 L59,26 L51,24 Z", "Success");
-        Facet("M56,49 L69,34 L68,45 Z", "Success", 0.72);
-
-        var words = ModelText("连接后，直接说话或打字。", 17);
-        words.VerticalAlignment = VerticalAlignment.Center;
-        intro.Children.Add(words);
-        return intro;
     }
 
     static Border ModelSummary(params TextBlock[] lines)

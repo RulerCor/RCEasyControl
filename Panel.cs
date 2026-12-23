@@ -78,6 +78,8 @@ sealed partial class PanelUI
         store = storage ?? new LocalStore();
         bool failed = false;
         prefs = mcp ? new Preferences() : store.Load(out failed);
+        if (!mcp) UiText.Select(prefs.InterfaceLanguage);
+        ApplyInterfaceLanguage(W);
         picker = Get<ComboBox>("Picker");
         input = Get<TextBox>("Input");
         log = Get<TextBox>("Log");
@@ -206,9 +208,9 @@ sealed partial class PanelUI
             Visible("RemoteHint", true);
             B("Run").IsEnabled = false;
             T("Mode").Text = "MCP";
-            B("Run").Content = "允许共享此窗口";
-            T("EmptyTitle").Text = "只共享你选中的窗口";
-            T("EmptyBody").Text = "客户端请求访问。授权前不会采集画面或读取目标控件。";
+            B("Run").Content = UiText.Text("允许共享此窗口");
+            T("EmptyTitle").Text = UiText.Text("只共享你选中的窗口");
+            T("EmptyBody").Text = UiText.Text("客户端请求访问。授权前不会采集画面或读取目标控件。");
             W.Title = "RCEasyControl  ·  MCP";
             W.ShowActivated = false;
         }
@@ -262,10 +264,10 @@ sealed partial class PanelUI
             e.Handled = true;
             return;
         }
-        if (e.Key == Key.Escape && barOpen && !InSheet && !isComposing)
+        if (e.Key == Key.Escape && (barOpen || showApplications) && !InSheet && !isComposing)
         {
             e.Handled = true;
-            SetBar(false);
+            CloseComposerTools();
             input.Focus();
             return;
         }
@@ -411,7 +413,7 @@ sealed partial class PanelUI
                 displayed.Text = new OcrLine[0];
                 word = null;
                 filter.Clear();
-                R("OcrTab").Content = "识别文字";
+                R("OcrTab").Content = UiText.Text("识别文字");
                 R("OcrTab").IsEnabled = false;
                 if (ocrMode)
                     R("ItemsTab").IsChecked = true;
@@ -443,7 +445,7 @@ sealed partial class PanelUI
     }
     void Busy(bool on)
     {
-        if (on) SetBar(false);
+        if (on) CloseComposerTools();
         working = on;
         if (!on)
         {
@@ -485,11 +487,12 @@ sealed partial class PanelUI
     void Status(string text, bool problem = false)
     {
         statusProblem = problem;
-        T("State").Text = text;
-        T("State").ToolTip = text;
+        string display = UiText.Text(text);
+        T("State").Text = display;
+        T("State").ToolTip = display;
         RefreshCompanion();
         Get<Border>("SignalLight").Background = ColorOf(problem ? "Error" : working || voice != null ? "Signal" : "Success");
-        T("ProgressLabel").Text = text;
+        T("ProgressLabel").Text = display;
         if (ConsumerMode) ReflectStatus(text, problem);
         if (ConsumerMode && working && !problem) RefreshIndicator(text);
     }
@@ -649,7 +652,7 @@ sealed partial class PanelUI
         pending = null;
         B("Run").IsEnabled = false;
         Busy(true);
-        B("Stop").Content = "停止共享";
+        B("Stop").Content = UiText.Text("停止共享");
         Status("正在共享  " + target);
         T("EmptyTitle").Text = "正在共享选定窗口";
         T("EmptyBody").Text = "等待客户端读取。单步和整批操作都需要确认。";
@@ -779,7 +782,7 @@ sealed partial class PanelUI
             if (demo || read) ClearFollowup();
         }
         var total = Stopwatch.StartNew();
-        B("Stop").Content = "停止任务";
+        B("Stop").Content = UiText.Text("停止任务");
         Busy(true);
         ResetSurface();
         Status(demo ? "正在打开练习窗口" : "准备操作");
@@ -814,7 +817,10 @@ sealed partial class PanelUI
                 if (owner != null) scope.WaitForDirection = owner.WaitForDirection;
                 scope.MayDispatch = () => Allowed() && (owner == null || !owner.Holding);
                 scope.OperationFeedback = (frame, item, point, sent) =>
-                    Post(id, () => TraceOperation(scope, frame, item, point, sent));
+                {
+                    int step = scope.CompletedActions + 1;
+                    Post(id, () => TraceOperation(scope, frame, item, point, sent, step));
+                };
                 scope.OperationReadBack = (frame, item, point) =>
                     Post(id, () => ReadBackIndicator(scope, frame, item, point));
             }

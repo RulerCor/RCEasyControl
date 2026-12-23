@@ -76,7 +76,7 @@ sealed partial class PanelUI
             }
             catch (InvalidOperationException) { return false; }
         }
-        string mode = string.IsNullOrEmpty(item.Mode) ? "" : " · " + ModelCatalog.ModeName(item.Mode);
+        string mode = string.IsNullOrEmpty(item.Mode) ? "" : " · " + UiText.Text(ModelCatalog.ModeName(item.Mode));
         if (item.Mode == "fast" || item.Mode == "ultrafast") mode += "（加价）";
         var label = ModelCatalog.ModelName(model);
         if (label.StartsWith(service + " ", StringComparison.OrdinalIgnoreCase)) label = label.Substring(service.Length + 1);
@@ -158,8 +158,8 @@ sealed partial class PanelUI
             SelectedIndex = 0
         };
         var secret = new PasswordBox { MinHeight = fieldHeight, FontSize = 15, Padding = new Thickness(12, 0, 12, 0), MaxLength = 4096 };
-        var reload = new Button { Content = "获取模型", Padding = new Thickness(10, 5, 10, 5), MinHeight = fieldHeight, FontSize = 15 };
-        var forget = new Button { Content = "断开模型", Style = (Style)W.FindResource("Ghost"), HorizontalAlignment = HorizontalAlignment.Left };
+        var reload = new Button { Content = UiText.Text("获取模型"), Padding = new Thickness(10, 5, 10, 5), MinHeight = fieldHeight, FontSize = 15 };
+        var forget = new Button { Content = UiText.Text("断开模型"), Style = (Style)W.FindResource("Ghost"), HorizontalAlignment = HorizontalAlignment.Left };
         forget.SetResourceReference(Control.ForegroundProperty, "Error");
         bool initial = true, changing = false, open = true, warned = false;
         int generation = 0;
@@ -187,7 +187,7 @@ sealed partial class PanelUI
             var outstanding = request;
             request = null;
             outstanding?.Cancel();
-            reload.Content = "获取模型";
+            reload.Content = UiText.Text("获取模型");
             models.IsEnabled = true;
             if (listStatus != null) listStatus.Text = "";
 
@@ -207,6 +207,7 @@ sealed partial class PanelUI
             secret.Clear();
         }
         Button useOnce = null;
+        Action useSelectedOnce = null;
         Expander diagnostics = null;
         void RevealErrorTrace()
         {
@@ -218,7 +219,7 @@ sealed partial class PanelUI
                 diagnostics.IsExpanded = true;
             }
         }
-        void CloseWith(Preferences updated, string message, bool inMemory = false)
+        void CloseWith(Preferences updated, string message, bool inMemory = false, Action fallback = null)
         {
             // Choosing session-only should not create a preferences folder on first run.
             updated.TrimProxyProviders();
@@ -229,12 +230,13 @@ sealed partial class PanelUI
                 catch (Exception e)
                 {
                     var stage = e.Data[typeof(LocalStore)] is TraceEvent point ? TraceBook.Label(point) : "保存本机设置";
-                    Warn(stage + "失败。" + ModelSaveIssue.Describe(e));
+                    Warn(UiText.Choose(stage + " failed. ", stage + "失败。") + ModelSaveIssue.Describe(e));
                     RevealErrorTrace();
+                    useSelectedOnce = fallback;
                     if (useOnce != null)
                     {
-                        useOnce.Visibility = Visibility.Visible;
-                        useOnce.BringIntoView();
+                        useOnce.Visibility = !quick || fallback != null ? Visibility.Visible : Visibility.Collapsed;
+                        if (useOnce.Visibility == Visibility.Visible) useOnce.BringIntoView();
                     }
                     return;
                 }
@@ -253,7 +255,7 @@ sealed partial class PanelUI
         }
         void Tag(FrameworkElement item, string id, string label)
         {
-            AutomationProperties.SetName(item,label);
+            AutomationProperties.SetName(item, UiText.Text(label));
             AutomationProperties.SetAutomationId(item,id);
         }
         Tag(providers, "Provider", "服务商");
@@ -270,7 +272,7 @@ sealed partial class PanelUI
         TextBlock warning = null;
         void Warn(string message)
         {
-            warning.Text = message;
+            warning.Text = UiText.Text(message);
             warning.Visibility = Visibility.Visible;
             warning.BringIntoView();
         }
@@ -334,19 +336,21 @@ sealed partial class PanelUI
         }
         BeginSheet(quick ? "切换模型" : first ? "连接模型" : "模型与速度",
             quick ? "添加或编辑模型" : first ? "完成设置" : "使用这个模型", Accept, Closed);
-        B("Decline").Content = first ? "稍后设置" : "取消";
+        B("Decline").Content = UiText.Text(first ? "稍后设置" : "取消");
         if (first)
         {
             Get<Grid>("Shade").Background = Brushes.Transparent;
             Get<DockPanel>("BottomLine").Visibility = Visibility.Hidden;
             Get<Grid>("Workspace").Visibility = Visibility.Hidden;
-            if (!quick) Body.Children.Add(ModelWelcome());
+            if (!quick) Line("连接后，直接说话或打字。");
         }
         SavedModel active = prefs.SaveModel ? SavedModel.From(prefs) : null;
         if (active != null) choices = choices.OrderByDescending(active.Same).ToList();
         void PickSaved(SavedModel entry, string rowId)
         {
             if (!open) return;
+            useSelectedOnce = null;
+            if (useOnce != null) useOnce.Visibility = Visibility.Collapsed;
             using var trace = TraceBook.Begin(TraceEvent.SwitchModel);
             CancelRequest();
             if (entry.Same(active) && entry.Id == active.Id && !prefs.PinnedChoice && ModelReady)
@@ -371,8 +375,11 @@ sealed partial class PanelUI
             }
             try
             {
+                var session = next.Copy();
+                session.UseOnceAfterFailure(prefs, prefs.UsesSystemProxy(next.Url));
                 next.RememberChoice(prefs);
-                CloseWith(next, "已切换到 " + SavedCaption(entry) + "。");
+                CloseWith(next, "已切换到 " + SavedCaption(entry) + "。", fallback: () =>
+                    CloseWith(session, "本次会话使用 " + SavedCaption(entry) + "。", inMemory: true));
             }
             catch (InvalidOperationException e) { Warn(e.Message); }
             catch { Warn("暂时无法切换，请重新打开模型设置后再试。"); }
@@ -382,20 +389,22 @@ sealed partial class PanelUI
         void RestoreRemoval(Button button)
         {
             if (button == null) return;
-            button.Content = removeLabel;
-            button.ToolTip = "移除保存项";
+            button.Content = UiText.Text(removeLabel);
+            button.ToolTip = UiText.Text("移除保存项");
             AutomationProperties.SetName(button, "移除 " + AutomationProperties.GetHelpText(button));
         }
         void RemoveSaved(SavedModel entry, Button button)
         {
             if (!open) return;
             CancelRequest();
+            useSelectedOnce = null;
+            if (useOnce != null) useOnce.Visibility = Visibility.Collapsed;
             if (pendingRemoval != button)
             {
                 RestoreRemoval(pendingRemoval);
                 pendingRemoval = button;
-                button.Content = "确认移除";
-                button.ToolTip = "移除这个模型在本机的保存项及密钥";
+                button.Content = UiText.Text("确认移除");
+                button.ToolTip = UiText.Text("移除这个模型在本机的保存项及密钥");
                 AutomationProperties.SetName(button, "确认移除 " + SavedCaption(entry));
                 return;
             }
@@ -423,13 +432,13 @@ sealed partial class PanelUI
             {
                 bool currentChoice = entry.Same(active);
                 SavedModelLabels(entry, out string modelName, out string routeLabel);
-                string state = currentChoice ? (ModelReady ? "当前" : "当前 · 需密钥") : entry.AskForKey ? "需密钥" : "";
+                string state = UiText.Text(currentChoice ? (ModelReady ? "当前" : "当前 · 需密钥") : entry.AskForKey ? "需密钥" : "");
                 string label = string.Join("，", new[] { modelName, routeLabel, state }.Where(v => v.Length != 0));
                 var strip = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
                 KeyboardNavigation.SetTabNavigation(strip, KeyboardNavigationMode.Local);
                 var remove = new Button
                 {
-                    Style = (Style)W.FindResource("Ghost"), Content = removeLabel, ToolTip = "移除保存项",
+                    Style = (Style)W.FindResource("Ghost"), Content = UiText.Text(removeLabel), ToolTip = UiText.Text("移除保存项"),
                     Width = 78, MinHeight = 44, Padding = new Thickness(4, 5, 4, 5), FontSize = 14,
                     VerticalAlignment = VerticalAlignment.Center, TabIndex = 1
                 };
@@ -469,6 +478,11 @@ sealed partial class PanelUI
             warning.SetResourceReference(TextBlock.ForegroundProperty, "Error");
             AutomationProperties.SetLiveSetting(warning, AutomationLiveSetting.Polite);
             warning.Visibility = Visibility.Collapsed;
+            useOnce = new Button { Content = UiText.Text("仅本次使用"), HorizontalAlignment = HorizontalAlignment.Left,
+                Style = (Style)W.FindResource("Ghost"), Visibility = Visibility.Collapsed };
+            Tag(useOnce, "UseSavedWithoutSaving", "仅在本次会话中使用选中的模型");
+            useOnce.Click += (s, e) => useSelectedOnce?.Invoke();
+            Body.Children.Add(useOnce);
             diagnostics = ErrorTrace();
             return;
         }
@@ -484,7 +498,7 @@ sealed partial class PanelUI
 
         var keyToggle = new Button
         {
-            Style = (Style)W.FindResource("Ghost"), Content = "添加密钥（可选）",
+            Style = (Style)W.FindResource("Ghost"), Content = UiText.Text("添加密钥（可选）"),
             HorizontalAlignment = HorizontalAlignment.Left, MinHeight = fieldHeight, FontSize = 15
         };
         keyToggle.SetResourceReference(Control.ForegroundProperty, "Link");
@@ -524,7 +538,7 @@ sealed partial class PanelUI
         Body.Children.Add(optionsPanel);
         systemProxy = ConsumerCheck(optionsPanel, "此服务商使用系统代理", "ModelSystemProxy", false);
         systemProxy.FontSize = 15;
-        systemProxy.ToolTip = "此服务商的其他模型也会使用 Windows 系统代理。";
+        systemProxy.ToolTip = UiText.Text("此服务商的其他模型也会使用 Windows 系统代理。");
         optionsPanel.Children.Add(ModelField("保存方式", remember));
         var retentionText = ModelText("", 14, "Secondary");
         optionsPanel.Children.Add(retentionText);
@@ -540,10 +554,10 @@ sealed partial class PanelUI
         {
             Show(optionsPanel, expanded);
             UpdateOptionalRows();
-            optionsButton.Content = expanded ? "−  收起选项" : "+  更多选项";
+            optionsButton.Content = UiText.Text(expanded ? "−  收起选项" : "+  更多选项");
             Tag(optionsButton, "SetupOptions", expanded ? "收起更多选项" : "展开更多选项");
             AutomationProperties.SetItemStatus(optionsButton, expanded ? "已展开" : "已收起");
-            optionsButton.ToolTip = "代理与保存方式，以及服务支持的响应速度和模型列表。";
+            optionsButton.ToolTip = UiText.Text("代理与保存方式，以及服务支持的响应速度和模型列表。");
         }
         optionsButton.Click += (s, e) =>
         {
@@ -558,9 +572,9 @@ sealed partial class PanelUI
         warning.Visibility = Visibility.Collapsed;
         AutomationProperties.SetLiveSetting(warning, AutomationLiveSetting.Polite);
         useOnce = new Button {
-            Content = "仅本次使用，保留原设置", Style = (Style)W.FindResource("Ghost"),
+            Content = UiText.Text("仅本次使用，保留原设置"), Style = (Style)W.FindResource("Ghost"),
             Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left, MinHeight = 44,
-            ToolTip = "本次直接使用表单中的模型和密钥，不写入磁盘。下次启动仍采用上次保存的设置。"
+            ToolTip = UiText.Text("本次直接使用表单中的模型和密钥，不写入磁盘。下次启动仍采用上次保存的设置。")
         };
         Tag(useOnce, "UseWithoutSaving", "仅本次使用，保留原设置");
         useOnce.SetResourceReference(Control.ForegroundProperty, "Link");
@@ -572,7 +586,7 @@ sealed partial class PanelUI
         {
             if (choices.Count == 0 && string.IsNullOrWhiteSpace(existing.Url))
             {
-                sessionOnly = new Button { Content = "仅本次使用", Style = (Style)W.FindResource("Ghost"), MinHeight = fieldHeight, FontSize = 15 };
+                sessionOnly = new Button { Content = UiText.Text("仅本次使用"), Style = (Style)W.FindResource("Ghost"), MinHeight = fieldHeight, FontSize = 15 };
                 Tag(sessionOnly, "FirstSessionOnly", "仅本次使用，模型和密钥只在这次使用");
                 sessionOnly.SetResourceReference(Control.ForegroundProperty, "Link");
                 sessionOnly.Click += (s, e) =>
@@ -583,8 +597,8 @@ sealed partial class PanelUI
                 };
                 actions.Children.Add(sessionOnly);
             }
-            var offline = new Button { Content = "试试离线示例", Style = (Style)W.FindResource("Ghost"), MinHeight = fieldHeight, FontSize = 15 };
-            var codex = new Button { Content = "只连接 MCP", Style = (Style)W.FindResource("Ghost"), MinHeight = fieldHeight, FontSize = 15 };
+            var offline = new Button { Content = UiText.Text("试试离线示例"), Style = (Style)W.FindResource("Ghost"), MinHeight = fieldHeight, FontSize = 15 };
+            var codex = new Button { Content = UiText.Text("只连接 MCP"), Style = (Style)W.FindResource("Ghost"), MinHeight = fieldHeight, FontSize = 15 };
             offline.SetResourceReference(Control.ForegroundProperty, "Link");
             codex.SetResourceReference(Control.ForegroundProperty, "Link");
             offline.Click += (s, e) => { Dismiss(); _ = Local(false, true); };
@@ -598,8 +612,8 @@ sealed partial class PanelUI
         void SpeedHint()
         {
             var mode = SelectedMode();
-            hint.Text = mode == "fast" ? "Fast 按更高费率计费。" :
-                mode == "ultrafast" ? "Ultrafast 按更高费率计费，受账号额度和地区限制。" : ModelCatalog.ModeHint(mode);
+            hint.Text = UiText.Text(mode == "fast" ? "Fast 按更高费率计费。" :
+                mode == "ultrafast" ? "Ultrafast 按更高费率计费，受账号额度和地区限制。" : ModelCatalog.ModeHint(mode));
             Show(hint, mode.Length > 0);
         }
         void RefreshSpeed(string preferred = "")
@@ -607,7 +621,7 @@ sealed partial class PanelUI
             bool manual = (models.SelectedItem as Preset)?.Id == null;
             Show(manualRow, manual);
             var modes = ModelCatalog.Modes(EndpointForMode(), SelectedModel());
-            speed.ItemsSource = modes.Select(m => new Preset { Id = m, Label = ModelCatalog.ModeName(m) }).ToArray();
+            speed.ItemsSource = modes.Select(m => new Preset { Id = m, Label = UiText.Text(ModelCatalog.ModeName(m)) }).ToArray();
             speed.SelectedIndex = Math.Max(0, Array.IndexOf(modes, preferred));
             UpdateOptionalRows();
             SpeedHint();
@@ -619,8 +633,8 @@ sealed partial class PanelUI
             string recommended = Service().Models.FirstOrDefault();
             string key = secret.Password.Trim();
             var items = choices.Where(v => CanShowModelId(v, key)).Distinct(StringComparer.Ordinal)
-                .Select(id => new Preset { Id = id, Label = ModelCatalog.ModelName(id) + (id == recommended ? " · 推荐" : "") }).ToList();
-            items.Add(new Preset { Label = "手动填写模型名" });
+                .Select(id => new Preset { Id = id, Label = ModelCatalog.ModelName(id) + (id == recommended ? UiText.Choose(" · Recommended", " · 推荐") : "") }).ToList();
+            items.Add(new Preset { Label = UiText.Text("手动填写模型名") });
             int found = string.IsNullOrWhiteSpace(model) ? 0 : items.FindIndex(v => v.Id == model);
             customModel.Text = found < 0 && !Planner.ContainsModelKey(model, key) && !prefs.ContainsSavedKey(model) ? model : "";
             models.ItemsSource = items;
@@ -629,13 +643,13 @@ sealed partial class PanelUI
         }
         void Retention()
         {
-            B("Accept").Content = remember.SelectedIndex == 2 ? "加密保存并继续" : first ? "完成设置" : "使用这个模型";
-            retentionText.Text = remember.SelectedIndex == 2 ?
+            B("Accept").Content = UiText.Text(remember.SelectedIndex == 2 ? "加密保存并继续" : first ? "完成设置" : "使用这个模型");
+            retentionText.Text = UiText.Text(remember.SelectedIndex == 2 ?
                 "用当前 Windows 账户加密保存。不同模型和速度档可以分别切换。" :
                 remember.SelectedIndex == 0 ? "关闭应用后，本次密钥和模型选择会清除。" :
-                "下次打开时会记得模型，密钥只在这次使用。";
+                "下次打开时会记得模型，密钥只在这次使用。");
             if (editing.Remember && remember.SelectedIndex != 2)
-                retentionText.Text = "此选择只影响当前模型和速度档，其他已保存模型的密钥会保留。";
+                retentionText.Text = UiText.Text("此选择只影响当前模型和速度档，其他已保存模型的密钥会保留。");
             if (sessionOnly != null) Show(sessionOnly, remember.SelectedIndex > 0);
             UpdateOptionsMenu(optionsPanel.Visibility == Visibility.Visible);
         }
@@ -643,7 +657,7 @@ sealed partial class PanelUI
         {
             var options = new List<string> { "仅本次使用", "记住模型，不保存密钥" };
             if (revealKey) options.Add("用 Windows 加密保存模型和密钥");
-            remember.ItemsSource = options;
+            remember.ItemsSource = options.Select(UiText.Text).ToArray();
             bool configured = initial && !string.IsNullOrEmpty(existing.Url);
             bool optIn = configured ? editing.Remember : Service().RequiresKey && Service().Id != "custom";
             remember.SelectedIndex = configured && !editing.SaveModel ? 0 : revealKey && optIn ? 2 : 1;
@@ -655,9 +669,9 @@ sealed partial class PanelUI
             targetText.ToolTip = null;
             if (url.Length == 0 || prefs.ContainsSavedKey(url))
             {
-                targetText.Text = Service().Id == "qwen" ? "填写业务空间 ID 后可查看发送地址。" : "填写有效接口地址后可查看发送地址。";
-                audioText.Text = "说话音频在本机转写。";
-                routeText.Text = "填写地址后可选择是否经系统代理。";
+                targetText.Text = UiText.Text(Service().Id == "qwen" ? "填写业务空间 ID 后可查看发送地址。" : "填写有效接口地址后可查看发送地址。");
+                audioText.Text = UiText.Text("说话音频在本机转写。");
+                routeText.Text = UiText.Text("填写地址后可选择是否经系统代理。");
             }
             else
             {
@@ -666,17 +680,22 @@ sealed partial class PanelUI
                 var speech = SpeechRoute.Select(options, prefs.LocalSpeechOnly);
                 string service = ModelCatalog.Identify(url).Id;
                 string capable = service == "gemini" ? "Gemini 4 Live" : service == "openai" ? SpeechRoute.OpenAiModel : "";
-                targetText.Text = "文字发给 " + endpoint.Authority + "，按需读取目标窗口。";
-                targetText.ToolTip = "请求可包含目标窗口的控件、画面和文字。";
-                audioText.Text = speech != null ? "说话音频发给 " + speech.Label + "，可能计费。" :
-                    !prefs.LocalSpeechOnly && capable.Length > 0 ? "说话音频可发给 " + capable + "，可能计费。" :
-                    "说话音频在本机转写。";
-                string route = systemProxy.IsChecked == true ? "使用 Windows 系统代理" : "直连";
-                string fee = endpoint.IsLoopback ? "" : "，任务费用以服务商为准";
-                string security = endpoint.Scheme == Uri.UriSchemeHttp && !endpoint.IsLoopback ? " HTTP 明文传输，请使用可信网络。" : "";
-                routeText.Text = route + fee + "。" + security;
+                targetText.Text = UiText.Choose($"Text is sent to {endpoint.Authority}. The selected window is read as needed.",
+                    $"文字发给 {endpoint.Authority}，按需读取目标窗口。");
+                targetText.ToolTip = UiText.Text("请求可包含目标窗口的控件、画面和文字。");
+                audioText.Text = speech != null
+                    ? UiText.Choose($"Audio is sent to {speech.Label} and may incur charges.", $"说话音频发给 {speech.Label}，可能计费。")
+                    : !prefs.LocalSpeechOnly && capable.Length > 0
+                        ? UiText.Choose($"Audio can be sent to {capable} and may incur charges.", $"说话音频可发给 {capable}，可能计费。")
+                        : UiText.Text("说话音频在本机转写。");
+                string route = UiText.Text(systemProxy.IsChecked == true ? "使用 Windows 系统代理" : "直连");
+                string fee = endpoint.IsLoopback ? "" : UiText.Choose(". Provider charges may apply", "，任务费用以服务商为准");
+                string security = endpoint.Scheme == Uri.UriSchemeHttp && !endpoint.IsLoopback
+                    ? UiText.Choose(" HTTP sends data in plaintext. Use a trusted network.", " HTTP 明文传输，请使用可信网络。")
+                    : "";
+                routeText.Text = route + fee + UiText.Choose(".", "。") + security;
             }
-            reload.ToolTip = "仅请求此服务的模型列表，附当前密钥。";
+            reload.ToolTip = UiText.Text("仅请求此服务的模型列表，附当前密钥。");
         }
         void LoadRoute()
         {
@@ -730,7 +749,7 @@ sealed partial class PanelUI
             secret.Clear();
             if (remember.SelectedIndex > 1) remember.SelectedIndex = 1;
             warned = false;
-            forget.Content = "断开模型";
+            forget.Content = UiText.Text("断开模型");
             Show(warning,false);
             Rebuild(Service().Models, "", "");
             LoadRoute();
@@ -778,7 +797,7 @@ sealed partial class PanelUI
             {
                 Warn("断开本窗口的模型并移除对应的保存项。其他模型和环境变量会保留。");
                 warned = true;
-                forget.Content = "确认断开";
+                forget.Content = UiText.Text("确认断开");
                 return;
             }
             try
@@ -802,7 +821,7 @@ sealed partial class PanelUI
             var turn = ++generation;
             using var local = request = new CancellationTokenSource();
             B("Accept").IsEnabled = false;
-            reload.Content = "取消";
+            reload.Content = UiText.Text("取消");
             models.IsEnabled = false;
             warning.Visibility = Visibility.Collapsed;
             try
@@ -811,7 +830,7 @@ sealed partial class PanelUI
                 RequireSetting(!prefs.ContainsSavedKey(options.Url), "请将密钥只填在专用框里。");
                 Planner.Endpoint(options);
                 RequireSetting(!Service().RequiresKey || !string.IsNullOrEmpty(options.Key), "请先填写 API 密钥。");
-                listStatus.Text = "正在获取模型…";
+                listStatus.Text = UiText.Text("正在获取模型…");
                 var ids = await DiscoverModels(options, local.Token);
                 TraceBook.Mark(TraceEvent.Catalog, ids?.Length ?? 0);
                 if (!open || turn != generation || local.IsCancellationRequested) return;
@@ -826,7 +845,7 @@ sealed partial class PanelUI
                     Rebuild(ids, selectedId, activeMode);
                 }
                 finally { changing = false; }
-                listStatus.Text = "已更新列表";
+                listStatus.Text = UiText.Text("已更新列表");
                 if (models.Items.Count > 2 && reload.IsKeyboardFocused) models.IsDropDownOpen = true;
             }
             catch (OperationCanceledException) { }
@@ -846,7 +865,7 @@ sealed partial class PanelUI
                     request = null;
                     B("Accept").IsEnabled = true;
                     models.IsEnabled = true;
-                    reload.Content = "获取模型";
+                    reload.Content = UiText.Text("获取模型");
                     UpdateOptionalRows();
                     ShowRecipient();
                 }

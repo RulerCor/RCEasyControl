@@ -47,7 +47,7 @@ sealed partial class PanelUI
             <Setter Property="Background" Value="{DynamicResource Surface}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
             <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="2"/>
+            <Setter Property="CornerRadius" Value="10"/>
             <Setter Property="Padding" Value="5"/>
           </Style>
           <Style TargetType="ContextMenu">
@@ -74,7 +74,7 @@ sealed partial class PanelUI
                 <ControlTemplate TargetType="MenuItem">
                   <Grid>
                     <Border x:Name="Row" Padding="{TemplateBinding Padding}" Background="Transparent"
-                            BorderBrush="Transparent" BorderThickness="1" CornerRadius="2">
+                            BorderBrush="Transparent" BorderThickness="1" CornerRadius="7">
                       <Grid>
                         <Grid.ColumnDefinitions>
                           <ColumnDefinition Width="24"/>

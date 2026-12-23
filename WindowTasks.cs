@@ -356,7 +356,7 @@ sealed partial class PanelUI
     {
         if (job.Scope == null) return;
         string verb = Verb(item,point);
-        WindowProgress(job, sent ? verb + "已发出，正在读取结果" : "准备" + verb);
+        WindowProgress(job, sent ? UiText.Choose(UiText.Text(verb) + " sent · Reading window", verb + "已发出，正在读取结果") : PrepareVerb(verb));
         try
         {
             if (!sent)

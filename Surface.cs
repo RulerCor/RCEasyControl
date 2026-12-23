@@ -29,7 +29,8 @@ sealed partial class PanelUI
             Grid.SetColumn(Get<Grid>("Editor"), 0);
             Grid.SetColumnSpan(Get<Grid>("Editor"), 3);
             Grid.SetRow(Get<StackPanel>("RunArea"), 2);
-            Get<DockPanel>("RailDock").VerticalAlignment = VerticalAlignment.Center;
+            Get<Grid>("RailDock").VerticalAlignment = VerticalAlignment.Center;
+            Get<Grid>("RailDock").RowDefinitions[0].Height = GridLength.Auto;
             Visible("More", false);
         }
         if (ConsumerMode)
@@ -37,7 +38,9 @@ sealed partial class PanelUI
             R("Model").IsChecked = true;
             C("Dry").IsChecked = false;
             pulse = new Pulse(Get<Grid>("PulseSpot"));
-            B("Run").ToolTip = "Enter 开始，Shift + Enter 换行";
+            var composer = Get<Border>("Composer");
+            composer.IsKeyboardFocusWithinChanged += (s, e) => AnimateComposerFocus((bool)e.NewValue);
+            B("Run").ToolTip = UiText.Text("Enter 开始，Shift + Enter 换行");
             W.Loaded += (s, e) => SetMoment(Pulse.Stage.Idle);
             input.PreviewKeyDown += (s, e) =>
             {
@@ -50,8 +53,6 @@ sealed partial class PanelUI
             TextCompositionManager.AddPreviewTextInputStartHandler(input, (s, e) => { isComposing = true; FitEditor(); });
             TextCompositionManager.AddPreviewTextInputHandler(input, (s, e) => { isComposing = false; FitEditor(); });
             input.LostKeyboardFocus += (s, e) => { isComposing = false; FitEditor(); };
-            input.GotKeyboardFocus += (s, e) => Get<Border>("Composer").SetResourceReference(Border.BorderBrushProperty, "Link");
-            input.LostKeyboardFocus += (s, e) => Get<Border>("Composer").SetResourceReference(Border.BorderBrushProperty, "Line");
             InstallAccessoryBar();
             Click("ModelChoice", () => OpenFromBar(OpenModelSetup, "ModelChoice"));
             Click("HandsFree", OfferListening);
@@ -106,10 +107,10 @@ sealed partial class PanelUI
             }));
         return IntPtr.Zero;
     }
-    static System.Windows.Media.Imaging.BitmapSource sharedArt;
     static System.Windows.Media.Imaging.BitmapFrame badge;
     bool contrastMode;
-    void LoadArtwork()
+    System.Collections.Generic.Dictionary<string, Brush> panelColors;
+    void LoadBrandMark()
     {
         // A fixed illustration from the executable. No desktop sampling,
         // always-on composition loop or file access in the input path.
@@ -130,40 +131,23 @@ sealed partial class PanelUI
             W.Icon = badge;
             Get<Image>("BrandMark").Source = badge;
         }
-        if (SystemParameters.HighContrast || !ConsumerMode) return;
-        if (sharedArt == null)
-        {
-            using var image = typeof(PanelUI).Assembly.GetManifestResourceStream("Strata.jpg");
-            if (image != null)
-            {
-                sharedArt = System.Windows.Media.Imaging.BitmapFrame.Create(image,
-                    System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,
-                    System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
-                if (sharedArt.CanFreeze) sharedArt.Freeze();
-            }
-        }
-        Get<Image>("Terrain").Source = sharedArt;
     }
 
     void ApplyPalette()
     {
-        try { LoadArtwork(); }
+        try { LoadBrandMark(); }
         catch { Visible("BrandMark", false); }
         SetPalette(true, SystemParameters.HighContrast);
     }
     internal void SetPalette(bool dark, bool contrast)
     {
-        // The command surface has a fixed dark art direction. Use system
-        // colors (including the foreground on highlighted controls) in HC.
+        // The regular palette comes from XAML. High contrast can change while the window is open.
         contrastMode = contrast;
-        string[] names = { "Paper", "Surface", "Ink", "Secondary", "Muted", "Line", "Link", "Hint", "Success", "Error", "Tint", "Hover", "Signal", "OnSignal", "Divider", "Deck", "Crystal", "Field", "Veil", "Solid", "WhiteInk", "Hot", "Press", "OnError", "Edge", "Focus", "Pale", "Nav" };
-        string[] colors = { "#11191D", "#1D262B", "#F7F9F5", "#CFDBD9", "#314046", "#677B7E", "#6BF5CB", "#E6F2ED", "#D4ED83", "#FF9189", "#184D45", "#28536A69", "#64F3C9", "#071B18", "#46656567", "#EE152026", "#B82D393E", "#162025", "#C5040B10", "#091317", "#F4FEFB", "#CDEFA1", "#4D091013", "#260509", "#A49BDAC8", "#A4FFDB", "#E4ECEC", "#D8081117" };
-        for (int i = 0; i < names.Length; i++)
-        {
-            var ink = new SolidColorBrush((Color)ColorConverter.ConvertFromString(colors[i]));
-            ink.Freeze();
-            W.Resources[names[i]] = ink;
-        }
+        if (panelColors == null)
+            panelColors = W.Resources.Keys.OfType<string>().Where(key => W.Resources[key] is SolidColorBrush)
+                .ToDictionary(key => key, key => (Brush)W.Resources[key]);
+        foreach (var color in panelColors)
+            W.Resources[color.Key] = color.Value;
         if (contrast)
         {
             foreach (var name in new[] { "Surface", "Deck", "Paper", "Muted", "Tint", "Hover", "Solid", "Veil", "Field", "Nav", "Crystal", "Press" })
@@ -174,12 +158,24 @@ sealed partial class PanelUI
             W.Resources["OnSignal"] = SystemColors.HighlightTextBrush;
             W.Resources["OnError"] = SystemColors.WindowBrush;
         }
-        Visible("Surround", ConsumerMode && !contrast);
-        Get<Border>("Composer").SetResourceReference(Border.BorderBrushProperty, contrast ? "Line" : "Divider");
+        Get<Border>("Drawer").CornerRadius = new CornerRadius(contrast ? 0 : 14);
+        Get<Border>("Composer").CornerRadius = Get<Border>("ComposerFocus").CornerRadius = new CornerRadius(contrast ? 0 : 14);
     }
+    void AnimateComposerFocus(bool focused)
+    {
+        var ring = Get<Border>("ComposerFocus");
+        double opacity = ring.Opacity;
+        double target = focused ? 1 : 0;
+        ring.BeginAnimation(UIElement.OpacityProperty, null);
+        ring.Opacity = target;
+        if (motion && !contrastMode && W.IsVisible)
+            ring.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(opacity, target,
+                TimeSpan.FromMilliseconds(focused ? 110 : 80)) { FillBehavior = FillBehavior.Stop });
+    }
+
     void Settle(FrameworkElement item, double y, double ms = 195)
     {
-        if (!motion || !item.IsVisible) return;
+        if (!motion || contrastMode || !item.IsVisible) return;
         // Interactive rows stay where the pointer or key navigation found them.
         if (item is TextBlock)
         {
@@ -207,12 +203,10 @@ sealed partial class PanelUI
         double height = Math.Max(W.ActualHeight, W.MinHeight);
         var drawer = Get<Border>("Drawer");
         bool snug = width < 580 || height < 586;
-        double inset = width < 500 ? 5 : 14;
-        drawer.Width = Math.Min(width >= 1050 ? 654 : 580, width - 2 * inset - 4);
-        drawer.MaxHeight = Math.Max(222, height - 54 - inset * 2);
-        drawer.Padding = snug ? new Thickness(15,11,13,14) : new Thickness(25,20,22,21);
-        drawer.Margin = new Thickness(inset,1,inset,inset);
-        drawer.HorizontalAlignment = width < 680 ? HorizontalAlignment.Center : HorizontalAlignment.Right;
+        double inset = width < 500 ? 8 : 16;
+        drawer.Width = Math.Min(624, width - 2 * inset);
+        drawer.Padding = snug ? new Thickness(16,10,16,14) : new Thickness(25,16,25,20);
+        drawer.Margin = new Thickness(inset,8,inset,inset);
         var group = Get<Grid>("SheetActions");
         group.Margin = new Thickness(0,snug ? 10 : 16,0,0);
 
@@ -232,15 +226,19 @@ sealed partial class PanelUI
         Visible("Max", !compact && width >= 480);
         Visible("Mode", !small);
         T("Wordmark").FontSize = small ? 16 : 18;
-        Get<Image>("BrandMark").Width = small ? 27 : 32;
+        Get<Image>("BrandMark").Width = small ? 26 : 29;
         Get<Grid>("TitleBar").Margin = new Thickness(small ? 10 : 19,1,6,1);
+        var composerScroll = Get<ScrollViewer>("ComposerScroll");
+        composerScroll.MaxHeight = Math.Max(220, height - 112);
         if (mcp) return;
         bool tight = railWidth < 555;
         bool minimal = railWidth < 464;
         var rail = Get<Border>("Rail");
-        rail.Padding = new Thickness(tight ? 9 : width < 692 ? 20 : 34,0,tight ? 9 : width < 692 ? 20 : 34,0);
-        // The composer stays anchored while tasks, toolbars and receipts appear.
-        rail.Margin = new Thickness(0,0,0,ConsumerMode && !show ? Math.Min(40,Math.Max(6,(height - 400) * .12)) : 6);
+        double gutter = tight ? 14 : 28;
+        rail.Padding = new Thickness(gutter,0,gutter,0);
+        double bottom = ConsumerMode && !show && !compact ? Math.Min(64, Math.Max(20, (height - 380) * .28)) : 12;
+        rail.Margin = new Thickness(0,0,0,bottom);
+        if (ConsumerMode) composerScroll.MaxHeight = Math.Max(200, height - bottom - 124);
         Get<Grid>("Inspector").Margin = solo ? new Thickness(14,4,14,0) : new Thickness(6,8,20,7);
         if (!ConsumerMode)
         {
@@ -251,9 +249,9 @@ sealed partial class PanelUI
         T("Detail").MaxWidth = Math.Min(415, width * .43);
         Visible("Detail", !narrow && !show || working && !small);
         Visible("Read", !ConsumerMode || !minimal);
-        B("Read").Content = tight ? "查看" : "查看窗口";
+        B("Read").Content = UiText.Text(tight ? "查看" : "查看窗口");
         B("Read").Padding = new Thickness(tight ? 6 : 12,6,tight ? 6 : 12,6);
-        B("InspectToggle").Content = detailsOpen ? "返回任务" : "查看记录";
+        B("InspectToggle").Content = UiText.Text(detailsOpen ? "返回任务" : "查看记录");
         Visible("InspectToggle", detailsOpen || log.Text.Length > 0 || displayed != null);
         B("InspectToggle").IsEnabled = !working || width >= 844;
         Visible("AnswerCard", ConsumerMode && hasAnswer);
@@ -277,8 +275,8 @@ sealed partial class PanelUI
             W.Width = Math.Min(savedWidth, area.Width - 20);
             W.Height = Math.Min(savedHeight, area.Height - 26);
         }
-        T("Mode").Text = enabled || desks.Count == 1 ? "" : "任务 " + deskId;
-        B("Compact").ToolTip = enabled ? "展开工作区" : "紧凑模式";
+        T("Mode").Text = enabled || desks.Count == 1 ? "" : UiText.Choose("Task ", "任务 ") + deskId;
+        B("Compact").ToolTip = UiText.Text(enabled ? "展开工作区" : "紧凑模式");
         detailsOpen = !ConsumerMode && !enabled;
         Adapt();
         if (W.Left < area.Right && W.Left + W.Width > area.Right) W.Left = Math.Max(area.Left, area.Right - W.Width);
@@ -296,11 +294,13 @@ sealed partial class PanelUI
         bool ready = ModelReady;
         var options = prefs.Options();
         SpeakFace();
-        string suffix = string.IsNullOrEmpty(options.Mode) ? "" : " · " + ModelCatalog.ModeName(options.Mode);
-        T("ModelLabel").Text = ready ? ModelCatalog.ModelName(options.Model) + suffix : "连接模型";
-        B("ModelChoice").ToolTip = ready ? options.Model + suffix + (options.UseSystemProxy ? " · 系统代理" : "") + "   更换模型或速度" : "选择服务和模型";
-        T("CommandPrompt").Text = Guided ? "想找什么位置？" : followArmed ? "接着说" : "输入任务";
-        B("Run").Content = !ready ? "连接模型" : Guided ? "指给我看" : "开始";
+        string suffix = string.IsNullOrEmpty(options.Mode) ? "" : " · " + UiText.Text(ModelCatalog.ModeName(options.Mode));
+        if (prefs.SessionSelection) suffix += UiText.Choose(" · Session only", " · 仅本次");
+        T("ModelLabel").Text = ready ? ModelCatalog.ModelName(options.Model) + suffix : UiText.Text("连接模型");
+        B("ModelChoice").ToolTip = ready ? options.Model + suffix + (options.UseSystemProxy ? UiText.Choose(" · System proxy", " · 系统代理") : "") +
+            UiText.Choose("   Change model or speed", "   更换模型或速度") : UiText.Text("选择服务和模型");
+        T("CommandPrompt").Text = Guided ? UiText.Choose("What should I point out?", "想找什么位置？") : UiText.Text(followArmed ? "接着说" : "输入任务");
+        B("Run").Content = UiText.Text(!ready ? "连接模型" : Guided ? "指给我看" : "开始");
         Visible("ModelChoice", true);
         Visible("PracticeLine", false);
         SetSendFace();
@@ -336,8 +336,8 @@ sealed partial class PanelUI
         bool changed = moment != next;
         moment = next;
         pulse?.Set(next, !motion || W.WindowState == WindowState.Minimized || !W.IsVisible || InSheet);
-        T("Heading").Text = title;
-        T("Reason").Text = hint ?? copy;
+        T("Heading").Text = UiText.Text(title);
+        T("Reason").Text = UiText.Text(hint ?? copy);
         T("Reason").Visibility = next == Pulse.Stage.Fault && !string.IsNullOrWhiteSpace(T("Reason").Text)
             ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetHelpText(T("Heading"), next == Pulse.Stage.Idle ? "" : hint ?? copy);
@@ -356,8 +356,8 @@ sealed partial class PanelUI
         if (!working) { if (!hasAnswer) SetMoment(Pulse.Stage.Idle); return; }
         if (text.StartsWith("等待模型", StringComparison.Ordinal))
         {
-            if (task != null && lastDispatch == "已读回窗口" && stopwatch.ElapsedMilliseconds - lastDispatchAt < 3000)
-                OperationTitle(task, "已读回窗口，正在核对结果");
+            if (task != null && lastDispatch == UiText.Text("已读回窗口") && stopwatch.ElapsedMilliseconds - lastDispatchAt < 3000)
+                OperationTitle(task, UiText.Choose("Window read back · Checking outcome", "已读回窗口，正在核对结果"));
             else SetMoment(Pulse.Stage.Thinking);
         }
         else if (text.StartsWith("读取", StringComparison.Ordinal) || text.StartsWith("准备", StringComparison.Ordinal))
@@ -366,7 +366,7 @@ sealed partial class PanelUI
             SetMoment(Pulse.Stage.Acting);
         else if (!string.IsNullOrEmpty(text))
         {
-            T("Heading").Text = text;
+            T("Heading").Text = UiText.Text(text);
             if (moment == Pulse.Stage.Idle) moment = Pulse.Stage.Reading;
             pulse?.Set(moment,!motion || !W.IsVisible || InSheet);
             ShowActivity();
@@ -376,10 +376,10 @@ sealed partial class PanelUI
     {
         var row = new Button
         {
-            MinHeight = 48, Padding = new Thickness(12,5,10,5), Margin = new Thickness(0,2,0,2),
+            MinHeight = 49, Padding = new Thickness(12,6,12,6), Margin = new Thickness(0),
             HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center
         };
-        row.SetResourceReference(Control.BackgroundProperty,"Paper");
+        row.SetResourceReference(Control.BackgroundProperty, "Surface");
         row.Style = (Style)W.FindResource("RowButton");
         var group = new DockPanel { LastChildFill = true };
         var arrow = new System.Windows.Shapes.Path { Data = Geometry.Parse("M1,1 L6,6 1,11"), StrokeThickness = 1.6,
@@ -409,21 +409,21 @@ sealed partial class PanelUI
             group.Children.Add(icon);
         }
         var lines = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        lines.Children.Add(new TextBlock { Text = label, FontSize = 16, FontWeight = FontWeights.Medium, TextWrapping = TextWrapping.Wrap });
+        lines.Children.Add(new TextBlock { Text = UiText.Text(label), FontSize = 16, FontWeight = FontWeights.Medium, TextWrapping = TextWrapping.Wrap });
         if (!string.IsNullOrWhiteSpace(detail))
         {
-            row.ToolTip = detail;
-            AutomationProperties.SetHelpText(row, detail);
+            row.ToolTip = UiText.Text(detail);
+            AutomationProperties.SetHelpText(row, UiText.Text(detail));
         }
         group.Children.Add(lines);
         row.Content = group;
-        AutomationProperties.SetName(row, label);
+        AutomationProperties.SetName(row, UiText.Text(label));
         AutomationProperties.SetAutomationId(row, id);
         row.Click += (s, e) =>
         {
             if (recording != null && (id == "ProxyOptions" || id == "VoiceOptions" || id == "ControlOptions" || id == "OutputOptions" || id == "UpdateSettings"))
             {
-                T("SheetTitle").Text = "正在收音，请先结束对话";
+                T("SheetTitle").Text = UiText.Text("正在收音，请先结束对话");
                 return;
             }
             if (parent != null) OpenChild(action, parent, id);
@@ -440,33 +440,12 @@ sealed partial class PanelUI
         LinkRow("系统代理", "选择跟随 Windows 系统代理的模型服务商", OpenProxyChoices, "ProxyOptions", Settings);
         LinkRow("语音输入", "听写语言、语音包和全局听写", OpenVoiceChoices, "VoiceOptions", Settings);
         LinkRow("操作偏好", "快捷键、动作速度和模型偏好", OpenControlChoices, "ControlOptions", Settings);
+        LinkRow("界面语言", "选择菜单和控件的显示语言", OpenLanguageChoices, "InterfaceLanguage", Settings);
         LinkRow("回复与显示", "弹窗、朗读、标注和减少动态效果", OpenOutputChoices, "OutputOptions", Settings);
         LinkRow("连接客户端", "通过 MCP 连接 Codex 或其他客户端", ConnectionPanel, "McpOptions", Settings);
         LinkRow("离线练习", "只操作随程序打开的练习窗口", () => _ = Local(false, true), "TryPractice");
         LinkRow("软件更新", UpdateLabel, OpenUpdates, "UpdateSettings", Settings);
         LinkRow("详细日志", "查看、复制或导出本机诊断记录", OpenLogPanel, "OpenLogs", Settings);
-        var items = Body.Children.OfType<Button>().ToArray();
-        var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
-        for (int i = 0; i < 5; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        for (int i = 0; i < items.Length; i++)
-        {
-            var item = items[i];
-            Body.Children.Remove(item);
-            int column = i == 0 ? 0 : (i - 1) % 2;
-            item.MinHeight = 55;
-            item.Margin = new Thickness(column == 1 ? 3 : 0, 3, column == 0 && i > 0 ? 3 : 0, 3);
-            Grid.SetRow(item, (i + 1) / 2);
-            Grid.SetColumn(item, column);
-            if (i == 0)
-            {
-                Grid.SetColumnSpan(item,2);
-                item.SetResourceReference(Control.BackgroundProperty,"Tint");
-            }
-            grid.Children.Add(item);
-        }
-        Body.Children.Add(grid);
     }
     void TaskOptions()
     {

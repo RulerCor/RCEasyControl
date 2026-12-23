@@ -326,7 +326,7 @@ namespace Setup
                     if (input == null)
                     {
                         if (RequiredPayload.Contains(name))
-                            throw new SetupProblem("安装包缺少 " + name + "。");
+                            throw new SetupProblem($"Setup is missing {name}.", $"安装包缺少 {name}。");
                         continue;
                     }
                     string path = image.File(name);

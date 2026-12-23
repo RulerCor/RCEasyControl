@@ -28,7 +28,8 @@ internal enum TraceEvent
     LiveServiceError, VoiceRelease, NoControls, SelectionChanged, TaskRoute, TurnFailure, ModelAnswer,
     SurfaceIntent, IconInvoked, SurfaceMiss, SurfaceAmbiguous, SurfaceUncertain, LaunchRequested,
     ActivateWindow, RestoreRequest, RestoreTimeout, TargetChanged, OlderBackupDeferred, BackupDeferred,
-    PointStyle, VoicePcm, VoiceSignal, VoiceQuiet, SpeechOnset, VoiceInputFailure
+    PointStyle, VoicePcm, VoiceSignal, VoiceQuiet, SpeechOnset, VoiceInputFailure,
+    SettingsLockRetry, SettingsCommitRetry, SettingsCommitSource, SettingsCommitDestination
 }
 
 internal static class TraceBook
@@ -112,7 +113,7 @@ internal static class TraceBook
 
     internal static void Mark(TraceEvent what, int value = 0, Exception failure = null, long ms = 0)
     {
-        if (what < TraceEvent.Start || what > TraceEvent.BackupDeferred) return;
+        if (what < TraceEvent.Start || what > TraceEvent.SettingsCommitDestination) return;
         var row = new Row { Utc = DateTime.UtcNow.Ticks, Run = run, Id = current.Value, Event = what, Version = version,
             Elapsed = (int)Math.Max(0, Math.Min(int.MaxValue, ms)), Value = value, Failure = Classify(failure),
             Error = failure?.HResult ?? 0, Cause = failure?.InnerException?.HResult ?? 0 };
@@ -264,7 +265,19 @@ internal static class TraceBook
         }
     }
 
-    internal static string Label(TraceEvent what) => what switch
+    static bool IsRenameProbe(TraceEvent what) =>
+        what == TraceEvent.SettingsCommitSource || what == TraceEvent.SettingsCommitDestination;
+
+    static string EnglishLogLabel(TraceEvent what) => what switch
+    {
+        TraceEvent.SettingsLockRetry => "Settings writer lock failed · attempt",
+        TraceEvent.SettingsCommitRetry => "Settings file replacement failed · attempt",
+        TraceEvent.SettingsCommitSource => "Staging file delete access · Win32 result",
+        TraceEvent.SettingsCommitDestination => "Destination file delete access · Win32 result",
+        _ => what.ToString()
+    };
+
+    internal static string Label(TraceEvent what) => UiText.IsEnglish ? EnglishLogLabel(what) : what switch
     {
         TraceEvent.Start => "启动 · 系统版本",
         TraceEvent.Exit => "关闭",
@@ -288,6 +301,10 @@ internal static class TraceBook
         TraceEvent.BackupDeferred => "暂缓更新最近备份",
         TraceEvent.StageWrite => "写入临时文件",
         TraceEvent.CommitFile => "替换设置文件",
+        TraceEvent.SettingsLockRetry => "等待设置写入锁 · 尝试次数",
+        TraceEvent.SettingsCommitRetry => "Windows 文件替换失败 · 尝试次数",
+        TraceEvent.SettingsCommitSource => "临时文件的替换访问探测 · Windows 错误码",
+        TraceEvent.SettingsCommitDestination => "主设置的替换访问探测 · Windows 错误码",
         TraceEvent.Saved => "加密保存成功",
         TraceEvent.TryOnce => "仅本次使用",
         TraceEvent.ApplyChoice => "应用模型设置",
@@ -382,7 +399,8 @@ internal static class TraceBook
         row.Event == TraceEvent.NoPicture || row.Event == TraceEvent.NoControls ||
         row.Event == TraceEvent.SettingsBackup || row.Event == TraceEvent.SettingsFallback ||
         row.Event == TraceEvent.TaskFailure || row.Event == TraceEvent.VoiceFailure ||
-        row.Event == TraceEvent.SurfaceMiss || row.Event == TraceEvent.TargetChanged;
+        row.Event == TraceEvent.SurfaceMiss || row.Event == TraceEvent.TargetChanged ||
+        IsRenameProbe(row.Event) && row.Value != 0;
     // The narrow panel puts the stage and Windows code first. Copy and export
     // still carry the precise timestamp, version, session and call group.
     internal static string Preview(int limit, bool onlyIssues)
@@ -407,7 +425,7 @@ internal static class TraceBook
             }
             output.Append(local.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture))
                 .Append("  ").Append(Label(row.Event));
-            if (row.Value != 0) output.Append("  ").Append(row.Value);
+            if (row.Value != 0 || IsRenameProbe(row.Event)) output.Append("  ").Append(row.Value);
             if (row.Elapsed > 0) output.Append("  ").Append(row.Elapsed).Append(" ms");
             if (row.Failure != Failure.None)
             {
@@ -417,15 +435,15 @@ internal static class TraceBook
             output.Append("  [").Append(row.Event).AppendLine("]");
             ++count;
         }
-        return count == 0 ? (onlyIssues ? "没有异常记录。" : "还没有日志。") : output.ToString();
+        return count == 0 ? (onlyIssues ? UiText.Choose("No issues recorded.", "没有异常记录。") : UiText.Choose("No log entries yet.", "还没有日志。")) : output.ToString();
     }
     internal static string Report(int limit = Capacity, bool latestFirst = false)
     {
         Row[] snapshot;
         lock (gate) snapshot = rows.ToArray();
         var output = new StringBuilder();
-        output.AppendLine("RCEasyControl  ·  详细日志  ·  本地时间");
-        output.AppendLine("时间  会话/步骤组  版本  事件  参数  耗时  异常与错误码");
+        output.AppendLine("RCEasyControl  ·  Detailed log  ·  Local time");
+        output.AppendLine("Time  Session/group  Version  Event  Value  Elapsed  Errors");
         var data = snapshot.Skip(Math.Max(0, snapshot.Length - Math.Max(0,limit)));
         if (latestFirst) data = data.Reverse();
         foreach (var row in data)
@@ -434,8 +452,8 @@ internal static class TraceBook
                 .ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture))
                 .Append("  ").Append(row.Run.ToString("X8")).Append('/').Append(row.Id).Append("  ")
                 .Append(row.Version/1000000).Append('.').Append(row.Version/1000%1000).Append('.').Append(row.Version%1000)
-                .Append("  ").Append(Label(row.Event)).Append(" [").Append(row.Event).Append(']');
-            if (row.Value != 0) output.Append("  n=").Append(row.Value);
+                .Append("  ").Append(EnglishLogLabel(row.Event)).Append(" [").Append(row.Event).Append(']');
+            if (row.Value != 0 || IsRenameProbe(row.Event)) output.Append("  n=").Append(row.Value);
             if (row.Elapsed != 0) output.Append("  ").Append(row.Elapsed).Append(" ms");
             if (row.Failure != Failure.None)
             {

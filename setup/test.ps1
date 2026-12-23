@@ -69,16 +69,16 @@ function Assert-Graphics([string]$TestRoot, [string]$ExpectedHash) {
 }
 
 function Assert-Resources([string]$Exe, [string[]]$Names) {
-    $expected = @('Setup.xaml', 'Setup.Strata.jpg') + @($Names | ForEach-Object { "Payload.$_" })
+    $expected = @('Setup.xaml', 'UiText.tsv') + @($Names | ForEach-Object { "Payload.$_" })
     $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($Exe))
     $manifest = $assembly.GetManifestResourceNames()
     $difference = Compare-Object -ReferenceObject $expected -DifferenceObject $manifest -CaseSensitive
     Assert (!$difference) "Unexpected embedded resource list in $Exe."
-    $artwork = $assembly.GetManifestResourceStream('Setup.Strata.jpg')
+    $translations = $assembly.GetManifestResourceStream('UiText.tsv')
     try {
-        $embedded = (Get-FileHash -InputStream $artwork).Hash
-        Assert ($embedded -ceq $artworkHash) "Unexpected embedded artwork in $Exe."
-    } finally { $artwork.Dispose() }
+        $embedded = (Get-FileHash -InputStream $translations).Hash
+        Assert ($embedded -ceq $translationHash) "Unexpected embedded translations in $Exe."
+    } finally { $translations.Dispose() }
 }
 
 function Invoke-Isolated([string]$Exe, [string]$TestRoot, [string]$Arguments, [int]$Expected, [string]$Case, [string]$ErrorPattern) {
@@ -147,7 +147,7 @@ $secondWithGraphics = Join-Path $work 'RCEasyControl-Setup-1.0.1-graphics-x64.ex
 & $build -Payload $standardPayload -OutFile $standard -Version 1.0.0 -WorkDirectory $work | Out-Null
 & $build -Payload $secondPayload -OutFile $second -Version 1.0.1 -WorkDirectory $work | Out-Null
 & $build -Payload $secondGraphicsPayload -OutFile $secondWithGraphics -Version 1.0.1 -WorkDirectory $work | Out-Null
-$artworkHash = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'assets/strata.jpg')).Hash
+$translationHash = (Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'UiText.tsv')).Hash
 Assert-Resources $first @('RCEasyControl.exe', $captureName, $graphicsName, 'README.md', 'Connect-Codex.cmd')
 Assert-Resources $standard @('RCEasyControl.exe', $captureName)
 Assert-Resources $second @('RCEasyControl.exe', $captureName, $brandName, 'README.md', 'THIRD-PARTY-NOTICES.txt')

@@ -19,6 +19,7 @@ sealed partial class PanelUI
         internal StackPanel Detail, Choices;
         internal TextBox Text;
         internal bool Expanded;
+        internal string Status;
     }
     readonly Dictionary<WindowTask,TaskRow> taskRows = new Dictionary<WindowTask,TaskRow>();
     ResidentBar groupBar;
@@ -39,8 +40,6 @@ sealed partial class PanelUI
             RefreshTaskArea();
             FocusTaskInput();
         });
-        nextInput.GotKeyboardFocus += (s,e) => Get<Border>("Composer").SetResourceReference(Border.BorderBrushProperty,"Link");
-        nextInput.LostKeyboardFocus += (s,e) => Get<Border>("Composer").SetResourceReference(Border.BorderBrushProperty,"Line");
         nextInput.TextChanged += (s,e) =>
         {
             Visible("NextHint",nextInput.Text.Length == 0);
@@ -148,6 +147,9 @@ sealed partial class PanelUI
             Visible("NextEditor",false);
         }));
     }
+    static string ActiveTaskCount(int count) =>
+        UiText.Choose(count + (count == 1 ? " active task" : " active tasks"), count + " 项任务进行中");
+
     void RefreshTaskArea()
     {
         if (!ConsumerMode || nextInput == null || initializing || closingPanel) return;
@@ -155,11 +157,13 @@ sealed partial class PanelUI
         int count = RunningCount;
         bool activeList = multiOpen && (any || !working);
         Visible("OpenTasks",any);
-        B("OpenTasks").Content = MoreWork ? "任务  " + count : "任务";
-        B("OpenTasks").ToolTip = activeList ? "收起任务" : "查看任务";
+        B("OpenTasks").Content = UiText.Text("任务") + (MoreWork ? "  " + count : "");
+        B("OpenTasks").ToolTip = UiText.Text(activeList ? "收起任务" : "查看任务");
         Visible("WorkTray",activeList);
+        Visible("ComposerTitle", !activeList && !working && !hasAnswer && !statusProblem && voiceCancel == null && room == null);
         Visible("WorkEmpty",!any);
-        T("WorkCount").Text = count == 0 ? (any ? "最近任务" : "并行任务") : count + " 项任务进行中";
+        T("WorkCount").Text = count == 0 ? UiText.Text(any ? "最近任务" : "并行任务") :
+            ActiveTaskCount(count);
         Visible("StopEvery",count > 1);
         Visible("HideFinished",windowTasks.Any(x => x.Done));
         Visible("NextEditor",CanAddWhileRunning || composingNext);
@@ -187,7 +191,7 @@ sealed partial class PanelUI
         if (room != null)
         {
             if (room == job.Conversation && !room.Holding && !room.NewSpeech && room.Deciding == null && !InSheet)
-                RoomMessage(room, RunningCount + " 项任务进行中",text);
+                RoomMessage(room, ActiveTaskCount(RunningCount),text);
             return;
         }
         if (!W.IsLoaded || prefs.HideBubbles || practiceOnly) return;
@@ -203,7 +207,7 @@ sealed partial class PanelUI
                 groupBar.Show("RCEasyControl",!motion);
             }
             var bar = taskBar ?? groupBar;
-            bar?.Update(RunningCount + " 项任务进行中",prefs.PrivateBubbles ? "打开主面板查看进度" : text,false,true,false);
+            bar?.Update(ActiveTaskCount(RunningCount),prefs.PrivateBubbles ? UiText.Text("打开主面板查看进度") : text,false,true,false);
         }
         catch { groupBar?.Dispose(); groupBar = null; }
     }
@@ -213,7 +217,7 @@ sealed partial class PanelUI
         var row = new TaskRow();
         taskRows.Add(job,row);
         var line = new DockPanel();
-        row.End = new Button { Content = "停止", MinWidth = 62, VerticalAlignment = VerticalAlignment.Center,
+        row.End = new Button { Content = UiText.Text("停止"), MinWidth = 62, VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(5,0,0,0), Style = (Style)W.FindResource("Ghost") };
         row.End.Click += (s,e) =>
         {
@@ -249,7 +253,7 @@ sealed partial class PanelUI
         row.Text = new TextBox { TextWrapping = TextWrapping.Wrap, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
             IsReadOnly = true, MaxHeight = 148, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Padding = new Thickness(0,2,2,2), FontSize = 15 };
-        AutomationProperties.SetName(row.Text,"任务内容和结果");
+        AutomationProperties.SetName(row.Text,UiText.Text("任务内容和结果"));
         row.Detail.Children.Add(row.Text);
         row.Choices = new StackPanel { Margin = new Thickness(28,0,2,0) };
         var stack = new StackPanel();
@@ -257,6 +261,7 @@ sealed partial class PanelUI
         stack.Children.Add(row.Choices);
         stack.Children.Add(row.Detail);
         row.Root = new Border { BorderThickness = new Thickness(0,0,0,1), Child = stack, Padding = new Thickness(0,4,0,5) };
+        row.Root.SetResourceReference(Border.BackgroundProperty, "Paper");
         row.Root.SetResourceReference(Border.BorderBrushProperty, "Divider");
         Get<StackPanel>("WorkList").Children.Add(row.Root);
         UpdateTaskRow(job);
@@ -266,20 +271,26 @@ sealed partial class PanelUI
     {
         if (closingPanel || !taskRows.TryGetValue(job,out var row)) return;
         string label = !string.IsNullOrEmpty(job.Target?.Title) ? job.Target.Title :
-            !string.IsNullOrWhiteSpace(job.Application) ? job.Application : "任务 " + job.Id;
+            !string.IsNullOrWhiteSpace(job.Application) ? job.Application : UiText.Choose("Task ", "任务 ") + job.Id;
         bool pending = !job.Done && job.Cancellation.IsCancellationRequested;
         row.Icon.Text = job.Done ? job.Problem ? "\uE7BA" : job.State == "已停止" ? "\uE71A" : "\uE73E" :
             job.Choices != null ? "\uE897" : job.Background ? "\uE8A0" : "\uE7C3";
         row.Icon.SetResourceReference(TextBlock.ForegroundProperty, job.Problem ? "Error" : job.Done ? "Ink" : "Link");
         row.Label.Text = label;
         string status = job.State + (job.Done && !string.IsNullOrEmpty(job.Result) ? "  " + job.Result : "");
-        row.Caption.Text = status;
+        if (row.Status != status)
+        {
+            row.Status = status;
+            row.Caption.Text = UiText.Text(job.State) + (job.Done && !string.IsNullOrEmpty(job.Result) ? "  " + job.Result : "");
+            Settle(row.Caption, 2, 130);
+        }
         row.Caption.SetResourceReference(TextBlock.ForegroundProperty, job.Problem ? "Error" : "Secondary");
-        row.End.Content = job.Done ? "移除" : "停止";
+        row.End.Content = UiText.Text(job.Done ? "移除" : "停止");
         row.End.IsEnabled = !pending;
         row.End.SetResourceReference(Control.ForegroundProperty, job.Done ? "Link" : "Error");
-        AutomationProperties.SetName(row.End, (job.Done ? "移除 " : "停止 ") + label);
-        AutomationProperties.SetName(row.Toggle,label + "，" + status + (row.Expanded ? "，收起" : "，展开"));
+        AutomationProperties.SetName(row.End, UiText.Choose(job.Done ? "Remove " : "Stop ", job.Done ? "移除 " : "停止 ") + label);
+        AutomationProperties.SetName(row.Toggle,label + UiText.Choose(", ", "，") + status +
+            UiText.Choose(row.Expanded ? ", collapse" : ", expand", row.Expanded ? "，收起" : "，展开"));
         row.Detail.Visibility = row.Expanded ? Visibility.Visible : Visibility.Collapsed;
         if (row.Expanded)
         {

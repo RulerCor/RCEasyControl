@@ -91,7 +91,7 @@ internal sealed class ResidentBar : IDisposable
 
         window = new Window
         {
-            Title = "RCEasyControl 常驻协作", Style = null,
+            Title = UiText.Text("RCEasyControl 常驻协作"), Style = null,
             WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
             Topmost = true, ShowActivated = false, ShowInTaskbar = false,
             Background = Brushes.Transparent,
@@ -189,7 +189,7 @@ internal sealed class ResidentBar : IDisposable
         AutomationProperties.SetAutomationId(taskTargetText, "ResidentTaskTarget");
         identity.Children.Add(taskTargetText);
         protectionNotice = Text(14);
-        protectionNotice.Text = "仅显示基本状态";
+        protectionNotice.Text = UiText.Text("仅显示基本状态");
         identity.Children.Add(protectionNotice);
 
         headerControls = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -255,7 +255,7 @@ internal sealed class ResidentBar : IDisposable
         expanded.Children.Add(detailSection);
 
         editor = Field("ResidentEditor", "输入要求", false);
-        AutomationProperties.SetHelpText(editor, "Enter 提交，Shift + Enter 换行，Esc 收起。");
+        AutomationProperties.SetHelpText(editor, UiText.Text("Enter 提交，Shift + Enter 换行，Esc 收起。"));
         TextCompositionManager.AddPreviewTextInputStartHandler(editor, OnComposition);
         TextCompositionManager.AddPreviewTextInputUpdateHandler(editor, OnComposition);
         editor.PreviewTextInput += (s, e) => composing = false;
@@ -263,7 +263,7 @@ internal sealed class ResidentBar : IDisposable
         inputField = new Grid();
         inputField.Children.Add(editor);
         inputHint = Text(15);
-        inputHint.Text = "写下你想做的事";
+        inputHint.Text = UiText.Text("写下你想做的事");
         Use(inputHint, TextBlock.ForegroundProperty, "ResidentPaperInk");
         inputHint.Margin = new Thickness(13, 10, 13, 8);
         inputHint.VerticalAlignment = VerticalAlignment.Top;
@@ -337,7 +337,7 @@ internal sealed class ResidentBar : IDisposable
             Template = (ControlTemplate)templates["Button"]
         };
         AutomationProperties.SetAutomationId(button, id);
-        AutomationProperties.SetName(button, label);
+        AutomationProperties.SetName(button, UiText.Text(label));
         DescribeButton(button, label);
         ColorButton(button, primary, inRail);
         if (icon != null)
@@ -366,18 +366,18 @@ internal sealed class ResidentBar : IDisposable
 
     static void DescribeButton(Button button, string hint)
     {
-        button.ToolTip = hint;
-        AutomationProperties.SetHelpText(button, hint);
+        button.ToolTip = UiText.Text(hint);
+        AutomationProperties.SetHelpText(button, UiText.Text(hint));
     }
 
     static void ShowAction(Button button, string label, Geometry icon, string hint, bool primary)
     {
-        if (ReferenceEquals(button.Tag, icon) && Equals(button.ToolTip, hint))
+        if (ReferenceEquals(button.Tag, icon) && Equals(button.ToolTip, UiText.Text(hint)))
         {
             ColorButton(button, primary, inRail: true);
             return;
         }
-        button.Content = label;
+        button.Content = UiText.Text(label);
         button.Tag = icon;
         AutomationProperties.SetName(button, label);
         DescribeButton(button, hint);
@@ -398,6 +398,8 @@ internal sealed class ResidentBar : IDisposable
         Use(box, Control.ForegroundProperty, "ResidentPaperInk");
         Use(box, TextBox.CaretBrushProperty, "ResidentPaperInk");
         Use(box, TextBox.SelectionBrushProperty, "ResidentSignal");
+        Use(box, TextBox.SelectionTextBrushProperty, "ResidentOnSignal");
+        box.SelectionOpacity = 1;
         ContextMenuService.SetIsEnabled(box, false);
         CommandManager.AddPreviewCanExecuteHandler(box, (s, e) =>
         {
@@ -583,7 +585,7 @@ internal sealed class ResidentBar : IDisposable
             return;
         }
 
-        var capture = audioPaused ? "" : CapturingAudio ? "收音中" : "未收音";
+        var capture = UiText.Text(audioPaused ? "" : CapturingAudio ? "收音中" : "未收音");
         var text = capture.Length == 0 ? audioCaption : capture + " · " + audioCaption;
         if (audioText.Text == text) return;
         audioText.Text = text;
@@ -603,14 +605,14 @@ internal sealed class ResidentBar : IDisposable
         if (disposed || taskOnly) return;
         var time = TimeSpan.FromSeconds(Math.Max(0, seconds));
         string next = ((int)time.TotalMinutes).ToString("00") + ":" + time.Seconds.ToString("00") + "  ·  " +
-            requests + (limit > 0 ? "/" + limit : "") + " 次请求";
+            requests + (limit > 0 ? "/" + limit : "") + UiText.Choose(" requests", " 次请求");
         if (next == usage) return;
         usage = next;
         RefreshScope();
     }
     void RefreshScope()
     {
-        scopeText.Text = !protectedContent ? "仅显示基本状态" : target.Length == 0 ? NoTarget : target;
+        scopeText.Text = !protectedContent ? UiText.Text("仅显示基本状态") : target.Length == 0 ? UiText.Text(NoTarget) : target;
         bool showTaskTarget = taskOnly && protectedContent && target.Length != 0 && fold != Fold.Detail;
         taskTargetText.Text = showTaskTarget ? target : "";
         taskTargetText.Visibility = showTaskTarget ? Visibility.Visible : Visibility.Collapsed;
@@ -658,7 +660,7 @@ internal sealed class ResidentBar : IDisposable
     void Present()
     {
         PresentAudio();
-        statusText.Text = awaitingReview ? "需要确认" : state.Length > 0 ? state :
+        string currentStatus = awaitingReview ? "需要确认" : state.Length > 0 ? state :
             HasAudioRoute ? (working ? "正在处理" : "等待输入") :
             taskOnly ? "正在处理" : muteState ? "已静音" : working ? "正在处理" : "正在听";
         Use(statusDot, Border.BackgroundProperty, awaitingReview ? "ResidentReviewDot" :
@@ -670,11 +672,12 @@ internal sealed class ResidentBar : IDisposable
         identity.Visibility = showAction || protectionNotice.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
         RefreshScope();
         var detail = protectedContent ? detailText.Text : "";
-        previewText.Text = detail.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\n', ' ');
+        previewText.Text = UiText.Text(detail).Replace("\r\n", "\n").Replace('\r', '\n').Replace('\n', ' ');
         bool hasDetail = !string.IsNullOrWhiteSpace(detail);
         // Keep the redundant idle prompts in details so speech and reply previews stay prominent.
-        bool idleHint = (statusText.Text == "正在听" && detail == "直接说就好，无需按住按键。") ||
-            (statusText.Text == "已静音" && (detail == "可以继续打字。点「恢复收音」继续说。" ||
+        statusText.Text = UiText.Text(currentStatus);
+        bool idleHint = (currentStatus == "正在听" && detail == "直接说就好，无需按住按键。") ||
+            (currentStatus == "已静音" && (detail == "可以继续打字。点「恢复收音」继续说。" ||
                 detail == "点击浮窗上的「恢复收音」。"));
         previewRow.Visibility = hasDetail && !idleHint && fold != Fold.Detail ? Visibility.Visible : Visibility.Collapsed;
         if (muteState) ShowAction(muteButton, "恢复收音", MutedIcon, "恢复收音  ·  Ctrl+D",
@@ -777,7 +780,7 @@ internal sealed class ResidentBar : IDisposable
         }
         else if (fold == Fold.Input)
         {
-            inputFeedback.Text = "未发送，草稿已保留。";
+            inputFeedback.Text = UiText.Text("未发送，草稿已保留。");
             inputFeedback.Visibility = Visibility.Visible;
             RaiseLiveRegion(inputFeedback);
             editor.Focus();
@@ -1075,9 +1078,9 @@ internal sealed class ResidentBar : IDisposable
         material.Refresh(highContrast);
         resources["ResidentInk"] = highContrast ? text : FloatingGlass.BrightInk;
         resources["ResidentStatusInk"] = highContrast ? text : FloatingGlass.SecondaryInk;
-        resources["ResidentDivider"] = highContrast ? text : FloatingGlass.Solid(0x49668A);
-        resources["ResidentWave"] = highContrast ? text : FloatingGlass.Solid(0xB8F7E6);
-        resources["ResidentRemoteAudio"] = highContrast ? text : FloatingGlass.Solid(0xBEE9FF);
+        resources["ResidentDivider"] = highContrast ? text : FloatingGlass.Solid(0x56635A);
+        resources["ResidentWave"] = highContrast ? text : FloatingGlass.Solid(0xA2DFC3);
+        resources["ResidentRemoteAudio"] = highContrast ? text : FloatingGlass.Solid(0xCBEEE0);
         resources["ResidentGlow"] = highContrast ? Brushes.Transparent : FloatingGlass.LensGlow;
         resources["ResidentControl"] = highContrast ? background : FloatingGlass.Rail;
         resources["ResidentPaper"] = Brushes.Transparent;
@@ -1085,15 +1088,15 @@ internal sealed class ResidentBar : IDisposable
         resources["ResidentPaperInk"] = highContrast ? text : FloatingGlass.BrightInk;
         resources["ResidentPaperFocus"] = highContrast ? SystemColors.HighlightBrush : FloatingGlass.SecondaryInk;
         resources["ResidentField"] = highContrast ? background : FloatingGlass.Field;
-        resources["ResidentFieldOutline"] = highContrast ? text : FloatingGlass.Solid(0x8298B7);
-        resources["ResidentInnerRadius"] = new CornerRadius(highContrast ? 0 : 16);
-        resources["ResidentButtonRadius"] = new CornerRadius(highContrast ? 0 : 22);
-        resources["ResidentSignal"] = highContrast ? SystemColors.HighlightBrush : FloatingGlass.Blue;
-        resources["ResidentOnSignal"] = highContrast ? SystemColors.HighlightTextBrush : Brushes.White;
-        resources["ResidentFocus"] = highContrast ? text : FloatingGlass.Solid(0xBDEBFF);
+        resources["ResidentFieldOutline"] = highContrast ? text : FloatingGlass.Solid(0x717E75);
+        resources["ResidentInnerRadius"] = new CornerRadius(highContrast ? 0 : 10);
+        resources["ResidentButtonRadius"] = new CornerRadius(highContrast ? 0 : 10);
+        resources["ResidentSignal"] = highContrast ? SystemColors.HighlightBrush : FloatingGlass.Action;
+        resources["ResidentOnSignal"] = highContrast ? SystemColors.HighlightTextBrush : FloatingGlass.OnAction;
+        resources["ResidentFocus"] = highContrast ? text : FloatingGlass.Solid(0xBEF0D6);
         resources["ResidentReviewDot"] = highContrast ? text : FloatingGlass.Solid(0xFFDBA3);
-        resources["ResidentWorkDot"] = highContrast ? text : FloatingGlass.Solid(0x91B4FF);
-        resources["ResidentListenDot"] = highContrast ? text : FloatingGlass.Solid(0xA0F2EF);
+        resources["ResidentWorkDot"] = highContrast ? text : FloatingGlass.Solid(0xB3D2DF);
+        resources["ResidentListenDot"] = highContrast ? text : FloatingGlass.Solid(0xA2DFC3);
         if (highContrast) FinishMotion();
     }
 
@@ -1238,18 +1241,18 @@ internal sealed class ResidentBar : IDisposable
 internal static class FloatingGlass
 {
     internal static readonly FontFamily Typeface = new FontFamily("Microsoft YaHei UI, Segoe UI");
-    internal static readonly SolidColorBrush BrightInk = Solid(0xF3FAFF);
-    internal static readonly SolidColorBrush SecondaryInk = Solid(0xD6E8FF);
-    internal static readonly SolidColorBrush Blue = Solid(0x0064DB);
-    internal static readonly SolidColorBrush Rail = Solid(0x192B48);
+    internal static readonly SolidColorBrush BrightInk = Solid(0xF2F5F1);
+    internal static readonly SolidColorBrush SecondaryInk = Solid(0xCAD2CB);
+    internal static readonly SolidColorBrush Action = Solid(0xA2DFC3);
+    internal static readonly SolidColorBrush OnAction = Solid(0x12251B);
+    internal static readonly SolidColorBrush Rail = Solid(0x2A312D);
 
-    internal static readonly Brush Navy = Solid(0x242F3B);
+    internal static readonly Brush Paper = Solid(0x1E2420);
     internal static readonly Brush AcrylicTint = Gradient(new Point(.18, 0), new Point(.75, 1),
-        Stop(0, 0xAB0F1A29), Stop(.37, 0xB40D1723), Stop(.74, 0xB9101824), Stop(1, 0xAB121B2A));
-    internal static readonly Brush Rim = Gradient(new Point(.10, 0), new Point(.85, 1),
-        Stop(0, 0xD9F1FAFF), Stop(.28, 0x718EB6D0), Stop(.61, 0x405F748B), Stop(1, 0xA1BDDFFF));
-    internal static readonly Brush Field = Solid(0x1B2531);
-    internal static readonly Brush Divider = Alpha(0x38CCE4FB);
+        Stop(0, 0xD51A211E), Stop(1, 0xDC191F1C));
+    internal static readonly Brush Rim = Solid(0x717E75);
+    internal static readonly Brush Field = Solid(0x191D1B);
+    internal static readonly Brush Divider = Alpha(0x556C8275);
     internal static readonly Brush LensGlow = Frozen(new RadialGradientBrush(
         Color.FromArgb(60, 75, 210, 184), Color.FromArgb(0, 75, 210, 184)));
     internal static SolidColorBrush Solid(int rgb) => Frozen(new SolidColorBrush(

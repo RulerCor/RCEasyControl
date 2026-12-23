@@ -697,11 +697,11 @@ internal sealed class ReplyBubble : IDisposable
             highContrast = systemContrast;
             ink = highContrast ? SystemColors.WindowTextBrush : FloatingGlass.BrightInk;
             secondary = highContrast ? SystemColors.WindowTextBrush : FloatingGlass.SecondaryInk;
-            signal = highContrast ? SystemColors.HighlightBrush : FloatingGlass.Blue;
+            signal = highContrast ? SystemColors.HighlightBrush : FloatingGlass.Action;
             muted = highContrast ? SystemColors.WindowBrush : FloatingGlass.Rail;
-            line = highContrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0x6684AA);
-            success = highContrast ? ink : FloatingGlass.Solid(0xAFF3D8);
-            primaryText = highContrast ? SystemColors.HighlightTextBrush : Brushes.White;
+            line = highContrast ? SystemColors.WindowTextBrush : FloatingGlass.Solid(0x717E75);
+            success = highContrast ? ink : FloatingGlass.Solid(0xAFE2BB);
+            primaryText = highContrast ? SystemColors.HighlightTextBrush : FloatingGlass.OnAction;
             material.Refresh(highContrast);
             well.Background = Brushes.Transparent;
             well.CornerRadius = new CornerRadius(highContrast ? 0 : 8);
@@ -725,7 +725,7 @@ internal sealed class ReplyBubble : IDisposable
     }
 
     void UpdateBodyFocus() => well.BorderBrush = body.IsKeyboardFocused
-        ? (highContrast ? signal : FloatingGlass.Solid(0xBDEBFF))
+        ? (highContrast ? signal : FloatingGlass.Solid(0xBEF0D6))
         : highContrast ? line : Brushes.Transparent;
 
     void StyleActions()
@@ -746,7 +746,7 @@ internal sealed class ReplyBubble : IDisposable
     ControlTemplate ActionTemplate(bool primary, bool isClose)
     {
         var root = new FrameworkElementFactory(typeof(Border), "Face");
-        root.SetValue(Border.CornerRadiusProperty, new CornerRadius(highContrast ? 0 : isClose ? 16 : 22));
+        root.SetValue(Border.CornerRadiusProperty, new CornerRadius(highContrast ? 0 : isClose ? 8 : 10));
         root.SetValue(Border.BorderThicknessProperty, new Thickness(2));
         root.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
         root.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
@@ -756,12 +756,12 @@ internal sealed class ReplyBubble : IDisposable
         presenter.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         root.AppendChild(presenter);
         var template = new ControlTemplate(typeof(Button)) { VisualTree = root };
-        var hover = highContrast ? (primary ? signal : muted) : FloatingGlass.Solid(primary ? 0x0059C8 : 0x233B5D);
+        var hover = highContrast ? (primary ? signal : muted) : FloatingGlass.Solid(primary ? 0xBCEBD5 : 0x34403A);
         template.Triggers.Add(StateTrigger(UIElement.IsMouseOverProperty, Border.BackgroundProperty, hover));
-        var press = highContrast ? (primary ? signal : muted) : FloatingGlass.Solid(primary ? 0x004FAB : 0x2D476C);
+        var press = highContrast ? (primary ? signal : muted) : FloatingGlass.Solid(primary ? 0x8FC9AC : 0x3B4A40);
         template.Triggers.Add(StateTrigger(Button.IsPressedProperty, Border.BackgroundProperty, press));
         template.Triggers.Add(StateTrigger(UIElement.IsKeyboardFocusedProperty, Border.BorderBrushProperty,
-            highContrast ? (primary ? primaryText : SystemColors.HighlightBrush) : FloatingGlass.Solid(0xC6F2FF)));
+            highContrast ? (primary ? primaryText : SystemColors.HighlightBrush) : FloatingGlass.Solid(0xBEF0D6)));
         return template;
     }
 

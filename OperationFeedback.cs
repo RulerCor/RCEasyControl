@@ -15,6 +15,7 @@ sealed partial class PanelUI
     string lastDispatch;
     long lastDispatchAt;
     bool reviewPending;
+    int displayedOperationStep;
 
     int ReserveIndicator()
     {
@@ -23,8 +24,9 @@ sealed partial class PanelUI
     }
     string IndicatorTarget(Target target)
     {
-        string name = prefs.PrivateBubbles ? "所选窗口" : target.Exe ?? "所选窗口";
-        return desks.Count == 1 ? name : "任务 " + deskId + "   ·   " + name;
+        string window = UiText.Text("所选窗口");
+        string name = prefs.PrivateBubbles ? window : target.Exe ?? window;
+        return desks.Count == 1 ? name : UiText.Choose("Task ", "任务 ") + deskId + "   ·   " + name;
     }
     void RemoveIndicator()
     {
@@ -37,6 +39,8 @@ sealed partial class PanelUI
         taskBar = null;
         if (room == null) indicatorSlot = -1;
         lastDispatch = null;
+        displayedOperationStep = 0;
+        Visible("OperationTarget", false);
     }
     void OpenTaskBar(Session scope)
     {
@@ -68,6 +72,8 @@ sealed partial class PanelUI
     void ProgressIndicator(string label, string detail = "", bool review = false)
     {
         if (!working || closingPanel || !ConsumerMode) return;
+        label = UiText.Text(label);
+        detail = UiText.Text(detail);
         if (room != null && handsFreeTurn)
         {
             if (review || !room.Holding) RoomMessage(room, label, detail, review);
@@ -81,7 +87,7 @@ sealed partial class PanelUI
             ProgressIndicator("需要确认", "请在主面板核对这一步。", true);
         else if (text.StartsWith("等待模型", StringComparison.Ordinal))
             ProgressIndicator("正在理解", lastDispatch != null && stopwatch.ElapsedMilliseconds - lastDispatchAt < 3000
-                ? lastDispatch + "，正在核对结果。" : room == null ? "" : "随时可以打断。");
+                ? lastDispatch + UiText.Choose(" · Checking outcome", "，正在核对结果。") : room == null ? "" : "随时可以打断。");
         else if (text.StartsWith("读取窗口", StringComparison.Ordinal))
             ProgressIndicator("正在查看", "只查看所选窗口。");
         else if (text.StartsWith("等待操作", StringComparison.Ordinal))
@@ -91,6 +97,8 @@ sealed partial class PanelUI
         else if (text == WindowQueue.Waiting || text.StartsWith("等待同一", StringComparison.Ordinal))
             ProgressIndicator("正在等待", "同一窗口的任务会依次进行。");
     }
+    static string PrepareVerb(string verb) => UiText.Choose("About to " + UiText.Text(verb).ToLowerInvariant(), "准备" + verb);
+
     static string Verb(Item item, PointAction point)
     {
         switch (point?.op ?? item?.op)
@@ -109,26 +117,35 @@ sealed partial class PanelUI
         }
     }
 
-    void OperationTitle(Session scope, string label)
+    void OperationTitle(Session scope, string label, int? stepNumber = null)
     {
         if (!ConsumerMode || !working || InSheet || scope != task || closingPanel) return;
-        var target = scope.Target?.Exe;
+        string target = scope.Target?.Title;
+        if (string.IsNullOrWhiteSpace(target)) target = scope.Target?.Exe;
         SetMoment(Pulse.Stage.Acting, label);
-        T("Heading").Text = string.IsNullOrEmpty(target) ? label : label + "  ·  " + target;
+        var phase = T("Heading");
+        var window = T("OperationTarget");
+        if (stepNumber.HasValue) displayedOperationStep = stepNumber.Value;
+        window.Text = UiText.Choose("Step ", "第 ") + Math.Max(1, displayedOperationStep) +
+            UiText.Choose("  ·  ", " 步  ·  ") + target;
+        window.ToolTip = target;
+        Visible("OperationTarget", !string.IsNullOrWhiteSpace(target));
+        phase.Text = label;
+        Settle(phase, 4, 175);
         ShowActivity();
     }
-    void TraceOperation(Session scope, Frame frame, Item item, PointAction point, bool sent)
+    void TraceOperation(Session scope, Frame frame, Item item, PointAction point, bool sent, int step)
     {
         if (task != scope || !scope.Active || !working || closingPanel || (liveCancel ?? current)?.IsCancellationRequested != false) return;
         string verb = Verb(item, point);
         if (sent)
         {
-            lastDispatch = verb + "已发出";
+            lastDispatch = UiText.Choose(UiText.Text(verb) + " sent", verb + "已发出");
             lastDispatchAt = stopwatch.ElapsedMilliseconds;
             ProgressIndicator(lastDispatch, "正在读取应用返回的结果。");
         }
-        else ProgressIndicator("准备" + verb, "第 " + (scope.CompletedActions + 1) + " 步");
-        OperationTitle(scope, sent ? lastDispatch : "准备" + verb);
+        else ProgressIndicator(PrepareVerb(verb), UiText.Choose("Step " + step, "第 " + step + " 步"));
+        OperationTitle(scope, sent ? lastDispatch : PrepareVerb(verb), step);
         // Never move the user's pointer. Placement and hit-testing are checked on each frame.
         try
         {
@@ -158,10 +175,10 @@ sealed partial class PanelUI
                 operationCursor?.ShowReadBackFeedback(operationPresentation);
         }
         catch { /* A disappearing hint cannot change the dispatch result. */ }
-        lastDispatch = "已读回窗口";
+        lastDispatch = UiText.Text("已读回窗口");
         lastDispatchAt = stopwatch.ElapsedMilliseconds;
-        ProgressIndicator(lastDispatch, "正在核对" + Verb(item, point) + "结果。");
-        OperationTitle(scope, "已读回窗口，正在核对" + Verb(item,point) + "结果");
+        ProgressIndicator(lastDispatch, UiText.Choose("Checking the outcome.", "正在核对" + Verb(item, point) + "结果。"));
+        OperationTitle(scope, UiText.Choose("Window read back · Checking outcome", "已读回窗口，正在核对" + Verb(item, point) + "结果"));
     }
     void PromptReview()
     {

@@ -49,7 +49,7 @@ sealed partial class PanelUI
                     if (!packAvailable)
                         return "增强语音包不可用。可在线安装。";
                     if (EnhancedVoiceSelected && StreamingVoice.ModelState != VoiceModelState.Cold)
-                        return VoiceWarmthText(StreamingVoice.ModelState) + "。";
+                        return UiText.Text(VoiceWarmthText(StreamingVoice.ModelState)) + UiText.Choose(".", "。");
                     return "可使用增强语音在本机听写中英文。";
                 }
                 if (speech.SelectedItem is ComboBoxItem)
@@ -67,12 +67,13 @@ sealed partial class PanelUI
                 : "未检测到 Windows 桌面语音识别器。可在 Windows 中安装对应语言的语音组件，或使用增强语音进行中英混合听写。";
         }
 
-        var message = voiceModelLine = Line(InitialMessage());
+        var message = voiceModelLine = Line(UiText.Text(InitialMessage()));
         AutomationProperties.SetAutomationId(message, "PreferenceVoiceStatus");
         AutomationProperties.SetLiveSetting(message, AutomationLiveSetting.Polite);
         void Report(string text, bool success = false)
         {
             hasReport = true;
+            text = UiText.Text(text);
             if (message.Text == text)
                 return;
             if (success && !SystemParameters.HighContrast)
@@ -97,22 +98,22 @@ sealed partial class PanelUI
         CheckBox manage = null;
         if (!simple)
         {
-            manage = new CheckBox { Content = "显示增强语音选项", Margin = new Thickness(0, 8, 0, 4), MinHeight = 34 };
+            manage = new CheckBox { Content = UiText.Text("显示增强语音选项"), Margin = new Thickness(0, 8, 0, 4), MinHeight = 34 };
             Body.Children.Add(manage);
         }
         var row = new WrapPanel { Margin = new Thickness(0, 4, 0, 5) };
         var maintenance = simple ? new WrapPanel { Margin = row.Margin } : row;
-        var online = new Button { Content = simple ? "在线安装增强语音" : "在线安装" };
-        var optionalOnline = new Button { Content = "在线安装增强语音" };
-        var automatic = new Button { Content = "改用自动听写" };
-        var retry = new Button { Content = "检查语音包" };
-        var reinstall = new Button { Content = "备份并在线重装" };
-        var verify = new Button { Content = simple ? "检查语音包" : "核验 SHA-256" };
-        var local = new Button { Content = "离线导入",
-            ToolTip = "同时选择两个官方 .tar.bz2 原包，或一个已打包的语音 ZIP。" };
-        var replace = new Button { Content = "备份并离线替换" };
-        var repair = new Button { Content = "手动修复说明" };
-        var cancel = new Button { Content = "取消操作" };
+        var online = new Button { Content = simple ? UiText.Text("在线安装增强语音") : UiText.Text("在线安装") };
+        var optionalOnline = new Button { Content = UiText.Text("在线安装增强语音") };
+        var automatic = new Button { Content = UiText.Text("改用自动听写") };
+        var retry = new Button { Content = UiText.Text("检查语音包") };
+        var reinstall = new Button { Content = UiText.Text("备份并在线重装") };
+        var verify = new Button { Content = simple ? UiText.Text("检查语音包") : UiText.Text("核验 SHA-256") };
+        var local = new Button { Content = UiText.Text("离线导入"),
+            ToolTip = UiText.Text("同时选择两个官方 .tar.bz2 原包，或一个已打包的语音 ZIP。") };
+        var replace = new Button { Content = UiText.Text("备份并离线替换") };
+        var repair = new Button { Content = UiText.Text("手动修复说明") };
+        var cancel = new Button { Content = UiText.Text("取消操作") };
         void AddActions(WrapPanel parent, params Button[] buttons)
         {
             foreach (var button in buttons)
@@ -144,7 +145,7 @@ sealed partial class PanelUI
         Body.Children.Add(row);
 
         var progressBar = new ProgressBar { Maximum = 100, Height = 6, VerticalAlignment = VerticalAlignment.Center };
-        AutomationProperties.SetName(progressBar, "增强语音包安装进度");
+        AutomationProperties.SetName(progressBar, UiText.Text("增强语音包安装进度"));
         var percentage = new TextBlock { Margin = new Thickness(10, 0, 0, 0), MinWidth = 44,
             TextAlignment = TextAlignment.Right };
         DockPanel.SetDock(percentage, Dock.Right);
@@ -163,11 +164,11 @@ sealed partial class PanelUI
         guide.Visibility = Visibility.Collapsed;
         var guidePath = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 100,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Visibility = Visibility.Collapsed };
-        AutomationProperties.SetName(guidePath, "语音包恢复路径");
+        AutomationProperties.SetName(guidePath, UiText.Text("语音包恢复路径"));
         details.Children.Add(guidePath);
         void ShowPaths(string instructions, params string[] paths)
         {
-            guide.Text = instructions;
+            guide.Text = UiText.Text(instructions);
             guidePath.Text = string.Join(Environment.NewLine, paths);
             guide.Visibility = guidePath.Visibility = Visibility.Visible;
         }
@@ -194,7 +195,7 @@ sealed partial class PanelUI
                 ? Visibility.Visible : Visibility.Collapsed;
             local.Visibility = local.IsEnabled && options ? Visibility.Visible : Visibility.Collapsed;
             reinstall.Visibility = !busy && damaged ? Visibility.Visible : Visibility.Collapsed;
-            retry.Content = showRetry ? "重新检查语音包" : "检查语音包";
+            retry.Content = showRetry ? UiText.Text("重新检查语音包") : UiText.Text("检查语音包");
             retry.Visibility = !busy && (showRetry || FailedEngine() && !hasReport)
                 ? Visibility.Visible : Visibility.Collapsed;
             verify.Visibility = !busy && (options || showRetry) && (!simple || retry.Visibility != Visibility.Visible)
@@ -215,7 +216,7 @@ sealed partial class PanelUI
             string current = hasReport ? message.Text : InitialMessage();
             if (message.Text != current)
             {
-                message.Text = current;
+                message.Text = UiText.Text(current);
                 if (message.IsVisible && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
                     UIElementAutomationPeer.CreatePeerForElement(message)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
             }
@@ -300,7 +301,7 @@ sealed partial class PanelUI
             var active = sheetJob;
             if (active == null || active.IsCancellationRequested)
                 return;
-            cancel.Content = "正在取消…";
+            cancel.Content = UiText.Text("正在取消…");
             Report("正在取消语音包操作…");
             active.Cancel();
         };
@@ -317,7 +318,7 @@ sealed partial class PanelUI
                 installingVoice = true;
             var active = sheetJob = voiceInstallJob = new CancellationTokenSource();
             bool moveFocus = command.IsKeyboardFocusWithin;
-            cancel.Content = simple ? "取消检查" : "取消核验";
+            cancel.Content = simple ? UiText.Text("取消检查") : UiText.Text("取消核验");
             UpdateActions();
             B("Accept").IsEnabled = speech.IsEnabled = false;
             if (moveFocus)
@@ -353,8 +354,8 @@ sealed partial class PanelUI
                 {
                     var dialog = new OpenFileDialog
                     {
-                        Title = "同时选择引擎和模型两个 .tar.bz2 原包，或一个语音 ZIP",
-                        Filter = "语音组件 (*.tar.bz2;*.zip)|*.tar.bz2;*.zip",
+                        Title = UiText.Text("同时选择引擎和模型两个 .tar.bz2 原包，或一个语音 ZIP"),
+                        Filter = UiText.Text("语音组件 (*.tar.bz2;*.zip)|*.tar.bz2;*.zip"),
                         CheckFileExists = true,
                         Multiselect = true
                     };
@@ -393,7 +394,7 @@ sealed partial class PanelUI
                 }
 
                 Report(download ? "正在连接 GitHub…" : "正在校验本地文件…");
-                cancel.Content = download ? "取消下载" : "取消导入";
+                cancel.Content = download ? UiText.Text("取消下载") : UiText.Text("取消导入");
                 progressBar.Value = 0;
                 var progress = new Progress<int>(value =>
                 {
@@ -403,7 +404,7 @@ sealed partial class PanelUI
                     percentage.Text = value + "%";
                     progressRow.Visibility = Visibility.Visible;
                     bool fetching = download && value < 52;
-                    cancel.Content = fetching ? "取消下载" : "取消导入";
+                    cancel.Content = fetching ? UiText.Text("取消下载") : UiText.Text("取消导入");
                     Report(plan != null && value >= 97 ? "正在复核并切换语音包…" :
                         fetching ? "正在下载和校验语音组件…" : "正在校验和导入语音组件…");
                 });
@@ -645,11 +646,11 @@ sealed partial class PanelUI
                 VoiceModelState.Ready => "听写就绪  F8",
                 _ => "听写  F8"
             };
-            if (ConsumerMode) T("MicLabel").Text = IsDictating ? label : "听写";
-            else mic.Content = label;
+            if (ConsumerMode) T("MicLabel").Text = UiText.Text(IsDictating ? label : "听写");
+            else mic.Content = UiText.Text(label);
             string help = ConsumerMode ? "点一下听写。按住 F8 说一句，松开提交。Esc 取消。" : "点一下说一句。按住 F8 说话，松开转写。Esc 取消。";
-            mic.ToolTip = status.Length == 0 ? help : status + "。\n" + help;
-            AutomationProperties.SetItemStatus(mic, status);
+            mic.ToolTip = status.Length == 0 ? UiText.Text(help) : UiText.Text(status) + UiText.Choose(".\n", "。\n") + UiText.Text(help);
+            AutomationProperties.SetItemStatus(mic, UiText.Text(status));
         }
         if (talkMic != null && liveCancel == null)
             talkMic.ToolTip = status.Length != 0 ? status : null;

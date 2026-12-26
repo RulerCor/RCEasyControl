@@ -1,19 +1,23 @@
-# RCEasyControl v1.7.2
+# RCEasyControl v1.7.3
 
 ## 简体中文
 
-- 改用实际控件、动作和填写内容识别重复操作。同一个输入框可以按任务要求填写不同内容。
-- 模型再次提出已发出的动作时，跳过重复投递，重新查看窗口并尝试其他操作路线。若仍无法继续，顶部任务栏会说明原因。
-- 英文诊断日志增加重复动作拦截，以及重新查看窗口的次数和方式。
+- 浏览器任务可以继续使用站内搜索、筛选、排序和翻页。页面标题里的「发布」等字样更少触发误停，候选动作未发出时会尝试其他可用路线。
+- Chrome 可在当前标签页填写并提交任务中给出的地址或搜索词。页面变化时重新读取当前内容，再决定下一步。
+- 修复托盘开启时语音识别回调可能中断收音的问题。明确的打开应用和显示桌面指令可以在本机处理。
+- 可见窗口内的操作使用独立指针、点击反馈和移动拖影。减少动态效果设置也适用于指针。
+- 缩短常规动作的回读等待，实时语音结果就绪后立即唤醒任务，取消时可以中断标准窗口采集的等待。
 
 支持 Windows 10 2004 或更新版本及 Windows 11 x64，需要 .NET Framework 4.8。
 
 ## English
 
-- Duplicate detection now uses the actual control, action, and input value. A task can enter different values in the same field.
-- When the model proposes an action that was already sent, the app skips the repeat, observes the window again, and looks for another way to continue. The top task bar explains when it cannot proceed.
-- English diagnostics now record blocked duplicates and the attempts and methods used to observe the window again.
+- Browser tasks can use site search, filters, sorting, and pagination. Page titles are less likely to interrupt routine navigation. If an action was rejected before delivery, the task can try another available route.
+- Chrome can fill and submit an address or search phrase from the request in the current tab. Tasks read the updated page before choosing the next step.
+- Fixed an issue that could interrupt speech recognition while the tray icon was active. Explicit requests to open an app or show the desktop can run locally.
+- Actions in visible windows use a separate pointer with click feedback and a motion trail. The pointer respects reduced-motion settings.
+- Reduced the wait before reading back routine actions. Realtime speech results wake the task as soon as they arrive, and standard window capture can stop waiting when a task is canceled.
 
 Requires Windows 10 version 2004 or later or Windows 11 x64, with .NET Framework 4.8.
 
-[安装版 / Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.2/RCEasyControl-1.7.2-windows-x64-setup.exe) · [便携版 / Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.2/RCEasyControl-1.7.2-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.2/SHA256SUMS.txt)
+[安装版 / Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.3/RCEasyControl-1.7.3-windows-x64-setup.exe) · [便携版 / Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.3/RCEasyControl-1.7.3-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.3/SHA256SUMS.txt)

@@ -1,6 +1,6 @@
-# RCEasyControl 1.7.2 便携版
+# RCEasyControl 1.7.3 便携版
 
-[便携版 ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.2/RCEasyControl-1.7.2-windows-x64-portable.zip) · [下载校验](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.2/SHA256SUMS.txt) · [发布页](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.7.2) · [English](#english)
+[便携版 ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.3/RCEasyControl-1.7.3-windows-x64-portable.zip) · [下载校验](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.3/SHA256SUMS.txt) · [发布页](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.7.3) · [English](#english)
 
 ## 解压和打开
 
@@ -11,7 +11,7 @@
 3. 初次打开可点 **试试离线示例**。连接模型后，打字或点 **说话** 直接提交要求。需要代理时，先在 **设置 → 系统代理** 勾选服务商。 [使用指南](guide.md)
 
 ```powershell
-Get-FileHash -LiteralPath .\RCEasyControl-1.7.2-windows-x64-portable.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\RCEasyControl-1.7.3-windows-x64-portable.zip -Algorithm SHA256
 ```
 
 任务开始时，主面板可收至屏幕顶部。进度、回执和问题都在这里显示，结束或中断后面板会回到原位。出现屏幕边框时，程序正在短时接管前台输入。快速连按两次 **Esc** 可停止控制并恢复键鼠。 [执行与停止](guide.md#执行与停止)
@@ -26,7 +26,7 @@ Get-FileHash -LiteralPath .\RCEasyControl-1.7.2-windows-x64-portable.zip -Algori
 
 ## English
 
-The portable edition requires Windows 10 version 2004 or later or Windows 11, x64, and .NET Framework 4.8. Verify the ZIP against the matching `SHA256SUMS.txt`, extract the whole archive, and run `RCEasyControl.exe` from the extracted folder. Keep the bundled files together. [Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.2/RCEasyControl-1.7.2-windows-x64-portable.zip) · [Checksums](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.2/SHA256SUMS.txt)
+The portable edition requires Windows 10 version 2004 or later or Windows 11, x64, and .NET Framework 4.8. Verify the ZIP against the matching `SHA256SUMS.txt`, extract the whole archive, and run `RCEasyControl.exe` from the extracted folder. Keep the bundled files together. [Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.3/RCEasyControl-1.7.3-windows-x64-portable.zip) · [Checksums](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.3/SHA256SUMS.txt)
 
 The main panel can move to the top of the screen during a task to show progress, results, and questions. It returns when the task finishes or stops. If a screen border marks foreground control, press **Esc** twice in quick succession to interrupt and restore mouse and keyboard input. [Using the task panel](guide.md#english)
 

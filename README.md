@@ -1,8 +1,8 @@
-# RCEasyControl 1.6.0
+# RCEasyControl 1.6.1
 
 RCEasyControl 是一款国产 Windows 桌面助手。说出应用名和要做的事，或者打一句话，它会找到窗口，定位控件，执行操作，再读取结果。你可以在同一个面板给不同窗口安排任务，随时改口或单独停下一项。
 
-[安装版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.6.0/RCEasyControl-1.6.0-windows-x64-setup.exe) · [便携版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.6.0/RCEasyControl-1.6.0-windows-x64-portable.zip) · [宣传片](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/RCEasyControl-1.3.1.mp4) · [SHA-256 校验](https://github.com/RulerCor/RCEasyControl/releases/download/v1.6.0/SHA256SUMS.txt) · [发布页](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.6.0)
+[安装版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.6.1/RCEasyControl-1.6.1-windows-x64-setup.exe) · [便携版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.6.1/RCEasyControl-1.6.1-windows-x64-portable.zip) · [宣传片](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/RCEasyControl-1.3.1.mp4) · [SHA-256 校验](https://github.com/RulerCor/RCEasyControl/releases/download/v1.6.1/SHA256SUMS.txt) · [发布页](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.6.1)
 
 [English](#english) · [使用指南](docs/guide.md) · [安装与维护](setup/README.md) · [历史源码构建](https://github.com/RulerCor/RCEasyControl/blob/v1.5.2/docs/build.md) · [历史版本实测](https://github.com/RulerCor/RCEasyControl/blob/v1.5.2/docs/performance.md) · [MCP](docs/mcp.md) · [RC Graphics 接口](docs/rcg-api.md)
 
@@ -39,7 +39,7 @@ RCEasyControl 是一款国产 Windows 桌面助手。说出应用名和要做的
 
 RCEasyControl is a Windows desktop assistant for voice and text. Name an app and say what you want to do. It locates the window, uses accessible controls or an image when needed, and reads the result back. The interface supports English and Simplified Chinese.
 
-[Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.6.0/RCEasyControl-1.6.0-windows-x64-setup.exe) · [Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.6.0/RCEasyControl-1.6.0-windows-x64-portable.zip) · [Product video](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/RCEasyControl-1.3.1.mp4) · [Checksums](https://github.com/RulerCor/RCEasyControl/releases/download/v1.6.0/SHA256SUMS.txt)
+[Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.6.1/RCEasyControl-1.6.1-windows-x64-setup.exe) · [Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.6.1/RCEasyControl-1.6.1-windows-x64-portable.zip) · [Product video](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/RCEasyControl-1.3.1.mp4) · [Checksums](https://github.com/RulerCor/RCEasyControl/releases/download/v1.6.1/SHA256SUMS.txt)
 
 1. Use x64 Windows 10 version 2004 or later, or Windows 11 x64, with .NET Framework 4.8. The installer is unsigned. Check the published SHA-256 before opening it. For portable use, extract the entire archive.
 2. Choose a provider and model in **连接模型**, or try the offline practice window with **试试离线示例**. Click the model name above the input to switch saved profiles. Proxy settings are per provider under **设置 → 系统代理**.

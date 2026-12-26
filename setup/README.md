@@ -1,6 +1,6 @@
-# RCEasyControl 1.6.0 安装与维护
+# RCEasyControl 1.6.1 安装与维护
 
-[下载安装包](https://github.com/RulerCor/RCEasyControl/releases/download/v1.6.0/RCEasyControl-1.6.0-windows-x64-setup.exe) · [下载校验](https://github.com/RulerCor/RCEasyControl/releases/download/v1.6.0/SHA256SUMS.txt) · [发布页](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.6.0)
+[下载安装包](https://github.com/RulerCor/RCEasyControl/releases/download/v1.6.1/RCEasyControl-1.6.1-windows-x64-setup.exe) · [下载校验](https://github.com/RulerCor/RCEasyControl/releases/download/v1.6.1/SHA256SUMS.txt) · [发布页](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.6.1)
 
 ## 安装
 
@@ -11,7 +11,7 @@
 3. 从开始菜单打开 **RCEasyControl**。首次打开 **连接模型** 时，可以点 **试试离线示例**。 [使用指南](../docs/guide.md)
 
 ```powershell
-Get-FileHash -LiteralPath .\RCEasyControl-1.6.0-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash -LiteralPath .\RCEasyControl-1.6.1-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 ## 更新、修复和卸载

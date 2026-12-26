@@ -1,6 +1,6 @@
-# RCEasyControl 1.7.1 安装与维护
+# RCEasyControl 1.7.2 安装与维护
 
-[下载安装包](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.1/RCEasyControl-1.7.1-windows-x64-setup.exe) · [下载校验](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.1/SHA256SUMS.txt) · [发布页](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.7.1) · [English](#english)
+[下载安装包](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.2/RCEasyControl-1.7.2-windows-x64-setup.exe) · [下载校验](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.2/SHA256SUMS.txt) · [发布页](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.7.2) · [English](#english)
 
 ## 安装
 
@@ -11,7 +11,7 @@
 3. 从开始菜单打开 **RCEasyControl**。首次打开 **连接模型** 时，可以点 **试试离线示例**。 [使用指南](../docs/guide.md)
 
 ```powershell
-Get-FileHash -LiteralPath .\RCEasyControl-1.7.1-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash -LiteralPath .\RCEasyControl-1.7.2-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 任务开始时，主面板可收至屏幕顶部，显示进度、回执和需要补充的问题。结束或中断后，面板回到原位。出现前台接管边框时，快速连按两次 **Esc** 可停止控制并恢复键鼠。 [执行与停止](../docs/guide.md#执行与停止)
@@ -32,7 +32,7 @@ Get-FileHash -LiteralPath .\RCEasyControl-1.7.1-windows-x64-setup.exe -Algorithm
 
 ## English
 
-Setup requires Windows 10 version 2004 or later or Windows 11, x64, and .NET Framework 4.8. Verify the download against the matching `SHA256SUMS.txt`, then run Setup and select **Install**. Setup installs for the current Windows user without requiring administrator rights. Launch **RCEasyControl** from the Start menu. [Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.1/RCEasyControl-1.7.1-windows-x64-setup.exe) · [Checksums](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.1/SHA256SUMS.txt)
+Setup requires Windows 10 version 2004 or later or Windows 11, x64, and .NET Framework 4.8. Verify the download against the matching `SHA256SUMS.txt`, then run Setup and select **Install**. Setup installs for the current Windows user without requiring administrator rights. Launch **RCEasyControl** from the Start menu. [Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.2/RCEasyControl-1.7.2-windows-x64-setup.exe) · [Checksums](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.2/SHA256SUMS.txt)
 
 The panel can move to the top of the screen to show progress and questions during a task. It returns when the task finishes or stops. If a screen border appears during foreground control, press **Esc** twice in quick succession to stop control and restore input. **Settings → Detailed logs** provides English diagnostics. **Upload diagnostic logs** is off by default. [User guide](../docs/guide.md#english) · [Diagnostic data](../docs/guide.md#detailed-logs-and-diagnostic-uploads)
 

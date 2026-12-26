@@ -1,10 +1,10 @@
-# RCEasyControl 1.7.0 使用指南
+# RCEasyControl 1.7.1 使用指南
 
-[开始使用](#开始使用) · [切换模型](#切换模型) · [系统代理](#系统代理) · [执行与停止](#执行与停止) · [语音与浮窗](#语音与浮窗) · [本机查看和共享](#本机查看和共享) · [常见问题](#常见问题) · [更新](#更新)
+[开始使用](#开始使用) · [切换模型](#切换模型) · [系统代理](#系统代理) · [执行与停止](#执行与停止) · [语音与浮窗](#语音与浮窗) · [本机查看和共享](#本机查看和共享) · [详细日志](#详细日志) · [常见问题](#常见问题) · [更新](#更新) · [English](#english)
 
 ## 开始使用
 
-使用装有 .NET Framework 4.8 的 Windows 10 2004 或更新版本，或 Windows 11，均为 x64。安装版从开始菜单打开，便携版完整解压后双击 `RCEasyControl.exe`。 [v1.7.0 下载](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.7.0)
+使用装有 .NET Framework 4.8 的 Windows 10 2004 或更新版本，或 Windows 11，均为 x64。安装版从开始菜单打开，便携版完整解压后双击 `RCEasyControl.exe`。 [v1.7.1 下载](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.7.1)
 
 1. 首次打开 **连接模型** 时，可以点 **试试离线示例**。程序只在自己打开的「行程查询」练习窗里填入上海、点查询并读回结果。之后可从 **设置 → 离线练习** 再试。
 2. 日常任务需要先连接模型。在 **连接模型** 里选服务和模型，服务需要 API 密钥时请填在专用框，再点 **加密保存并继续** 或 **完成设置**。稍后可从输入框下方的 **模型名** 或 **设置 → 模型与速度** 回到这里。
@@ -47,20 +47,23 @@ HTTP 会明文传输密钥和请求内容，代理也可能看见这些内容。
 
 ## 执行与停止
 
-操作期间，主窗口顶部显示当前步骤和目标窗口。点状态区的 **停止任务** 可中止当前任务。桌面的任务指针会移动至操作位置，目标控件出现轮廓，随后显示送达和读回状态。你可以在 **设置 → 回复与显示** 开启减少动态效果。
+任务启动后，主面板可收至屏幕顶部，继续显示当前步骤、回执和停止入口。任务完成或中断后，面板回到原位。中断时可在恢复的主面板继续输入。常驻栏需要澄清时，会就地显示问题。可以说出答案、点击选项或打字。你可以在 **设置 → 回复与显示** 开启减少动态效果。
 
 - **说完就做**。主界面的文字任务和普通持续对话会在选定模型和目标窗口内直接执行。程序优先查找窗口控件，按需读取窗口画面和识别文字。多个窗口匹配时，先澄清目标。换模型或切换应用会清理旧的跟进上下文。
+- **在 Chrome 中使用页面入口**。例如说「在当前的哔哩哔哩页面搜索旅行视频」。助手会优先使用页面可见的搜索框、菜单和结果。需要搜索站点时，也可用浏览器搜索。只有用户给出准确网址、明确要求打开该网址，或当前页面确认了完整地址时，才直接打开链接。
+- **遇到变化先重看**。页面新开标签或控件布局变化时，会先重新查看。控件信息不足时，可根据选定窗口的画面定位可用入口。遇到阻碍时，连同初次尝试最多走三种路线。操作可能已经发出时，先核对结果再决定下一步。若没有可用办法，常驻栏会报告原因。
 - **先看下一步**。想先看看模型会怎么做，可在 **+ → 更多** 里选择 **只看下一步**。需要自己操作时，选择 **指给我看**。指定查看范围和措辞有助于减少误操作。模型和语音识别都可能出错，涉及重要数据时请用指引或预览。
 - 普通任务优先在前台执行。Windows 暂不允许切换焦点时，只在能可靠定位控件的情况下尝试兼容路径。说「后台」后会限定为后台操作。部分窗口必须位于前台才能接受输入，应用本身也可能弹出对话框或改变焦点。
+- **看到边框时的键鼠控制**。屏幕边框表示正在向已授权的前台窗口发送操作。只有短暂的接管期间会拦截普通键鼠输入，动作结束、目标失焦或超时都会解除。需要手动接回控制时，快速按下并松开 **Esc** 两次。
 - 青绿指针指向操作位置，描边标出将要填写的控件。动作已发出和读回结果会分别提示。窗口移动、遮挡、失焦或操作位置无法核实，相关标记会收起。未见到指针并不表示后台任务已停止。
-- 想收起位置提示，可以说「清除指引」。**停止任务** 或行内的 **停止** 只影响这一项。**全部停止**、任务浮条的停止按钮和托盘的 **停止全部** 用于紧急中断。也可以在一秒内连按两次 **Esc**。已发出的动作仍可能生效。结果不明确时请先核对目标窗口，避免重复提交。
+- 想收起位置提示，可以说「清除指引」。**停止任务** 或行内的 **停止** 只影响这一项。也可以用 **全部停止** 或托盘的 **停止全部**，或快速连按两次 **Esc** 中断。已发出的动作仍可能生效。结果不明确时请先核对目标窗口，避免重复提交。
 
 ### 多个窗口同时做事
 
 1. 打开两个名称不同的文档，例如周报草稿和素材清单。先说「在周报草稿里整理本周进展」，在第一项执行时接着说「另外，后台整理素材清单，标出片尾素材」，或在 **输入另一项任务** 中按 Enter 发送。也能一次说清两个不同窗口和各自的动作。
 2. 在同一个主面板查看结果。点任务行可展开原要求和回执。**Ctrl + N** 直接回到任务输入区。一次最多处理六项，超过上限的组合会整组留待重试。
 3. 不同窗口能同时等待模型或读取界面。同一个窗口依次处理。Windows 只有一个前台焦点，需要使用它的动作会轮流执行。后台操作取决于应用是否提供相应控件。
-4. 只收起主面板时，仍可通过浮条和托盘管理任务。说「停」会保留对话，一秒内连按两次 Esc 则会结束当前对话。程序关闭前请留意未提交的草稿。
+4. 只收起主面板时，仍可通过浮条和托盘管理任务。说「停」会停止本轮任务并保留对话。说「结束对话」可同时关闭这次会话与收音。程序关闭前请留意未提交的草稿。
 
 任务需要选窗时，可以说候选窗口的完整标题。只有一项并行任务在等你选窗时，也可以按它显示的顺序说「第二个」。遇到同名窗口时用序号区分。
 
@@ -119,7 +122,9 @@ HTTP 会明文传输密钥和请求内容，代理也可能看见这些内容。
 
 ## 详细日志
 
-在 **设置 → 详细日志** 查看最近 1,024 条诊断事件，点 **只看异常** 缩小范围，也可复制、导出或清空。日志记录事件时间、阶段、耗时、HTTP 状态和错误码。这里不写入密钥、接口地址、窗口内容、任务原文、语音或截图。默认文件是 `%LOCALAPPDATA%\RCEasyControl\Logs\recent.events`。文件不可写时，本次记录暂留内存。
+**设置 → 详细日志** 提供英文预览、复制和导出。程序在本机最多保留最近 8,192 条事件，可点 **只看异常** 筛选预览。诊断信息包括操作和回读阶段、音频格式和采样计数、连接阶段和 HTTP 状态，以及耗时和错误码。日志不写入任务内容、窗口标题、截图、录音、文件路径、服务地址或凭证。
+
+同一页的 **上传诊断日志** 默认关闭。开启后，只有新产生的诊断事件会上传。随事件发送的设备信息包括应用版本、Windows 版本和设备架构、处理器和主显卡的型号标识、逻辑处理器数量、内存容量、显示缩放和随机生成的安装标识。上传不包含任务内容、窗口标题、截图、音频、文件路径、服务地址或凭证。关闭后会取消当前上传并丢弃待发事件。已上传的记录保留 30 天。该选项只影响诊断上传，模型服务收到的数据见[本机查看和共享](#本机查看和共享)。
 
 遇到异常可先看失败前最后一步。例如 HTTP 401 通常要检查密钥和接口权限，429 可能来自额度或频率限制，0x80070020 表示文件被其他进程占用。若日志显示动作已发出、尚未读回，请先核对应用里的实际结果。
 
@@ -138,3 +143,21 @@ HTTP 会明文传输密钥和请求内容，代理也可能看见这些内容。
 打开 **设置 → 软件更新 → 检查更新**。安装版默认自动检查 GitHub 稳定版，便携版可主动开启。应用验证发布清单签名，并核对下载的安装包大小与 SHA-256。下载和安装前会请你确认。
 
 安装版请先结束任务、讲解和收音，关闭仍在使用同一份程序的其他客户端和浮窗，再点 **更新并重新打开**。已保存的设置可继续使用，重启会清除未保存草稿和临时密钥。便携版从发布页下载新版 ZIP 并完整解压到新目录。想改用当前用户安装版时，可点 **下载并打开安装包**。 [安装与维护](../setup/README.md) · [便携版说明](portable.md)
+
+## English
+
+### Run and stop a task
+
+Open the app you want to use, then type a request and press **Enter** or select **Speak**. You can name the app or document in the request. The main panel can move to the top of the screen while the task runs. It shows the current action, results, and Stop together and returns when the task finishes or is interrupted. When the panel asks a question, answer by voice, choose an option, or type. **Settings → Replies and display** lets you reduce motion.
+
+- **Use visible page controls in Chrome.** For example, ask to search for a channel from the current page. The assistant prefers the site's search fields, menus, and visible results. It can use ordinary browser search when needed. A direct URL is used when you provide or explicitly request the exact address, or when the full address is verified in the current page.
+- **Take another look if the page changes.** When controls provide too little information, the assistant can locate items from the selected window's image. It can take up to three routes including the original attempt and reports the reason in the top bar if it cannot continue. If an action may have been sent, it checks the outcome before trying another method.
+- **Watch for the screen border.** It marks brief, authorized foreground control. Ordinary mouse and keyboard input is temporarily blocked until the action ends, the target loses focus, or the control period expires. Press and release **Esc** twice in quick succession to interrupt control and restore input. Already dispatched actions may still take effect. Check the target window before repeating an action if the result is unclear.
+
+### Detailed logs and diagnostic uploads
+
+Open **Settings → Detailed logs** to view, copy, or export an English diagnostic log. The local log keeps up to 8,192 recent events, including action and readback stages, audio format and sample counts, connection stages and HTTP status, timing, and error codes.
+
+**Upload diagnostic logs** is off by default. If you enable it, only new diagnostic events are uploaded along with the app version, Windows build and device architecture, CPU and primary GPU model identifiers, logical processor count, memory capacity, display scaling, and a randomly generated installation ID. The logs and uploads exclude task content, window titles, screenshots, audio, file paths, service addresses, and credentials. Turning uploads off cancels the current upload and discards pending events. Uploaded records are kept for 30 days. The switch controls diagnostics only. Your selected model service can still receive your requests and the window information needed for the task.
+
+[Back to setup](../setup/README.md#english) · [Portable edition](portable.md#english) · [Release notes](../RELEASE.md#english)

@@ -1,21 +1,23 @@
-# RCEasyControl v1.7.7
+# RCEasyControl v1.7.8
 
 ## 简体中文
 
-- 「打开 Edge 收藏夹里的……」可以在 Edge 尚未打开时启动应用，并继续寻找收藏夹内的目标。
-- 应用定位能理解更多口语表达、常见近音转写、空格变化和拼写错误。文件可按足够明确的标题片段查找。需要区分多个候选项时，可以继续用语音或点击选择。
-- 两份语音转写对应用名称的不同写法可匹配到同一个应用。不同应用、数字冲突和改口仍会单独处理。
-- 改善 Chromium 浏览器的图像点击定位。收藏夹弹出后可读取已验证的同浏览器控件，打开条目后继续检查目标页面。
+- 文字请求已经说清应用和要查的内容时，可以直接查看目标窗口，缩短开始操作前的等待。
+- 网页显示正在加载时，先等新内容出现，再继续使用页面的搜索、筛选、分页和详情控件。
+- 改善浏览器内仅能从画面识别的按钮和列表的点击。可穿透的鼠标提示层不会再被误判为遮挡，落点变化时会重新查看画面。
+- 模型返回的动作格式无效时，可用仍有效的窗口内容重试一次。
+- 增强语音包修复会复查大小符合清单的文件内容，识别确认后发生的同大小替换。
 
-支持 Windows 10 2004 或更新版本及 Windows 11 x64，需要 .NET Framework 4.8。
+支持 Windows 10 2004 或更新版本以及 Windows 11 x64，需要 .NET Framework 4.8。
 
 ## English
 
-- Requests such as “open the item in Edge favorites” can start Edge when it is closed and continue to the requested item.
-- App selection handles more conversational phrasing, common speech recognition variants, spacing differences and typos. Documents can be found by distinctive title fragments. Voice and click selection are available when multiple candidates need clarification.
-- Local and online transcripts can use different spellings for the same app. Different apps, conflicting numbers and corrections are still handled separately.
-- Improved visual click targeting in Chromium browsers. The app can read verified controls in browser-owned bookmark popups and continue inspecting the destination page.
+- Typed lookups that clearly name an app can inspect its window immediately, reducing the wait before the first action.
+- When a page shows that it is loading, RCEasyControl waits for fresh content before continuing with visible search, filters, pagination, and details.
+- Improved clicks on browser content that is only visible in the image. Click-through indicators no longer block a valid target, and the app can refresh the image when the target changes.
+- If the model returns an invalid action format, RCEasyControl can retry once using the still-valid window observation.
+- Enhanced voice pack repair rechecks the contents of files that match their expected size before replacing the pack.
 
 Requires Windows 10 version 2004 or later or Windows 11 x64, with .NET Framework 4.8.
 
-[安装版 / Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.7/RCEasyControl-1.7.7-windows-x64-setup.exe) · [便携版 / Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.7/RCEasyControl-1.7.7-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.7/SHA256SUMS.txt)
+[安装版 / Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.8/RCEasyControl-1.7.8-windows-x64-setup.exe) · [便携版 / Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.8/RCEasyControl-1.7.8-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.8/SHA256SUMS.txt)

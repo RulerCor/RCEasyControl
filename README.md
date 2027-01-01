@@ -1,10 +1,10 @@
-# RCEasyControl 1.7.12
+# RCEasyControl 1.7.13
 
 RCEasyControl 是一款国产 Windows 桌面助手。说出应用名和要做的事，或者打一句话，它会找到窗口，定位控件，执行操作，再读取结果。你可以在同一个面板给不同窗口安排任务，随时改口或单独停下一项。
 
 在 Edge 和 Chrome 中遇到图形人机验证时，助手可按画面依次点选物体、拖动滑块并确认，通过后继续原任务。需要支持图像输入的模型及窗口画面操作权限；成功率取决于模型和网站。
 
-[安装版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.12/RCEasyControl-1.7.12-windows-x64-setup.exe) · [便携版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.12/RCEasyControl-1.7.12-windows-x64-portable.zip) · [宣传片](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/RCEasyControl-1.3.1.mp4) · [SHA-256 校验](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.12/SHA256SUMS.txt) · [发布页](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.7.12)
+[安装版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.13/RCEasyControl-1.7.13-windows-x64-setup.exe) · [便携版](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.13/RCEasyControl-1.7.13-windows-x64-portable.zip) · [宣传片](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/RCEasyControl-1.3.1.mp4) · [SHA-256 校验](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.13/SHA256SUMS.txt) · [发布页](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.7.13)
 
 [English](#english) · [使用指南](docs/guide.md) · [安装与维护](setup/README.md) · [历史源码构建](https://github.com/RulerCor/RCEasyControl/blob/v1.5.2/docs/build.md) · [历史版本实测](https://github.com/RulerCor/RCEasyControl/blob/v1.5.2/docs/performance.md) · [MCP](docs/mcp.md) · [RC Graphics 接口](docs/rcg-api.md)
 
@@ -45,7 +45,7 @@ RCEasyControl is a Windows desktop assistant for voice and text. Name an app and
 
 For graphical human verification in Edge and Chrome, the assistant can select objects in order, drag sliders, confirm, and continue the original task. This requires an image-capable model and permission to operate the window image; success depends on the model and website.
 
-[Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.12/RCEasyControl-1.7.12-windows-x64-setup.exe) · [Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.12/RCEasyControl-1.7.12-windows-x64-portable.zip) · [Product video](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/RCEasyControl-1.3.1.mp4) · [Checksums](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.12/SHA256SUMS.txt)
+[Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.13/RCEasyControl-1.7.13-windows-x64-setup.exe) · [Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.13/RCEasyControl-1.7.13-windows-x64-portable.zip) · [Product video](https://github.com/RulerCor/RCEasyControl/releases/download/v1.3.1/RCEasyControl-1.3.1.mp4) · [Checksums](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.13/SHA256SUMS.txt)
 
 1. Use x64 Windows 10 version 2004 or later, or Windows 11 x64, with .NET Framework 4.8. The installer is unsigned. Check the published SHA-256 before opening it. For portable use, extract the entire archive.
 2. Choose a provider and model in **Connect a model**, or try the offline practice window. Click the model name below the input to switch saved profiles. Proxy settings are per provider under **Settings → System proxy**.

@@ -1,21 +1,21 @@
-# RCEasyControl v1.7.11
+# RCEasyControl v1.7.12
 
 ## 简体中文
 
-- 在 Edge 和 Chrome 任务中，助手可以根据当前画面完成图形人机验证，包括依次点选物体、点击确认和拖动滑块，通过后继续原任务。
-- 验证操作后会刷新画面，核对选中标记和页面变化。每次任务都有尝试上限，也可随时停止。
-- 此功能需要允许窗口画面和画面操作，并使用支持图像输入的模型。识别结果和成功率取决于模型与网站，不保证所有验证类型都能完成。短信、邮箱验证码和账号二次认证仍需用户处理。
-- 安装包未做 Authenticode 签名。请核对 SHA-256；应用内更新会验证更新清单签名。
+- 安装、更新和修复时，安装器会强制关闭同一安装目录下的 RCEasyControl 主程序、MCP 和语音后台进程，继续替换程序文件。其他目录的副本保持运行。
+- 应用内更新不再因其他实例占用而提前拦截。完成下载、签名和文件摘要核验后，由安装器处理进程关闭并重新打开应用。
+- 已保存的设置、任务和语音包会保留，请先保存草稿。若旧版仍显示“此安装正在使用”，直接下载并运行本版安装包即可。
+- 保留 v1.7.11 的图形人机验证自动处理能力。安装包未做 Authenticode 签名，请核对 SHA-256；应用内更新验证签名清单。
 
 支持 Windows 10 2004 或更新版本以及 Windows 11 x64，需要 .NET Framework 4.8。
 
 ## English
 
-- During Edge and Chrome tasks, the assistant can use the current image to complete graphical human verification, including ordered object selection, confirmation clicks, and slider dragging, then continue the original task.
-- The assistant refreshes the image after verification input to check selection markers and page changes. Attempts are bounded for each task, and you can stop at any time.
-- This requires window-image and pointer permissions and an image-capable model. Recognition and success depend on the model and website; not every challenge type can be completed. SMS/email codes and account multi-factor authentication still require user input.
-- The installer has no Authenticode signature. Verify the SHA-256 before opening it. In-app updates verify the signed update manifest.
+- Installation, updates, and repair now forcibly close the main app, MCP servers, and speech workers from the same installation directory before replacing files. Copies in other directories stay running.
+- In-app updates no longer stop early because another instance is running. After download, signature, and file-hash checks, Setup closes the processes and reopens the app.
+- Saved settings, tasks, and speech packs are retained. Save drafts first. If an older app still says the installation is in use, download and run this installer directly.
+- Includes the automatic graphical verification capability from v1.7.11. The installer has no Authenticode signature; verify its SHA-256. In-app updates verify the signed manifest.
 
 Requires Windows 10 version 2004 or later or Windows 11 x64, with .NET Framework 4.8.
 
-[安装版 / Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.11/RCEasyControl-1.7.11-windows-x64-setup.exe) · [便携版 / Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.11/RCEasyControl-1.7.11-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.11/SHA256SUMS.txt)
+[安装版 / Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.12/RCEasyControl-1.7.12-windows-x64-setup.exe) · [便携版 / Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.12/RCEasyControl-1.7.12-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.12/SHA256SUMS.txt)

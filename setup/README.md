@@ -1,6 +1,6 @@
-# RCEasyControl 1.7.11 安装与维护
+# RCEasyControl 1.7.12 安装与维护
 
-[下载安装包](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.11/RCEasyControl-1.7.11-windows-x64-setup.exe) · [下载校验](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.11/SHA256SUMS.txt) · [发布页](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.7.11) · [English](#english)
+[下载安装包](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.12/RCEasyControl-1.7.12-windows-x64-setup.exe) · [下载校验](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.12/SHA256SUMS.txt) · [发布页](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.7.12) · [English](#english)
 
 ## 安装
 
@@ -11,7 +11,7 @@
 3. 从开始菜单打开 **RCEasyControl**。首次打开 **连接模型** 时，可以点 **试试离线示例**。 [使用指南](../docs/guide.md)
 
 ```powershell
-Get-FileHash -LiteralPath .\RCEasyControl-1.7.11-windows-x64-setup.exe -Algorithm SHA256
+Get-FileHash -LiteralPath .\RCEasyControl-1.7.12-windows-x64-setup.exe -Algorithm SHA256
 ```
 
 任务开始时，主面板可收至屏幕顶部，显示进度、回执和需要补充的问题。结束或中断后，面板回到原位。出现前台接管边框时，快速连按两次 **Esc** 可停止控制并恢复键鼠。 [执行与停止](../docs/guide.md#执行与停止)
@@ -20,11 +20,11 @@ Get-FileHash -LiteralPath .\RCEasyControl-1.7.11-windows-x64-setup.exe -Algorith
 
 ## 更新、修复和卸载
 
-- **更新**。打开 **设置 → 软件更新**，检查 GitHub 稳定版。应用验证清单签名和安装包大小、SHA-256。先结束任务、讲解和收音并关闭其他任务窗和浮窗，再点 **更新并重新打开**。已保存的设置可继续使用。未保存的草稿和临时密钥会在重启后清除。
-- **手动更新**。退出程序，结束使用该副本的 MCP 会话，运行经校验的新版安装包并点 **更新**。
+- **更新**。打开 **设置 → 软件更新**，检查 GitHub 稳定版。应用验证清单签名和安装包大小、SHA-256。点击 **更新并重新打开** 后，安装器会强制关闭同一安装目录下的所有 RCEasyControl 窗口、MCP 和语音后台进程，完成更新后重新打开。已保存的设置可继续使用，请先保存草稿；未保存内容和临时密钥会在重启后清除。
+- **手动更新**。运行经校验的新版安装包并点 **更新**，安装器会自动关闭此安装的运行进程。若旧版应用内更新仍显示“此安装正在使用”，请直接下载并运行新版安装包。其他目录的便携副本保持运行。
 - **修复与回滚**。运行同版本安装包，点 **修复**。更新保留一份上一版程序。要恢复时，退出应用，打开安装包并选 **回滚至** 后面显示的版本。更新、修复和回滚会沿用现有的桌面快捷方式选项。
 - **卸载**。先停止共享、移除此副本的客户端连接并退出应用。可从 Windows 的应用列表卸载，也可运行安装目录中的 `RCEasyControl-Uninstall.exe`。卸载会清理受管程序文件、快捷方式、卸载登记和回滚副本。设置、任务和增强语音包仍可从 `%LOCALAPPDATA%\RCEasyControl` 读取。
-- **安装或更新失败**。文件被占用时，关闭应用、正在使用该副本的客户端与其他安装窗口，再试一次。遇到路径冲突时，检查报错所指的目录。卸载程序完整路径最长 252 个字符。
+- **安装或更新失败**。如果自动关闭后仍提示文件被占用，请关闭其他安装窗口或占用文件的外部程序，再试一次。遇到路径冲突时，检查报错所指的目录。卸载程序完整路径最长 252 个字符。
 
 ## 构建历史版本
 
@@ -32,8 +32,8 @@ Get-FileHash -LiteralPath .\RCEasyControl-1.7.11-windows-x64-setup.exe -Algorith
 
 ## English
 
-Setup requires Windows 10 version 2004 or later or Windows 11, x64, and .NET Framework 4.8. Verify the download against the matching `SHA256SUMS.txt`, then run Setup and select **Install**. Setup installs for the current Windows user without requiring administrator rights. Launch **RCEasyControl** from the Start menu. [Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.11/RCEasyControl-1.7.11-windows-x64-setup.exe) · [Checksums](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.11/SHA256SUMS.txt)
+Setup requires Windows 10 version 2004 or later or Windows 11, x64, and .NET Framework 4.8. Verify the download against the matching `SHA256SUMS.txt`, then run Setup and select **Install**. Setup installs for the current Windows user without requiring administrator rights. Launch **RCEasyControl** from the Start menu. [Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.12/RCEasyControl-1.7.12-windows-x64-setup.exe) · [Checksums](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.12/SHA256SUMS.txt)
 
 The panel can move to the top of the screen to show progress and questions during a task. It returns when the task finishes or stops. If a screen border appears during foreground control, press **Esc** twice in quick succession to stop control and restore input. **Settings → Detailed logs** provides English diagnostics. **Upload diagnostic logs** is off by default. [User guide](../docs/guide.md#english) · [Diagnostic data](../docs/guide.md#detailed-logs-and-diagnostic-uploads)
 
-To update, end your tasks and microphone sessions, close other copies that use the same installation, and open **Settings → Software updates**. The matching installer offers repair and rollback options when available. Uninstall from Windows' app list. Your saved tasks and settings are retained. [Portable edition](../docs/portable.md#english)
+To update, open **Settings → Software updates** and select **Update and reopen**. Setup forcibly closes every RCEasyControl window, MCP server, and speech worker from that installation, then reopens the app. Save drafts first; saved settings are retained. Copies in other directories are left running. If an older app still blocks the update because the installation is in use, download and run the new installer directly. The matching installer offers repair and rollback options when available. Uninstall from Windows' app list. Your saved tasks and settings are retained. [Portable edition](../docs/portable.md#english)

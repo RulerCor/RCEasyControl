@@ -1,10 +1,10 @@
-# RCEasyControl 1.7.9 使用指南
+# RCEasyControl 1.7.10 使用指南
 
 [开始使用](#开始使用) · [切换模型](#切换模型) · [系统代理](#系统代理) · [执行与停止](#执行与停止) · [语音与浮窗](#语音与浮窗) · [本机查看和共享](#本机查看和共享) · [详细日志](#详细日志) · [常见问题](#常见问题) · [更新](#更新) · [English](#english)
 
 ## 开始使用
 
-使用装有 .NET Framework 4.8 的 Windows 10 2004 或更新版本，或 Windows 11，均为 x64。安装版从开始菜单打开，便携版完整解压后双击 `RCEasyControl.exe`。 [v1.7.9 下载](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.7.9)
+使用装有 .NET Framework 4.8 的 Windows 10 2004 或更新版本，或 Windows 11，均为 x64。安装版从开始菜单打开，便携版完整解压后双击 `RCEasyControl.exe`。 [v1.7.10 下载](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.7.10)
 
 1. 首次打开 **连接模型** 时，可以点 **试试离线示例**。程序只在自己打开的「行程查询」练习窗里填入上海、点查询并读回结果。之后可从 **设置 → 离线练习** 再试。
 2. 日常任务需要先连接模型。在 **连接模型** 里选服务和模型，服务需要 API 密钥时请填在专用框，再点 **加密保存并继续** 或 **完成设置**。稍后可从输入框下方的 **模型名** 或 **设置 → 模型与速度** 回到这里。
@@ -50,7 +50,7 @@ HTTP 会明文传输密钥和请求内容，代理也可能看见这些内容。
 任务启动后，主面板可收至屏幕顶部，继续显示当前步骤、回执和停止入口。任务完成或中断后，面板回到原位。中断时可在恢复的主面板继续输入。常驻栏需要澄清时，会就地显示问题。可以说出答案、点击选项或打字。你可以在 **设置 → 回复与显示** 开启减少动态效果。
 
 - **说完就做**。主界面的文字任务和普通持续对话会在选定模型和目标窗口内直接执行。程序优先查找窗口控件，按需读取窗口画面和识别文字。多个窗口匹配时，先澄清目标。换模型或切换应用会清理旧的跟进上下文。
-- **在 Chrome 中使用页面入口**。例如说「在当前的哔哩哔哩页面搜索旅行视频」。助手会优先使用页面可见的搜索框、菜单和结果。需要搜索站点时，也可用浏览器搜索。只有用户给出准确网址、明确要求打开该网址，或当前页面确认了完整地址时，才直接打开链接。
+- **在 Edge 或 Chrome 中使用页面入口**。例如说「在当前的哔哩哔哩页面搜索旅行视频」。助手会优先使用页面可见的搜索框、菜单和结果。需要搜索站点时，也可用浏览器搜索。只有用户给出准确网址、明确要求打开该网址，或当前页面确认了完整地址时，才直接打开链接。要找最早发布的内容，可以明确说「按发布时间找最早的一条」。页面显示验证要求时，请先在浏览器里自行处理。
 - **遇到变化先重看**。页面新开标签或控件布局变化时，会先重新查看。控件信息不足时，可根据选定窗口的画面定位可用入口。遇到阻碍时，连同初次尝试最多走三种路线。操作可能已经发出时，先核对结果再决定下一步。若没有可用办法，常驻栏会报告原因。
 - **先看下一步**。想先看看模型会怎么做，可在 **+ → 更多** 里选择 **只看下一步**。需要自己操作时，选择 **指给我看**。指定查看范围和措辞有助于减少误操作。模型和语音识别都可能出错，涉及重要数据时请用指引或预览。
 - 普通任务优先在前台执行。Windows 暂不允许切换焦点时，只在能可靠定位控件的情况下尝试兼容路径。说「后台」后会限定为后台操作。部分窗口必须位于前台才能接受输入，应用本身也可能弹出对话框或改变焦点。
@@ -150,7 +150,7 @@ HTTP 会明文传输密钥和请求内容，代理也可能看见这些内容。
 
 Open the app you want to use, then type a request and press **Enter** or select **Speak**. You can name the app or document in the request. The main panel can move to the top of the screen while the task runs. It shows the current action, results, and Stop together and returns when the task finishes or is interrupted. When the panel asks a question, answer by voice, choose an option, or type. **Settings → Replies and display** lets you reduce motion.
 
-- **Use visible page controls in Chrome.** For example, ask to search for a channel from the current page. The assistant prefers the site's search fields, menus, and visible results. It can use ordinary browser search when needed. A direct URL is used when you provide or explicitly request the exact address, or when the full address is verified in the current page.
+- **Use visible page controls in Edge or Chrome.** For example, ask to search for a channel from the current page. The assistant prefers the site's search fields, menus, and visible results. It can use ordinary browser search when needed. A direct URL is used when you provide or explicitly request the exact address, or when the full address is verified in the current page. When looking for the earliest post, ask for the oldest by publication date. If the site requires verification, complete it yourself in the browser.
 - **Take another look if the page changes.** When controls provide too little information, the assistant can locate items from the selected window's image. It can take up to three routes including the original attempt and reports the reason in the top bar if it cannot continue. If an action may have been sent, it checks the outcome before trying another method.
 - **Watch for the screen border.** It marks brief, authorized foreground control. Ordinary mouse and keyboard input is temporarily blocked until the action ends, the target loses focus, or the control period expires. Press and release **Esc** twice in quick succession to interrupt control and restore input. Already dispatched actions may still take effect. Check the target window before repeating an action if the result is unclear.
 

@@ -1,10 +1,10 @@
-# RCEasyControl 1.7.10 使用指南
+# RCEasyControl 1.7.11 使用指南
 
 [开始使用](#开始使用) · [切换模型](#切换模型) · [系统代理](#系统代理) · [执行与停止](#执行与停止) · [语音与浮窗](#语音与浮窗) · [本机查看和共享](#本机查看和共享) · [详细日志](#详细日志) · [常见问题](#常见问题) · [更新](#更新) · [English](#english)
 
 ## 开始使用
 
-使用装有 .NET Framework 4.8 的 Windows 10 2004 或更新版本，或 Windows 11，均为 x64。安装版从开始菜单打开，便携版完整解压后双击 `RCEasyControl.exe`。 [v1.7.10 下载](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.7.10)
+使用装有 .NET Framework 4.8 的 Windows 10 2004 或更新版本，或 Windows 11，均为 x64。安装版从开始菜单打开，便携版完整解压后双击 `RCEasyControl.exe`。 [v1.7.11 下载](https://github.com/RulerCor/RCEasyControl/releases/tag/v1.7.11)
 
 1. 首次打开 **连接模型** 时，可以点 **试试离线示例**。程序只在自己打开的「行程查询」练习窗里填入上海、点查询并读回结果。之后可从 **设置 → 离线练习** 再试。
 2. 日常任务需要先连接模型。在 **连接模型** 里选服务和模型，服务需要 API 密钥时请填在专用框，再点 **加密保存并继续** 或 **完成设置**。稍后可从输入框下方的 **模型名** 或 **设置 → 模型与速度** 回到这里。
@@ -50,7 +50,7 @@ HTTP 会明文传输密钥和请求内容，代理也可能看见这些内容。
 任务启动后，主面板可收至屏幕顶部，继续显示当前步骤、回执和停止入口。任务完成或中断后，面板回到原位。中断时可在恢复的主面板继续输入。常驻栏需要澄清时，会就地显示问题。可以说出答案、点击选项或打字。你可以在 **设置 → 回复与显示** 开启减少动态效果。
 
 - **说完就做**。主界面的文字任务和普通持续对话会在选定模型和目标窗口内直接执行。程序优先查找窗口控件，按需读取窗口画面和识别文字。多个窗口匹配时，先澄清目标。换模型或切换应用会清理旧的跟进上下文。
-- **在 Edge 或 Chrome 中使用页面入口**。例如说「在当前的哔哩哔哩页面搜索旅行视频」。助手会优先使用页面可见的搜索框、菜单和结果。需要搜索站点时，也可用浏览器搜索。只有用户给出准确网址、明确要求打开该网址，或当前页面确认了完整地址时，才直接打开链接。要找最早发布的内容，可以明确说「按发布时间找最早的一条」。页面显示验证要求时，请先在浏览器里自行处理。
+- **在 Edge 或 Chrome 中使用页面入口**。例如说「在当前的哔哩哔哩页面搜索旅行视频」。助手会优先使用页面可见的搜索框、菜单和结果。需要搜索站点时，也可用浏览器搜索。只有用户给出准确网址、明确要求打开该网址，或当前页面确认了完整地址时，才直接打开链接。要找最早发布的内容，可以明确说「按发布时间找最早的一条」。遇到可见的图形人机验证时，助手可以按画面依次点选或拖动滑块、点击确认，再继续原任务。需要允许窗口画面和画面操作，并使用支持图像输入的模型。识别结果和成功率取决于模型与网站；达到本次任务上限会暂停。短信、邮箱验证码和账号二次认证仍需自行处理。
 - **遇到变化先重看**。页面新开标签或控件布局变化时，会先重新查看。控件信息不足时，可根据选定窗口的画面定位可用入口。遇到阻碍时，连同初次尝试最多走三种路线。操作可能已经发出时，先核对结果再决定下一步。若没有可用办法，常驻栏会报告原因。
 - **先看下一步**。想先看看模型会怎么做，可在 **+ → 更多** 里选择 **只看下一步**。需要自己操作时，选择 **指给我看**。指定查看范围和措辞有助于减少误操作。模型和语音识别都可能出错，涉及重要数据时请用指引或预览。
 - 普通任务优先在前台执行。Windows 暂不允许切换焦点时，只在能可靠定位控件的情况下尝试兼容路径。说「后台」后会限定为后台操作。部分窗口必须位于前台才能接受输入，应用本身也可能弹出对话框或改变焦点。
@@ -116,7 +116,7 @@ HTTP 会明文传输密钥和请求内容，代理也可能看见这些内容。
 - **实时协作**在浮窗里打开。需兼容的实时服务，画面、画面跟随、语音直传和语音附图各自确认。允许语音直传后，还要点 **语音直传** 才开始把音频发到该服务。失焦、静音或停止会结束这次收音。点 **断开实时协作** 或收起浮窗可结束连接。实际操作仍须确认。
 - **MCP** 可按 **Ctrl + K** 搜索。收到请求时，核对当前应用并点 **允许共享此窗口**。客户端可按需读取此窗口控件、画面和识别文字，也可能转发给模型。单步或整批操作仍须确认。点 **停止共享** 可撤回，闲置五分钟也会结束。 [MCP 接入指南](mcp.md)
 
-自动选窗时，模型可先收到任务文字以理解要求，窗口列表留在本机。进入任务后，所选服务可收到控件信息、操作摘要、任务偏好，以及必要的窗口画面和识别文字。外部服务可能收费，也可能留存收到的内容。请避开密码、验证码、支付信息和私密通知。共用屏幕时可在 **设置 → 回复与显示** 选择 **仅显示任务状态** 或关闭任务回复弹窗。
+自动选窗时，模型可先收到任务文字以理解要求，窗口列表留在本机。进入任务后，所选服务可收到控件信息、操作摘要、任务偏好，以及必要的窗口画面和识别文字。外部服务可能收费，也可能留存收到的内容。请避开密码、短信和邮箱验证码、支付信息和私密通知。共用屏幕时可在 **设置 → 回复与显示** 选择 **仅显示任务状态** 或关闭任务回复弹窗。
 
 首次使用需密钥的内置云服务预设时，点 **加密保存并继续** 即可在本机记住连接。首次连接时，展开 **更多选项** 可获取服务端模型、选择支持的速度档位和保存方式。已选的收费档位和费用提示会保持可见。没有预设的服务会直接显示 **获取模型**。之后可在 **模型与速度 → 更多选项** 选择仅本次使用、只记住模型，或用当前 Windows 账户加密保存模型和密钥。断开模型会清除当前连接。新写的两份设置备份会剔除模型列表和连接密钥。更早版本的加密文件可能含有旧设置。自定义接口须使用兼容的 Chat Completions 或 Responses 格式，填写模型 ID。网络设置参见[系统代理](#系统代理)。需要看画面时请选择支持图片的模型。
 
@@ -150,7 +150,7 @@ HTTP 会明文传输密钥和请求内容，代理也可能看见这些内容。
 
 Open the app you want to use, then type a request and press **Enter** or select **Speak**. You can name the app or document in the request. The main panel can move to the top of the screen while the task runs. It shows the current action, results, and Stop together and returns when the task finishes or is interrupted. When the panel asks a question, answer by voice, choose an option, or type. **Settings → Replies and display** lets you reduce motion.
 
-- **Use visible page controls in Edge or Chrome.** For example, ask to search for a channel from the current page. The assistant prefers the site's search fields, menus, and visible results. It can use ordinary browser search when needed. A direct URL is used when you provide or explicitly request the exact address, or when the full address is verified in the current page. When looking for the earliest post, ask for the oldest by publication date. If the site requires verification, complete it yourself in the browser.
+- **Use visible page controls in Edge or Chrome.** For example, ask to search for a channel from the current page. The assistant prefers the site's search fields, menus, and visible results. It can use ordinary browser search when needed. A direct URL is used when you provide or explicitly request the exact address, or when the full address is verified in the current page. When looking for the earliest post, ask for the oldest by publication date. For visible graphical human verification, the assistant can select objects in order, drag a slider, confirm the result, and continue the original task. This requires window-image and pointer permissions plus an image-capable model. Recognition and success depend on the model and site; the task pauses when its attempt limit is reached. SMS/email codes and account multi-factor authentication still need your input.
 - **Take another look if the page changes.** When controls provide too little information, the assistant can locate items from the selected window's image. It can take up to three routes including the original attempt and reports the reason in the top bar if it cannot continue. If an action may have been sent, it checks the outcome before trying another method.
 - **Watch for the screen border.** It marks brief, authorized foreground control. Ordinary mouse and keyboard input is temporarily blocked until the action ends, the target loses focus, or the control period expires. Press and release **Esc** twice in quick succession to interrupt control and restore input. Already dispatched actions may still take effect. Check the target window before repeating an action if the result is unclear.
 

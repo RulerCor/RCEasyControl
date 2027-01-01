@@ -1,21 +1,21 @@
-# RCEasyControl v1.7.10
+# RCEasyControl v1.7.11
 
 ## 简体中文
 
-- 在 Edge 和 Chrome 中搜索时，助手优先使用站内控件。需要浏览器搜索时，助手可以在前台一次填写并提交经过核对的地址或搜索词。
-- 页面内容尚未出现时，助手会短暂等待并重新读取。浏览列表时优先使用滚轮或翻页，识别到网站验证提示时会暂停。
-- 修复部分设备上设置文件被占用时无法保存模型配置的问题。请在升级后重新打开设置，确认所选模型。
-- 安装包未做 Authenticode 签名。请从本页下载并核对 SHA-256。应用内更新会验证更新清单签名。
+- 在 Edge 和 Chrome 任务中，助手可以根据当前画面完成图形人机验证，包括依次点选物体、点击确认和拖动滑块，通过后继续原任务。
+- 验证操作后会刷新画面，核对选中标记和页面变化。每次任务都有尝试上限，也可随时停止。
+- 此功能需要允许窗口画面和画面操作，并使用支持图像输入的模型。识别结果和成功率取决于模型与网站，不保证所有验证类型都能完成。短信、邮箱验证码和账号二次认证仍需用户处理。
+- 安装包未做 Authenticode 签名。请核对 SHA-256；应用内更新会验证更新清单签名。
 
 支持 Windows 10 2004 或更新版本以及 Windows 11 x64，需要 .NET Framework 4.8。
 
 ## English
 
-- Edge and Chrome tasks prefer on-page search. When browser search is needed, the assistant can enter and submit a verified URL or query in a single foreground action.
-- The assistant briefly waits for delayed content and reads the page again. It prefers scrolling or pagination for lists and pauses when it detects a site verification challenge.
-- Fixed an issue that could prevent saving model settings while another application held the settings file open. Reopen Settings after upgrading to check the selected model.
+- During Edge and Chrome tasks, the assistant can use the current image to complete graphical human verification, including ordered object selection, confirmation clicks, and slider dragging, then continue the original task.
+- The assistant refreshes the image after verification input to check selection markers and page changes. Attempts are bounded for each task, and you can stop at any time.
+- This requires window-image and pointer permissions and an image-capable model. Recognition and success depend on the model and website; not every challenge type can be completed. SMS/email codes and account multi-factor authentication still require user input.
 - The installer has no Authenticode signature. Verify the SHA-256 before opening it. In-app updates verify the signed update manifest.
 
 Requires Windows 10 version 2004 or later or Windows 11 x64, with .NET Framework 4.8.
 
-[安装版 / Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.10/RCEasyControl-1.7.10-windows-x64-setup.exe) · [便携版 / Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.10/RCEasyControl-1.7.10-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.10/SHA256SUMS.txt)
+[安装版 / Installer](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.11/RCEasyControl-1.7.11-windows-x64-setup.exe) · [便携版 / Portable ZIP](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.11/RCEasyControl-1.7.11-windows-x64-portable.zip) · [SHA-256](https://github.com/RulerCor/RCEasyControl/releases/download/v1.7.11/SHA256SUMS.txt)
